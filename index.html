@@ -255,7 +255,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261129143356';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261129145011';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -467,6 +467,11 @@ window.addEventListener('message', ev => {
   const d = ev.data;
   if (d && d.type === 'portal-bell'){ if (P) togglePanel(); return; }
   if (d && d.type === 'portal-ready'){ updateBadge(); return; }
+  // the frame changed module by itself (browser Back / Forward between modules): follow it
+  if (d && d.type === 'portal-nav' && P && d.mod && d.mod !== current && Object.values(MODULES).some(m => m.key === d.mod) && viewAllowed(d.mod)){
+    current = frameMod = d.mod; frameReady = true; pendingGo = null; try { localStorage.setItem('portal_last', current); } catch(e){}
+    if (location.hash !== '#' + current) history.replaceState(history.state, '', '#' + current);
+  }
   if (!d || d.type !== 'portal-nav' || !P || !current || d.mod !== current) return;
   const items = cleanItems(d.items), first = !frameReady && items.length > 0;
   if (items.length) frameReady = true;

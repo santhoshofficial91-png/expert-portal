@@ -2543,6 +2543,45 @@ async function poXmlFile(t){
 }
 
 
+
+/* ---------- browser Back / Forward ----------
+   Every screen change (menu item, opening a voucher, a ledger, a stock item, a month …) becomes a browser history entry,
+   so Chrome's ← / → (and Alt+←, the mouse back button, Backspace outside a text box) move between screens like web pages. */
+const navKey = () => JSON.stringify({v:S.view, po:F.poView || '', av:F.avView || {}, si:F.stkI || '', ci:F.csI || '', sm:F.stkM ?? null, sy:F.stkY || '', li:F.ledI || '', co:curCo()});
+let navLast = null, navBusy = false;
+function navTrack(){
+  if (navBusy || !me()) return;
+  const k = navKey(); if (k === navLast) return;
+  // page reloaded by Back from another module (Payment Request …): open the screen this history entry was on
+  if (navLast == null && history.state && history.state.eo && history.state.eo !== k){ navLast = k; setTimeout(() => navApply(history.state), 0); return; }
+  try {
+    const y = $('#main') ? $('#main').scrollTop : 0;
+    if (navLast == null) history.replaceState({eo:k}, '');
+    else { if (history.state && history.state.eo === navLast) history.replaceState({eo:navLast, y:navY}, ''); history.pushState({eo:k}, ''); }
+  } catch(e){}
+  navLast = k; navY = 0;
+}
+let navY = 0;
+document.addEventListener('scroll', ev => { if (ev.target && ev.target.id === 'main') navY = ev.target.scrollTop; }, true);
+window.addEventListener('popstate', ev => navApply(ev.state));
+function navApply(st){
+  if (!st || !st.eo) return;
+  let o; try { o = JSON.parse(st.eo); } catch(e){ return; }
+  navBusy = true;
+  try {
+    if (o.co && o.co !== curCo()){ F.co = o.co; try { localStorage.setItem('eo_co', o.co); } catch(e){} }
+    if (o.v !== S.view) ACT.nav({dataset:{k:o.v, keep:1}});
+    F.poView = o.po; F.avView = o.av || {}; F.stkI = o.si || null; F.csI = o.ci || null; F.stkM = o.sm; if (o.sy) F.stkY = o.sy; F.ledI = o.li || null;
+    forceRender = true; render();
+    const m = $('#main'); if (m) m.scrollTop = st.y || 0;
+  } finally { navBusy = false; navLast = navKey(); }
+}
+// Backspace = Back, only when not typing in a box
+document.addEventListener('keydown', ev => {
+  if (ev.key !== 'Backspace' || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+  const t = ev.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  ev.preventDefault(); history.back();
+});
 /* ---------- Ledgers (accounts) ----------
    One ledger per company (Branditude / Expert), as in Tally: name, group, GST, address, opening balance on 1-Apr.
    Imported from Tally "List of Accounts" XML (Gateway → Display → List of Accounts → Alt+E → XML).
@@ -3266,6 +3305,7 @@ function render(){
     <main class="main" id="main"><div class="mtop"><button class="tg" data-act="toggleSide" aria-label="${S.sideHidden ? 'Show menu' : 'Hide menu'}" aria-expanded="${!S.sideHidden}" title="${S.sideHidden ? 'Show menu' : 'Hide menu'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><button class="tgh" data-act="toggleSide" aria-label="${S.sideHidden ? 'Show menu' : 'Hide menu'}"><span class="tga" aria-hidden="true">◀</span><span class="tgt">Hide / Unhide</span></button>
   <div class="prof"><button class="av" data-act="myProfile" aria-label="Open my profile" title="My profile">${esc(me().name.trim().slice(0,1).toUpperCase())}</button><div class="pn"><b>${esc(me().name)}</b><small>${esc(me().role)}</small></div><button class="btn sm lo" data-act="logout">Log out</button></div></div>${me().mustChange && isAdm() ? '<div class="note bad" style="margin-bottom:14px">You are using a default password. <button class="btn sm" data-act="profile">Change password now</button></div>' : ''}${Store.mode === 'local' ? '<div class="note info" style="margin-bottom:14px">Local mode: data is saved only in this browser. Open the published link to share data with your team.</div>' : ''}${F.stkRet && /_new$/.test(S.view) ? `<div style="margin-bottom:10px"><button class="btn sm" data-act="stkRet">← Back to stock ${esc(D.inv_items.get(F.stkRet.i)?.name || '')}</button></div>` : ''}${coWrap(S.view, cur[2]())}</main></div>`;
   const m2 = $('#main'); if (m2) m2.scrollTop = st;
+  navTrack();
   if (aid){ const el = document.getElementById(aid); if (el){ el.focus(); if (sel && el.setSelectionRange) try { el.setSelectionRange(sel[0], sel[1]); } catch(e){} } }
   if (S.drawer) renderDrawer(true);
 }

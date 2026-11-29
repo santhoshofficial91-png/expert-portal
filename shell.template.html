@@ -467,6 +467,11 @@ window.addEventListener('message', ev => {
   const d = ev.data;
   if (d && d.type === 'portal-bell'){ if (P) togglePanel(); return; }
   if (d && d.type === 'portal-ready'){ updateBadge(); return; }
+  // the frame changed module by itself (browser Back / Forward between modules): follow it
+  if (d && d.type === 'portal-nav' && P && d.mod && d.mod !== current && Object.values(MODULES).some(m => m.key === d.mod) && viewAllowed(d.mod)){
+    current = frameMod = d.mod; frameReady = true; pendingGo = null; try { localStorage.setItem('portal_last', current); } catch(e){}
+    if (location.hash !== '#' + current) history.replaceState(history.state, '', '#' + current);
+  }
   if (!d || d.type !== 'portal-nav' || !P || !current || d.mod !== current) return;
   const items = cleanItems(d.items), first = !frameReady && items.length > 0;
   if (items.length) frameReady = true;

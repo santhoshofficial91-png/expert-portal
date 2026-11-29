@@ -828,8 +828,14 @@ function drawNav(k){var mm=menu(),done={},h='';mm.forEach(function(x){var g=NAVG
  h+='<button class="nav ngrp" type="button" data-g="'+g.id+'" aria-expanded="'+open+'" title="'+g.t+'">'+I.doc+g.t+'<span class="car">'+(open?'\u25BE':'\u25B8')+'</span></button>';
  if(open)its.forEach(function(y){h+='<button class="nav sub'+(y[0]===k?' on':'')+'" title="'+y[1]+'" data-k="'+y[0]+'">'+y[1]+'</button>'})});
  $('nav').innerHTML=h}
+// browser Back / Forward between Payment Request screens (one history entry per screen)
+var NAVP=null,NAVPB=false;
+window.addEventListener('popstate',function(e){var st=e.state;if(!st||!st.pv||!ME)return;NAVPB=true;try{render(st.pv)}finally{NAVPB=false}});
+document.addEventListener('keydown',function(e){if(e.key!=='Backspace'||e.altKey||e.ctrlKey||e.metaKey)return;var t=e.target;if(t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;e.preventDefault();history.back()});
 function render(k){
   var m=menu().filter(function(x){return x[0]===k})[0]||menu()[0]; k=m[0];CUR=k;
+  if(!NAVPB&&NAVP!==k){try{if(NAVP===null){if(history.state&&history.state.pv&&history.state.pv!==k){var w=history.state.pv;setTimeout(function(){render(w)},0)}else history.replaceState({pv:k},'')}else history.pushState({pv:k},'')}catch(x){}}
+  NAVP=k;
   $('av').textContent=ME.name[0];$('mn').textContent=ME.name;$('ml').textContent=ME.label;
 drawNav(k);
   $('title').textContent='Payment Request';
