@@ -255,7 +255,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261128113449';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261129143301';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -333,6 +333,7 @@ const GICON = {
   mail:'<svg class="gi" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>',
   contacts:'<svg class="gi" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 17c.8-2 2.5-3 4.5-3s3.7 1 4.5 3"/></svg>',
   dashboard:'<svg class="gi" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/></svg>',
+  accounts:'<svg class="gi" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 10h8M8 14h8M8 18h5"/></svg>',
   outst:'<svg class="gi" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 8h6M9 11h6M10 8c3 0 3 5 0 5l4 4"/></svg>',
   sales:'<svg class="gi" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>',
   purchase:'<svg class="gi" viewBox="0 0 24 24"><path d="M3 4h2l2.4 11h11l2-8H6.2"/><circle cx="9" cy="19.5" r="1.5"/><circle cx="17" cy="19.5" r="1.5"/></svg>',
@@ -419,7 +420,8 @@ function buildNav(){
   // Purchase: supplier list, PO Master, purchase order, purchase invoice, GRN, receipt note, PO vs received, PO details
   const purV = [vch('mat_po', 'po_new'), vch('mat_pi', 'pi_new'), vch('mat_in', 'mat_in_new'), vch('mat_rn', 'rn_new'), get('po_rep')].filter(Boolean), purVH = purV.map(it => subBtn('outstanding', it, false)).join(''), purVOn = anyOn(purV);
   // Outstanding: customer outstanding + collection (after Purchase)
-  const ost = ['outstanding', 'collection'].map(get).filter(Boolean), ostH = ost.length ? groupHTML('outst', 'Outstanding', sub(ost), anyOn(ost)) : '';
+  const ost = ['outstanding', 'collection'].map(get).filter(Boolean), acc = ['ledgers'].map(get).filter(Boolean),
+    ostH = (ost.length ? groupHTML('outst', 'Outstanding', sub(ost), anyOn(ost)) : '') + (acc.length ? groupHTML('accounts', 'Accounts', sub(acc), anyOn(acc)) : '');
   if (!hasPay){ if (purV.length) h += groupHTML('purchase', 'Purchase', purVH, purVOn); h += ostH; }
   // Purchase + Payment Request (from the Payment Request module)
   if (hasPay){

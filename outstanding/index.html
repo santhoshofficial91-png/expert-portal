@@ -419,7 +419,7 @@ async function hashPw(pw, salt){
 }
 
 /* ---------- storage (shared db when available, local fallback) ---------- */
-const COLS_DB = ['mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps'];   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
+const COLS_DB = ['ledgers','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps'];   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
 const D = {}; COLS_DB.forEach(c => D[c] = new Map());
 const hasOut = u => !u || !Array.isArray(u.mods) || u.mods.includes('out'); // Payment Request-only people are not Customer Outstanding users
 const ALLU = new Map();   // every user doc (Sales and Purchase), used only by the Create pages
@@ -499,6 +499,12 @@ const Store = {
     if (this.db){
       this.db.collection(col).onSnapshot(s => this.apply(col, norm(s)), () => { loadFailed = !loaded.users; schedule(); });
     } else { this.apply(col, Object.values(this.L[col] || {})); }
+  },
+  // many docs of one collection in batches (imports)
+  async setMany(col, list){
+    list.forEach(o => D[col].set(o.id, o)); schedule();
+    if (this.sb){ for (let i = 0; i < list.length; i += 200){ const {error} = await this.sb.from('docs').upsert(list.slice(i, i + 200).map(o => ({col, id:o.id, data:o}))); if (error) throw new Error(error.message); } return; }
+    (this.L[col] = this.L[col] || {}); list.forEach(o => this.L[col][o.id] = o); try { localStorage.setItem('cof_local_v1', JSON.stringify(this.L)); } catch(e){}
   },
   async set(col, id, obj){
     obj = {...obj, id}; D[col].set(id, obj); schedule();
@@ -949,7 +955,7 @@ const FIXED_CO = {mat_in:'B', mat_dc:'E', mat_rn:'E', mat_ps:'E'};
 const coOf = (d, col) => FIXED_CO[col] || (d && (d.co === 'B' || d.co === 'E') ? d.co : (CO_DEF[col] || 'E'));
 const curCo = () => { if (F.co !== 'B' && F.co !== 'E'){ try { F.co = localStorage.getItem('eo_co') === 'E' ? 'E' : 'B'; } catch(e){ F.co = 'B'; } } return F.co; };
 const inCo = (col, co) => d => coOf(d, col) === (co || curCo());
-const CO_VIEWS = {po_new:'po', pi_new:'pi', so_new:'so', si_new:'si', mat_po:1, mat_pi:1, mat_so:1, mat_si:1, po_rep:1};
+const CO_VIEWS = {po_new:'po', pi_new:'pi', so_new:'so', si_new:'si', mat_po:1, mat_pi:1, mat_so:1, mat_si:1, po_rep:1, ledgers:1};
 function coBar(){ const c = curCo(); return `<div class="cobar" role="tablist" aria-label="Company">${['B', 'E'].map(k => `<button class="cotab${c === k ? ' on' : ''}" role="tab" aria-selected="${c === k}" data-act="coSet" data-co="${k}">${COS[k].name}</button>`).join('')}</div>`; }
 const coWrap = (v, html) => { const m = typeof CO_VIEWS[v] === 'string' ? CO_VIEWS[v] : ''; if (m && F[m] && !F[m].id && F[m].co !== curCo()) F[m].co = curCo(); return CO_VIEWS[v] ? coBar() + html : html; };
 const isInter = g => /^\d{2}[A-Z]/.test(String(g || '').toUpperCase()) && String(g).slice(0, 2) !== '33';
@@ -2536,6 +2542,120 @@ async function poXmlFile(t){
   ACT.nav({dataset:{k:'mat_po'}}); forceRender = true; render();
 }
 
+
+/* ---------- Ledgers (accounts) ----------
+   One ledger per company (Branditude / Expert), as in Tally: name, group, GST, address, opening balance on 1-Apr.
+   Imported from Tally "List of Accounts" XML (Gateway → Display → List of Accounts → Alt+E → XML).
+   Sundry Creditors → also added to the Supplier List, Sundry Debtors → also added to the Customer List.
+   Amounts: Dr is +, Cr is − (Tally XML writes Dr as −). Statement: opening + Purchase Invoices (Cr) / Sales Invoices (Dr). */
+const LED_KIND = {sup:'Supplier', cust:'Customer', oth:'Other'};
+const canLedger = () => isTop() || canStock() || role() === 'Manager';
+const pkc = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const ledId = (co, name) => 'L' + co + '_' + pkc(name).slice(0, 100);
+const drcr = v => { v = r2(+v || 0); return v ? `${inr(Math.abs(v))} ${v > 0 ? 'Dr' : 'Cr'}` : '—'; };
+function tallyLedgers(text){
+  text = String(text || '').replace(/^﻿/, '').replace(/&#(?:[0-8]|1[124-9]|2\d|3[01]);/g, '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+  const doc = new DOMParser().parseFromString(text, 'text/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('This is not a valid XML file. Export it again from Tally (Alt+E → XML).');
+  const kids = (el, tag) => el ? [...el.children].filter(c => c.tagName.toUpperCase() === tag) : [];
+  const one = (el, ...tags) => { for (const t of tags){ const c = kids(el, t)[0]; if (c && c.textContent.trim()) return c.textContent.trim(); } return ''; };
+  const nameOf = el => (el.getAttribute('NAME') || one(kids(el, 'NAME.LIST')[0], 'NAME') || one(el, 'NAME') || '').replace(/\s+/g, ' ').trim();
+  const amt = v => { v = String(v || '').replace(/,/g, '').trim(); const m = v.match(/-?\d+(?:\.\d+)?/); if (!m) return 0; let n = +m[0]; if (/\bDr\b/i.test(v)) n = -Math.abs(n); else if (/\bCr\b/i.test(v)) n = Math.abs(n); return -n; };
+  const co = String(doc.getElementsByTagName('SVCURRENTCOMPANY')[0]?.textContent || '').trim();
+  const par = {}; [...doc.getElementsByTagName('GROUP')].forEach(g => { const n = nameOf(g); if (n) par[n.toLowerCase()] = one(g, 'PARENT'); });
+  const kindOf = p => { for (let i = 0, x = p; i < 12 && x; i++){ if (/^sundry\s*creditors/i.test(x)) return 'sup'; if (/^sundry\s*debtors/i.test(x)) return 'cust'; x = par[x.toLowerCase()]; } return 'oth'; };
+  const out = [];
+  [...doc.getElementsByTagName('LEDGER')].forEach(l => {
+    const name = nameOf(l); if (!name) return;
+    const mail = kids(l, 'LEDMAILINGDETAILS.LIST')[0], adr = [...kids(mail || l, 'ADDRESS.LIST').flatMap(a => kids(a, 'ADDRESS')), ...(mail ? [] : kids(l, 'ADDRESS'))].map(a => a.textContent.trim()).filter(Boolean);
+    const gr = kids(l, 'LEDGSTREGDETAILS.LIST')[0], g = (one(l, 'PARTYGSTIN', 'GSTIN') || one(gr, 'GSTIN')).toUpperCase().replace(/[^0-9A-Z]/g, '');
+    const parent = one(l, 'PARENT');
+    out.push({name, group:parent, kind:kindOf(parent), gstin:/^\d{2}[A-Z0-9]{13}$/.test(g) ? g : '', pan:one(l, 'INCOMETAXNUMBER').toUpperCase(),
+      addr1:adr[0] || '', addr2:adr[1] || '', addr3:adr.slice(2).join(', '), state:one(mail || l, 'STATE', 'LEDSTATENAME', 'STATENAME'), pincode:one(mail || l, 'PINCODE'),
+      email:one(l, 'EMAIL'), mobile:one(l, 'LEDGERMOBILE', 'LEDGERPHONE'), opening:r2(amt(one(l, 'OPENINGBALANCE')))});
+  });
+  return {co, list:out};
+}
+async function ledXmlFile(t){
+  const file = t.files[0]; if (!file) return; t.value = '';
+  let R; try { R = tallyLedgers(await file.text()); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
+  if (!R.list.length){ toast('No ledger found in this XML. In Tally: Gateway → Display → List of Accounts → Alt+E → XML (Data Interchange).'); return; }
+  const co = curCo(), cname = COS[co].name;
+  // the file says which Tally company it is: refuse the other company's file
+  const fileCo = /branditude|excoso/i.test(R.co) ? 'B' : /expert/i.test(R.co) ? 'E' : '';
+  if (fileCo && fileCo !== co){ toast(`This XML is from "${R.co}". Open the ${COS[fileCo].name} tab first, then import.`); return; }
+  F.ledRes = {busy:true, msg:`Importing ${R.list.length} ledgers into ${cname}… keep this page open.`}; forceRender = true; render();
+  const now = new Date().toISOString(), docs = R.list.map(x => { const id = ledId(co, x.name), old = D.ledgers.get(id) || {};
+    return {...old, ...x, id, co, openDate:FY_START, by:me()?.id || '', at:now}; });
+  let nSup = 0, nCust = 0; const bad = [];
+  try { await Store.setMany('ledgers', docs); } catch(e){ F.ledRes = {msg:'Could not save the ledgers: ' + e.message, bad:1}; forceRender = true; render(); return; }
+  // suppliers: add the missing Sundry Creditors to the Supplier List (name, GST, address)
+  if (SB){ try { const r = await Store.sb.from('pr_suppliers').select('id,name,gstin,addr1,addr2,addr3,state,pincode,mobile,email,exec_id,exec_name,mgr_id,mgr_name,team'); if (!r.error) SUPL = r.data || []; } catch(e){} }
+  for (const x of docs.filter(d => d.kind === 'sup')){
+    const sd = {supName:x.name, supGst:x.gstin, supAddr:{addr1:x.addr1, addr2:x.addr2, addr3:x.addr3}};
+    if (!Array.isArray(SUPL) || supFind(sd)) continue;
+    try { await poSupplier(sd, 'Tally ledgers'); nSup++; } catch(e){ if (!/already in the (supplier )?list/i.test(e.message || '')) bad.push(x.name + ': ' + (e.message || e)); }
+  }
+  // customers: add the missing Sundry Debtors to the Customer List
+  const newC = docs.filter(d => d.kind === 'cust' && !custKnown(d.name)).map(d => ({id:mapKey(d.name), party:d.name, addr1:d.addr1, addr2:d.addr2, addr3:d.addr3, gstin:d.gstin, email:d.email, mobile:d.mobile, by:me()?.id || '', at:now}));
+  if (newC.length){ try { await Store.setMany('cust_addr', newC); nCust = newC.length; } catch(e){ bad.push('customers: ' + e.message); } }
+  const k = n => docs.filter(d => d.kind === n).length;
+  F.ledRes = {bad:bad.length, msg:`Imported ${docs.length} ledgers into ${cname}: ${k('sup')} suppliers, ${k('cust')} customers, ${k('oth')} others. New in Supplier List: ${nSup} · new in Customer List: ${nCust}.${bad.length ? ' Problems: ' + bad.slice(0, 20).join(' · ') : ''}`};
+  await logAct('Accounts', `Tally ledgers imported (${cname}): ${docs.length} ledgers, ${nSup} suppliers and ${nCust} customers added`);
+  forceRender = true; render();
+}
+document.addEventListener('change', ev => { if (ev.target.id === 'led_xml') ledXmlFile(ev.target); });
+const FY_START = (() => { const [y, m] = TODAY.split('-').map(Number); return (m >= 4 ? y : y - 1) + '-04-01'; })();
+// the vouchers of one ledger: Purchase Invoices (Cr, supplier) and Sales Invoices (Dr, customer) of the same company
+function ledMoves(L){
+  const k = pkc(L.name), g = L.gstin, hit = x => (g && String(x.gstin || '').toUpperCase() === g) || pkc(x.party) === k, out = [];
+  if (L.kind !== 'cust') [...D.mat_pi.values()].filter(x => coOf(x, 'mat_pi') === L.co && hit(x)).forEach(x => out.push({date:x.date, type:'Purchase', no:x.no, ref:x.ref || '', dr:0, cr:avTot(x).total, m:'pi', id:x.id}));
+  if (L.kind !== 'sup') [...D.mat_si.values()].filter(x => coOf(x, 'mat_si') === L.co && hit(x)).forEach(x => out.push({date:x.date, type:'Sales', no:x.no, ref:x.ref || '', dr:avTot(x).total, cr:0, m:'si', id:x.id}));
+  return out.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.no).localeCompare(String(b.no), undefined, {numeric:true}));
+}
+function ledClosing(L){ return r2((+L.opening || 0) + ledMoves(L).reduce((a, r) => a + r.dr - r.cr, 0)); }
+function viewLedgers(){
+  if (F.ledI && D.ledgers.get(F.ledI)) return viewLedger(D.ledgers.get(F.ledI));
+  const co = curCo(), q = (F.ledq || '').trim().toLowerCase(), kd = F.ledk || '';
+  const all = [...D.ledgers.values()].filter(x => x.co === co);
+  const list = all.filter(x => (!kd || x.kind === kd) && (!q || [x.name, x.group, x.gstin, x.addr1, x.addr2, x.addr3].join(' ').toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name));
+  const P = pg(list, 'ledlist', 50), tot = list.reduce((a, x) => a + (+x.opening || 0), 0);
+  const R = F.ledRes, note = R ? `<div class="note ${R.bad ? '' : 'good'}" style="margin-bottom:10px">${esc(R.msg)}</div>` : '';
+  const imp = isTop() ? `<label class="btn pri" for="led_xml" style="cursor:pointer">📄 Import Tally ledgers (XML)</label><input id="led_xml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : '';
+  const body = P.items.map(x => `<tr class="clk" data-act="ledOpen" data-id="${esc(x.id)}" tabindex="0"><td class="wrap"><b>${esc(x.name)}</b>${x.gstin ? `<div class="mut mono" style="font-size:12px">${esc(x.gstin)}</div>` : ''}</td><td class="wrap">${esc(x.group || '')}</td><td>${LED_KIND[x.kind] || ''}</td><td class="r num">${drcr(x.opening)}</td><td class="r num">${drcr(ledClosing(x))}</td></tr>`).join('');
+  return `<div class="head"><div><h1>Ledgers</h1><p class="sub">${COS[co].name} · ${all.length} ledgers · click one to see its statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${imp}${XB('xLedgers')}</div></div>
+  ${note}${isTop() && !all.length ? `<div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 6px">Import the ${COS[co].name} ledgers from Tally</h2><p class="mut" style="margin:0">Open the ${COS[co].name} company in Tally → Gateway → Display → List of Accounts → Alt+E (Export) → Format: XML (Data Interchange) → Export. Then press "Import Tally ledgers (XML)" here. Name, group, GST number, address and opening balance come in. Sundry Creditors are also added to the Supplier List, Sundry Debtors to the Customer List. Importing again updates the opening balances.</p></div>` : ''}
+  <div class="bar sfb"><label class="sf"><span>Search</span><input id="ledq" data-f="ledq" type="search" placeholder="Ledger, group, GST, address" value="${esc(F.ledq || '')}" autocomplete="off"></label>
+   <label class="sf"><span>Type</span><select data-f="ledk"><option value="">All</option>${Object.entries(LED_KIND).map(([k, v]) => `<option value="${k}" ${kd === k ? 'selected' : ''}>${v}s</option>`).join('')}</select></label></div>
+  <div class="tw"><table><thead><tr><th>Ledger</th><th>Group</th><th>Type</th><th class="r">Opening (1-Apr)</th><th class="r">Closing</th></tr></thead><tbody>${body || `<tr><td colspan="5" class="empty">${all.length ? 'No ledger matches.' : 'No ledgers yet.'}</td></tr>`}</tbody>
+  ${list.length ? `<tfoot><tr><td colspan="3" class="r">Total opening (${list.length})</td><td class="r num"><b>${drcr(tot)}</b></td><td></td></tr></tfoot>` : ''}</table></div>${P.html}`;
+}
+function viewLedger(L){
+  const fr = F.ledF || '', to = F.ledT || '', M = ledMoves(L);
+  let bal = +L.opening || 0; M.filter(r => fr && r.date < fr).forEach(r => { bal += r.dr - r.cr; });
+  const open = r2(bal), shown = M.filter(r => (!fr || r.date >= fr) && (!to || r.date <= to));
+  let dr = 0, cr = 0;
+  const rows = shown.map(r => { bal += r.dr - r.cr; dr += r.dr; cr += r.cr; return `<tr class="clk" data-act="ledVch" data-m="${r.m}" data-id="${esc(r.id)}" tabindex="0"><td>${fmtD(r.date)}</td><td>${r.type}</td><td class="mono">${esc(r.no)}</td><td>${esc(r.ref)}</td><td class="r num">${r.dr ? inr(r.dr) : ''}</td><td class="r num">${r.cr ? inr(r.cr) : ''}</td><td class="r num">${drcr(bal)}</td></tr>`; }).join('');
+  const f = (k, v) => `<div><div class="mut" style="font-size:12px">${k}</div><b>${v || '—'}</b></div>`;
+  return `<div class="head"><div><button class="btn sm" data-act="ledBack">← Ledgers</button><h1 style="margin-top:8px">${esc(L.name)}</h1><p class="sub">${COS[L.co].name} · ${esc(L.group || LED_KIND[L.kind])} · Ledger statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${XB('xLedger')}<button class="btn" data-act="ledPrint">Print</button></div></div>
+  <div class="card"><div class="igrid">${f('GSTIN', esc(L.gstin))}${f('Address', esc([L.addr1, L.addr2, L.addr3].filter(Boolean).join(', ')))}${f('State', esc(L.state))}${f('Opening on 1-Apr', drcr(L.opening))}${f('Closing', drcr(r2(bal + M.filter(r => to && r.date > to).reduce((a, r) => a + r.dr - r.cr, 0))))}</div></div>
+  <div class="bar sfb" style="margin-top:12px">${`<label class="sf"><span>From date</span><input id="ledF" data-f="ledF" type="date" value="${esc(fr)}"></label><label class="sf"><span>To date</span><input id="ledT" data-f="ledT" type="date" value="${esc(to)}"></label>`}</div>
+  <div class="tw"><table><thead><tr><th>Date</th><th>Voucher type</th><th>Voucher no</th><th>Reference</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Balance</th></tr></thead>
+  <tbody><tr class="mut"><td>${fr ? fmtD(fr) : fmtD(L.openDate || FY_START)}</td><td colspan="5"><i>Opening balance</i></td><td class="r num">${drcr(open)}</td></tr>${rows || '<tr><td colspan="7" class="empty">No vouchers in this period.</td></tr>'}</tbody>
+  <tfoot><tr><td colspan="4" class="r">Total</td><td class="r num">${inr(dr)}</td><td class="r num">${inr(cr)}</td><td></td></tr><tr><td colspan="6" class="r"><b>Closing balance</b></td><td class="r num"><b>${drcr(bal)}</b></td></tr></tfoot></table></div>
+  <p class="mut" style="font-size:12px">Now: opening balance, Purchase Invoices and Sales Invoices. Payments, receipts, credit / debit notes and journals will be added here as they are imported.</p>`;
+}
+const LEDACT = {
+  ledOpen:t => { F.ledI = t.dataset.id; F.ledF = ''; F.ledT = ''; forceRender = true; render(); window.scrollTo(0, 0); },
+  ledBack:() => { F.ledI = null; forceRender = true; render(); },
+  ledPrint:() => window.print(),
+  ledVch:t => { const m = t.dataset.m; ACT.nav({dataset:{k:AVK[m].regK}}); ACT.avOpen({dataset:{m, id:t.dataset.id}}); },
+  xLedgers:() => { const co = curCo(); return exportSheet(`Ledgers_${COS[co].name}`, 'Ledgers', ['Ledger', 'Group', 'Type', 'GSTIN', 'Address', 'State', 'Opening (Dr + / Cr −)', 'Closing (Dr + / Cr −)'],
+    [...D.ledgers.values()].filter(x => x.co === co).sort((a, b) => a.name.localeCompare(b.name)).map(x => [x.name, x.group || '', LED_KIND[x.kind] || '', x.gstin || '', [x.addr1, x.addr2, x.addr3].filter(Boolean).join(', '), x.state || '', +x.opening || 0, ledClosing(x)])); },
+  xLedger:() => { const L = D.ledgers.get(F.ledI); if (!L) return; let b = +L.opening || 0; return exportSheet(`Ledger_${L.name}`.slice(0, 60), 'Ledger', ['Date', 'Voucher type', 'Voucher no', 'Reference', 'Debit', 'Credit', 'Balance (Dr + / Cr −)'],
+    [[fmtD(L.openDate || FY_START), 'Opening balance', '', '', '', '', b], ...ledMoves(L).map(r => { b = r2(b + r.dr - r.cr); return [fmtD(r.date), r.type, r.no, r.ref, r.dr || '', r.cr || '', b]; })]); },
+};
+
 // Bulk import from a Tally XML export: GRN (Receipt Note), DC / Returnable DC (Delivery Note), Receipt Note (samples back).
 // Each voucher is saved the normal way; team / executive may be missing (fill later with Edit). A voucher whose stock item
 // is not in our list (DC / Receipt Note), or that needs more stock than we have, is not saved and is listed.
@@ -3114,7 +3234,7 @@ function viewCollection(){
 const NAVIC = {"mail": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"m3 7 9 6 9-6\"/>", "contacts": "<rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/><path d=\"M7.5 17c.8-2 2.5-3 4.5-3s3.7 1 4.5 3\"/>", "billing": "<path d=\"M6 3h12v18l-3-2-3 2-3-2-3 2z\"/><path d=\"M9 8h6M9 12h6\"/>", "chat": "<path d=\"M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.6A8 8 0 1 1 21 12z\"/>", "collection": "<path d=\"M3 7a2 2 0 0 1 2-2h13v4\"/><path d=\"M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2z\"/><circle cx=\"16\" cy=\"14.5\" r=\"1.2\"/>", "wa": "<path d=\"M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.6A8 8 0 1 1 21 12z\"/><path d=\"M9 10.5c.3 1.6 1.9 3.2 3.5 3.5l1-1 1.5.6v1.4c-2.9.3-6.4-3.2-6.1-6.1H10l.6 1.5z\"/>", "dashboard": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"2\"/>", "create": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 8v8M8 12h8\"/>", "outstanding": "<path d=\"M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z\"/><path d=\"M14 3v5h5M9 13h6M9 17h6\"/>", "parties": "<circle cx=\"9\" cy=\"8\" r=\"3.5\"/><path d=\"M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .8 3.5 2.7 3.5 6\"/>", "followups": "<path d=\"M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0\"/>", "edits": "<path d=\"M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z\"/>", "activity": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>"};
 const ico = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAVIC[k] || ''}</svg>`;
 const NAV = [
-  ['dashboard','Dashboard',viewDashboard,()=>!noSales()],['wa','Send WhatsApp Alert',viewWA,()=>canAlert() && waPeople().length > 0],['mail','Send Payment Mail',viewMail,canAlert],['create','Create',viewCreate,isAdm],['outstanding','Outstanding',viewOutstanding,()=>!noSales()],['billing','Billing',viewBilling,()=>!noSales()],['collection','Collection',viewCollection,()=>!noSales()],['contacts','Customer Contacts',viewContacts,isTop],['inv_stock','Stock List',viewStock,canStock],['inv_item','Create Stock Item',viewInvItems,canStock],['po_new','Create Purchase Order',viewPOnew,canStock],['mat_in_new','Create GRN',()=>viewMatIn('new'),canStock],['mat_in','GRN Register',()=>viewMatIn('list'),canStock],['mat_po','Purchase Order List',viewPOReg,canStock],['pi_new','Create Purchase Invoice',()=>viewAvNew('pi'),canStock],['mat_pi','Purchase Register',()=>viewAvReg('pi'),canStock],['so_new','Create Sales Order',()=>viewAvNew('so'),canStock],['mat_so','Sales Order Register',()=>viewAvReg('so'),canStock],['si_new','Create Sales Invoice',()=>viewAvNew('si'),canStock],['mat_si','Sales Invoice Register',()=>viewAvReg('si'),canStock],['po_rep','PO vs Received',viewPORep,canStock],['dc_new','Create Delivery Challan',()=>viewMatOut('dc','dc'),canStock],['rdc_new','Create Returnable DC',()=>viewMatOut('dc','rdc'),canStock],['mat_dc','Delivery Challan Register',()=>viewMatOut('dc'),canStock],['mat_rdc','Returnable DC Register',()=>viewMatOut('dc'),canStock],['rn_new','Create Receipt Note',()=>viewMatOut('rn','new'),canStock],['mat_rn','Receipt Note Register',()=>viewMatOut('rn'),canStock],['backup','Backup Download',viewBackup,isAdm],['cust_list','Customer List',viewCustList,()=>isTop() || (role() === 'Manager' && !noSales())],['ps_new','Create Physical Stock',()=>viewPS('new'),canStock],['cls_stock','Closing Stock Details',viewClosing,()=>true],['mat_ps','Physical Stock Register',()=>viewPS('list'),canStock],['smp_pend','Pending Samples',viewSamplesPending,()=>true],['inv_brand','Brand',()=>viewMaster('brand'),canStock],['inv_cat','Category',()=>viewMaster('cat'),canStock],['inv_sub','Sub Category',()=>viewMaster('sub'),canStock],['inv_unit','Units',()=>viewMaster('unit'),canStock],['inv_gst','GST Percentage',()=>viewMaster('gst'),canStock],['chat','Chat',viewChat,()=>true],
+  ['dashboard','Dashboard',viewDashboard,()=>!noSales()],['wa','Send WhatsApp Alert',viewWA,()=>canAlert() && waPeople().length > 0],['mail','Send Payment Mail',viewMail,canAlert],['create','Create',viewCreate,isAdm],['outstanding','Outstanding',viewOutstanding,()=>!noSales()],['billing','Billing',viewBilling,()=>!noSales()],['collection','Collection',viewCollection,()=>!noSales()],['contacts','Customer Contacts',viewContacts,isTop],['inv_stock','Stock List',viewStock,canStock],['inv_item','Create Stock Item',viewInvItems,canStock],['po_new','Create Purchase Order',viewPOnew,canStock],['mat_in_new','Create GRN',()=>viewMatIn('new'),canStock],['mat_in','GRN Register',()=>viewMatIn('list'),canStock],['mat_po','Purchase Order List',viewPOReg,canStock],['pi_new','Create Purchase Invoice',()=>viewAvNew('pi'),canStock],['mat_pi','Purchase Register',()=>viewAvReg('pi'),canStock],['so_new','Create Sales Order',()=>viewAvNew('so'),canStock],['mat_so','Sales Order Register',()=>viewAvReg('so'),canStock],['si_new','Create Sales Invoice',()=>viewAvNew('si'),canStock],['mat_si','Sales Invoice Register',()=>viewAvReg('si'),canStock],['po_rep','PO vs Received',viewPORep,canStock],['dc_new','Create Delivery Challan',()=>viewMatOut('dc','dc'),canStock],['rdc_new','Create Returnable DC',()=>viewMatOut('dc','rdc'),canStock],['mat_dc','Delivery Challan Register',()=>viewMatOut('dc'),canStock],['mat_rdc','Returnable DC Register',()=>viewMatOut('dc'),canStock],['rn_new','Create Receipt Note',()=>viewMatOut('rn','new'),canStock],['mat_rn','Receipt Note Register',()=>viewMatOut('rn'),canStock],['backup','Backup Download',viewBackup,isAdm],['ledgers','Ledgers',viewLedgers,canLedger],['cust_list','Customer List',viewCustList,()=>isTop() || (role() === 'Manager' && !noSales())],['ps_new','Create Physical Stock',()=>viewPS('new'),canStock],['cls_stock','Closing Stock Details',viewClosing,()=>true],['mat_ps','Physical Stock Register',()=>viewPS('list'),canStock],['smp_pend','Pending Samples',viewSamplesPending,()=>true],['inv_brand','Brand',()=>viewMaster('brand'),canStock],['inv_cat','Category',()=>viewMaster('cat'),canStock],['inv_sub','Sub Category',()=>viewMaster('sub'),canStock],['inv_unit','Units',()=>viewMaster('unit'),canStock],['inv_gst','GST Percentage',()=>viewMaster('gst'),canStock],['chat','Chat',viewChat,()=>true],
   ['edits','Edit History',viewEdits,()=>true],
   ['activity','Activity log',viewActivity,()=>true]
 ];
@@ -3693,7 +3813,7 @@ async function exportX(){
 
 /* ---------- events ---------- */
 const ACT = {
-  nav:t => { S.editRow = null; if (t.dataset.k === 'mat_dc' && !t.dataset.keep) F.dcty = 'dc'; if (t.dataset.k === 'mat_rdc' && !t.dataset.keep) F.dcty = 'rdc'; if (t.dataset.k === 'inv_stock' && !t.dataset.keep){ F.stkI = ''; F.stkM = null; } if (t.dataset.k === 'cls_stock' && !t.dataset.keep){ F.csI = ''; F.stkM = null; } if (t.dataset.k === 'mat_po' && !t.dataset.keep) F.poView = ''; if (t.dataset.k !== 'mat_po') F.poXmlRes = null; if (F.matXmlRes && !F.matXmlRes.busy && !t.dataset.keep && t.dataset.k !== MX_REG[F.matXmlRes.pg]) F.matXmlRes = null; ['pi', 'so', 'si'].forEach(m => { if (t.dataset.k !== AVK[m].regK) F['avRes_' + m] = null; if (t.dataset.k === AVK[m].regK && !t.dataset.keep && F.avView) F.avView[m] = ''; }); if (!t.dataset.keep && !/_new$/.test(t.dataset.k)) F.stkRet = null; S.view = t.dataset.k; if (t.dataset.role){ F.cr = t.dataset.role; createMsg = ''; S.createOpen = true; } closeDrawer(); forceRender = true; render(); },
+  nav:t => { S.editRow = null; if (t.dataset.k === 'ledgers' && !t.dataset.keep){ F.ledI = null; F.ledRes = null; } if (t.dataset.k === 'mat_dc' && !t.dataset.keep) F.dcty = 'dc'; if (t.dataset.k === 'mat_rdc' && !t.dataset.keep) F.dcty = 'rdc'; if (t.dataset.k === 'inv_stock' && !t.dataset.keep){ F.stkI = ''; F.stkM = null; } if (t.dataset.k === 'cls_stock' && !t.dataset.keep){ F.csI = ''; F.stkM = null; } if (t.dataset.k === 'mat_po' && !t.dataset.keep) F.poView = ''; if (t.dataset.k !== 'mat_po') F.poXmlRes = null; if (F.matXmlRes && !F.matXmlRes.busy && !t.dataset.keep && t.dataset.k !== MX_REG[F.matXmlRes.pg]) F.matXmlRes = null; ['pi', 'so', 'si'].forEach(m => { if (t.dataset.k !== AVK[m].regK) F['avRes_' + m] = null; if (t.dataset.k === AVK[m].regK && !t.dataset.keep && F.avView) F.avView[m] = ''; }); if (!t.dataset.keep && !/_new$/.test(t.dataset.k)) F.stkRet = null; S.view = t.dataset.k; if (t.dataset.role){ F.cr = t.dataset.role; createMsg = ''; S.createOpen = true; } closeDrawer(); forceRender = true; render(); },
   billDelAll:() => { if (!isAdm()) return; openModal(`<h2>Delete all bill details?</h2><p>This permanently deletes all <b>${D.billing.size}</b> billing rows for every area. You can import them again from Excel afterwards. This cannot be undone.</p><div class="acts"><button class="btn" data-act="closeModal">No</button><button class="btn dng" data-act="billDelAllYes">Yes, delete all</button></div>`); },
   billDelAllYes:async t => { if (!isAdm()) return; t.disabled = true; const n = D.billing.size; const ok = await Store.delAll('billing'); if (ok) await logAct('Billing delete all', n + ' billing rows deleted'); closeModal(); forceRender = true; render(); },
   addBill:() => { if (canBill()) billModal(); },
@@ -3861,7 +3981,7 @@ const ACT = {
   ...Object.fromEntries(Object.entries(XACT).map(([k, f]) => [k, async t => { const l = t.textContent; t.textContent = 'Preparing…'; t.disabled = true; try { await f(); } finally { t.textContent = l; t.disabled = false; } }])),
   sampleX, applyModalImport, exportX, applyImport, cancelImport:() => { pendingImport = null; render(); }
 };
-Object.assign(ACT, MATACT); Object.assign(ACT, XACT2);
+Object.assign(ACT, MATACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT);
 let armed = null;
 function confirmDel(t, text){ if (armed === t.dataset.id){ armed = null; return true; } armed = t.dataset.id; t.textContent = 'Click again to confirm'; setTimeout(() => { if (armed === t.dataset.id){ armed = null; if (t.isConnected) t.textContent = 'Delete'; } }, 4000); return false; }
 document.addEventListener('click', ev => {
