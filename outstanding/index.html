@@ -2574,7 +2574,7 @@ const canAcc = () => isTop() || canStock() || role() === 'Manager';
 const canAccEdit = () => isTop();
 const ledOf = (co, name) => D.ledgers.get(ledId(co, name)) || [...D.ledgers.values()].find(x => x.co === co && pkc(x.name) === pkc(name)) || null;
 const isPartyLed = (co, name) => { const L = ledOf(co, name); return !!L && (L.kind === 'sup' || L.kind === 'cust'); };
-const bankLeds = co => [...D.ledgers.values()].filter(x => x.co === co && x.kind === 'oth' && /bank|cash/i.test((x.group || '') + ' ' + x.name)).sort((a, b) => a.name.localeCompare(b.name));
+const bankLeds = co => [...D.ledgers.values()].filter(x => x.co === co && x.kind === 'oth' && /bank\s*(accounts?|o\/?d|occ|cc)|cash[-\s]*in[-\s]*hand|^cash$|^bank$/i.test(x.group || '')).sort((a, b) => a.name.localeCompare(b.name));
 const accLines = d => (d.lines || []).filter(l => l.ledger && +l.amt);
 // Dr / Cr entries of any voucher for one ledger (used by the ledger statement and the bill-wise balances)
 const VE_MEMO = {};
@@ -2610,6 +2610,7 @@ function acForm(t, d){
 function viewAcNew(t){
   const K = ACK[t]; if (!canAccEdit()) return `<div class="card"><p>Only the Admin and Sub Admins create ${K.one.toLowerCase()}s.</p></div>`;
   if (!F.acv || F.acv.t !== t) F.acv = {t, d:acNewDoc(t)};
+  if (!F.acv.d.id && F.acv.d.co !== curCo()) F.acv.d = {...acNewDoc(t), co:curCo()};
   const d = acForm(t, F.acv.d), co = d.co || curCo(), names = [...D.ledgers.values()].filter(x => x.co === co).map(x => x.name).sort((a, b) => a.localeCompare(b));
   const T = acTot(d), inp = (k, v, o = {}) => `<input class="acf" id="acv_${k}" data-k="${k}" ${o.type ? `type="${o.type}"` : ''} value="${esc(v ?? '')}" ${o.ph ? `placeholder="${esc(o.ph)}"` : ''} ${o.list ? `list="${o.list}"` : ''} autocomplete="off" ${o.num ? 'inputmode="decimal"' : ''}>`;
   const billRows = (l, i) => { if (!isPartyLed(co, l.ledger)) return '';
@@ -3039,6 +3040,11 @@ const MATACT = {
   ...AVACT,
   moTab:t => { F.moTab = t.dataset.t; forceRender = true; render(); },
   coSet:t => { const c = t.dataset.co === 'E' ? 'E' : 'B'; F.co = c; try { localStorage.setItem('eo_co', c); } catch(e){}
+    // ledgers and accounting vouchers belong to one company: a new payment / receipt / journal starts again in the other company,
+    // an open voucher or ledger of the other company closes
+    if (F.acv && !F.acv.d.id && F.acv.d.co !== c) F.acv.d = {...acNewDoc(F.acv.t), co:c};
+    if (F.acView) Object.keys(F.acView).forEach(k => { const x = F.acView[k] && D[ACK[k].col].get(F.acView[k]); if (x && x.co !== c) F.acView[k] = ''; });
+    if (F.ledI && (D.ledgers.get(F.ledI) || {}).co !== c) F.ledI = null;
     const m = typeof CO_VIEWS[S.view] === 'string' ? CO_VIEWS[S.view] : '';
     if (m && F[m]){ F[m].co = c; if (!F[m].id && F[m].no && isAutoNo(F[m].no)) F[m].no = vno(MATCOL[m], F[m].no.split('/')[0], 'no', F[m].date, c); }
     F.stkI = ''; F.csI = ''; F.poView = ''; F.avView = {}; forceRender = true; render(); },
