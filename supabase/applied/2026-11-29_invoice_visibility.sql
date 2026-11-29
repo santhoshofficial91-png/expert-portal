@@ -50,3 +50,7 @@ create policy docs_select on public.docs for select to public using (
 -- 3rd step (applied as ledgers_visibility): docs col 'ledgers' (Tally ledgers with opening balance, per company):
 --   Admin / Sub Admin all; kind 'sup' like mat_pi (my_pi_keys by name / G:GSTIN); kind 'cust' like mat_si (my_si_keys,
 --   managers with dashboard all); other ledgers (bank, expenses …) only Admin / Sub Admin.
+
+-- 4th step (applied as accounting_vouchers_visibility): mat_cn like mat_si, mat_dn like mat_pi; mat_pay / mat_rcpt / mat_jv
+--   carry data.pk (the ledgers of the voucher): Admin / Sub Admin, or pk ?| my_pi_keys() (Payment, Journal) / pk ?| my_si_keys()
+--   (Receipt, Journal; managers with dashboard all).

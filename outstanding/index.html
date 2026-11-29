@@ -372,6 +372,7 @@ tr.flash td{background:#fef08a!important;transition:background .3s}
 .tcards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:6px 0 4px;max-width:720px}@media (max-width:560px){.tcard{padding:8px 10px!important}.tcard b{font-size:14px!important}.tcard small,.tcard span{font-size:11px!important}}.tcard{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:2px}.tcard span{font-size:12px;color:#64748b;font-weight:600}.tcard b{font-size:18px}.tcard small{color:#64748b}
 .cobar{display:inline-flex;gap:4px;padding:4px;margin:0 0 12px;background:#eef2f7;border-radius:12px}.cotab{border:0;background:transparent;padding:8px 18px;border-radius:9px;font:inherit;font-weight:700;color:#475569;cursor:pointer;min-height:38px}.cotab.on{background:#fff;color:#4338ca;box-shadow:0 1px 3px rgba(15,23,42,.15)}.cotab:focus-visible{outline:2px solid #4338ca;outline-offset:2px}
 .lnk{background:none;border:0;padding:0;color:#4338ca;text-decoration:underline;cursor:pointer;font:inherit;font-size:12px}
+.acgrid{display:grid;grid-template-columns:1fr 2fr 1fr auto;gap:8px;align-items:end}.acgrid .f{margin:0}.bills{margin-top:6px;padding:8px;background:#f7f8fc;border-radius:8px}.brow{display:grid;grid-template-columns:130px 1fr 140px auto;gap:6px;margin-bottom:6px}.brow select,.brow input{min-width:0}@media(max-width:640px){.acgrid{grid-template-columns:1fr auto}.acgrid .f{grid-column:1/-1}.acgrid .f:has(input[data-k=amt]){grid-column:1}.acgrid .f[style*='span 2']{grid-column:1/-1}.brow{grid-template-columns:1fr 1fr}.brow input[data-k=ref],.brow select[data-k=ref]{grid-column:1/-1;order:-1}}
 tr.cfr td{padding:4px 6px;background:#fafbff}tr.cfr input{width:100%;min-width:72px;box-sizing:border-box;padding:5px 7px;border:1px solid #e3e7ee;border-radius:7px;font:inherit;font-size:12.5px;background:#fff}tr.cfr input:focus{outline:2px solid #7c6cf2;outline-offset:0;border-color:#7c6cf2}
 </style>
 </head>
@@ -419,7 +420,7 @@ async function hashPw(pw, salt){
 }
 
 /* ---------- storage (shared db when available, local fallback) ---------- */
-const COLS_DB = ['ledgers','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps'];   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
+const COLS_DB = ['ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps'];   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
 const D = {}; COLS_DB.forEach(c => D[c] = new Map());
 const hasOut = u => !u || !Array.isArray(u.mods) || u.mods.includes('out'); // Payment Request-only people are not Customer Outstanding users
 const ALLU = new Map();   // every user doc (Sales and Purchase), used only by the Create pages
@@ -955,7 +956,7 @@ const FIXED_CO = {mat_in:'B', mat_dc:'E', mat_rn:'E', mat_ps:'E'};
 const coOf = (d, col) => FIXED_CO[col] || (d && (d.co === 'B' || d.co === 'E') ? d.co : (CO_DEF[col] || 'E'));
 const curCo = () => { if (F.co !== 'B' && F.co !== 'E'){ try { F.co = localStorage.getItem('eo_co') === 'E' ? 'E' : 'B'; } catch(e){ F.co = 'B'; } } return F.co; };
 const inCo = (col, co) => d => coOf(d, col) === (co || curCo());
-const CO_VIEWS = {po_new:'po', pi_new:'pi', so_new:'so', si_new:'si', mat_po:1, mat_pi:1, mat_so:1, mat_si:1, po_rep:1, ledgers:1};
+const CO_VIEWS = {po_new:'po', pi_new:'pi', so_new:'so', si_new:'si', mat_po:1, mat_pi:1, mat_so:1, mat_si:1, po_rep:1, ledgers:1, cn_new:'cn', dn_new:'dn', mat_cn:1, mat_dn:1, pay_new:1, rcpt_new:1, jv_new:1, mat_pay:1, mat_rcpt:1, mat_jv:1};
 function coBar(){ const c = curCo(); return `<div class="cobar" role="tablist" aria-label="Company">${['B', 'E'].map(k => `<button class="cotab${c === k ? ' on' : ''}" role="tab" aria-selected="${c === k}" data-act="coSet" data-co="${k}">${COS[k].name}</button>`).join('')}</div>`; }
 const coWrap = (v, html) => { const m = typeof CO_VIEWS[v] === 'string' ? CO_VIEWS[v] : ''; if (m && F[m] && !F[m].id && F[m].co !== curCo()) F[m].co = curCo(); return CO_VIEWS[v] ? coBar() + html : html; };
 const isInter = g => /^\d{2}[A-Z]/.test(String(g || '').toUpperCase()) && String(g).slice(0, 2) !== '33';
@@ -1850,9 +1851,9 @@ function docModel(m, d){
   if (AVK[m]){
     // Purchase Invoice / Sales Order / Sales Invoice: everything printed comes from the voucher itself (party, GST, address, products)
     const g = d.gstin || '', pty = {title:d.party, lines:[d.addr1, d.addr2, d.addr3, g ? 'GSTIN/UIN : ' + g : '', stName(g) ? 'State Name : ' + stName(g) : ''].filter(Boolean)};
-    const T = {pi:['PURCHASE INVOICE', 'PI', 'Supplier (Bill from)', 'Consignee (Ship to)'], so:['SALES ORDER', 'SO', 'Buyer (Bill to)', 'Consignee (Ship to)'], si:['TAX INVOICE', 'SI', 'Buyer (Bill to)', 'Consignee (Ship to)']}[m];
-    const parties = m === 'pi' ? [us(T[3]), {label:T[2], ...pty}] : [{label:T[3], ...pty}, {label:T[2], ...pty}];
-    return {kind:m, title:T[0], tag:T[1], no:d.no, co:coBlock, parties, inter:isInter(g), inputTax:m === 'pi', hsnSummary:m !== 'so',
+    const T = {pi:['PURCHASE INVOICE', 'PI', 'Supplier (Bill from)', 'Consignee (Ship to)'], so:['SALES ORDER', 'SO', 'Buyer (Bill to)', 'Consignee (Ship to)'], si:['TAX INVOICE', 'SI', 'Buyer (Bill to)', 'Consignee (Ship to)'], cn:['CREDIT NOTE', 'CN', 'Party', 'Party'], dn:['DEBIT NOTE', 'DN', 'Party', 'Party']}[m];
+    const parties = m === 'pi' ? [us(T[3]), {label:T[2], ...pty}] : m === 'cn' || m === 'dn' ? [{label:T[2], ...pty}] : [{label:T[3], ...pty}, {label:T[2], ...pty}];
+    return {kind:m, title:T[0], tag:T[1], no:d.no, co:coBlock, parties, inter:isInter(g), inputTax:m === 'pi' || m === 'dn', hsnSummary:m !== 'so',
       meta:[['Voucher No.', d.no, 'Dated', fd(d.date)], [AVK[m].ref, d.ref || '', 'Other References', d.enq || '']],
       todLabel:'Remarks', tod:d.remarks || '', other:{label:d.otherLabel || 'Other amount', amt:+d.other || 0},
       lines:(d.lines || []).map(l => ({name:l.name || '', hsn:l.hsn || '', gst:+l.gst || 0, qty:+l.qty || 0, unit:String(l.unit || 'nos').toLowerCase(), rate:+l.rate || 0, amt:+l.value || r2((+l.qty || 0) * (+l.rate || 0))}))};
@@ -2309,7 +2310,7 @@ const ymdOk = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? s : '';
 /* ---------- Purchase Order from a Tally XML file (no AI needed to read it) ---------- */
 // Tally export (Alt+E → XML) of one or more Purchase Order vouchers, or the ExpertOne TDL format (EPPOST)
 // kind: po (Purchase Order), pi (Purchase), so (Sales Order), si (Sales); the voucher type name decides
-const VCH_RE = {po:t => /purchase/i.test(t) && /order/i.test(t) || (/order/i.test(t) && !/sales/i.test(t)), pi:t => /purchase/i.test(t) && !/order/i.test(t), so:t => /sales/i.test(t) && /order/i.test(t), si:t => /sales/i.test(t) && !/order/i.test(t),
+const VCH_RE = {po:t => /purchase/i.test(t) && /order/i.test(t) || (/order/i.test(t) && !/sales/i.test(t)), pi:t => /purchase/i.test(t) && !/order|return/i.test(t), so:t => /sales/i.test(t) && /order/i.test(t), si:t => /sales/i.test(t) && !/order|return/i.test(t), cn:t => /credit\s*note|sales\s*return/i.test(t), dn:t => /debit\s*note|purchase\s*return/i.test(t),
   // GRN = Tally Receipt Note; DC / Returnable DC = Delivery Note (a type name with "returnable" → returnable DC); samples back = Rejection In / Return / Receipt
   grn:t => /receipt\s*note|grn|goods\s*receipt|material\s*in/i.test(t) && !/rejection|sample/i.test(t), dcx:t => /delivery|challan|\bdc\b|rdc|returnable|material\s*out/i.test(t), rnx:t => /receipt|rejection\s*in|return|sample/i.test(t) && !/returnable|order/i.test(t)};
 const tallyPOXml = text => tallyXml(text, 'po');
@@ -2339,9 +2340,10 @@ function tallyXml(text, kind){
     const leds = [...kids(v, 'LEDGERENTRIES.LIST'), ...kids(v, 'ALLLEDGERENTRIES.LIST')];
     const taxable = inv.reduce((a, e) => a + num(one(e, 'AMOUNT')), 0);
     const tax = leds.filter(l => /gst|cgst|sgst|igst|tax/i.test(one(l, 'LEDGERNAME')) && !/^yes$/i.test(one(l, 'ISPARTYLEDGER'))).reduce((a, l) => a + num(one(l, 'AMOUNT')), 0);
+    let lines;
     const partyAmt = leds.filter(l => /^yes$/i.test(one(l, 'ISPARTYLEDGER')) || normName(one(l, 'LEDGERNAME')) === normName(party)).reduce((a, l) => a + num(one(l, 'AMOUNT')), 0);
     const avgGst = taxable && tax ? [0, 5, 12, 18, 28].reduce((b, r) => Math.abs(r - tax / taxable * 100) < Math.abs(b - tax / taxable * 100) ? r : b, 18) : 0;
-    const lines = inv.map(e => {
+    lines = inv.map(e => {
       const rd = [...e.getElementsByTagName('RATEDETAILS.LIST')], rOf = re => rd.filter(x => re.test(one(x, 'GSTRATEDUTYHEAD'))).reduce((a, x) => a + num(one(x, 'GSTRATE')), 0);
       let gst = rOf(/igst|integrated/i) || (rOf(/cgst|central/i) + rOf(/sgst|state|ut/i)) || num(one(e, 'GSTRATE', 'IGSTRATE')) || avgGst;
       const qv = one(e, 'BILLEDQTY', 'ACTUALQTY'), desc = [...e.getElementsByTagName('BASICUSERDESCRIPTION')].map(x => x.textContent.trim()).filter(Boolean).join(' ');
@@ -2349,7 +2351,15 @@ function tallyXml(text, kind){
       return {name, qty:num(qv), unit:unitOfQ(qv) || unitOfQ(one(e, 'RATE')), rate:num(String(one(e, 'RATE')).split('/')[0]), amount:num(one(e, 'AMOUNT')), gst, hsn:one(e, 'GSTHSNNAME', 'HSNCODE', 'GSTHSNSACCODE').replace(/\D/g, '')};
     }).filter(l => l.name);
     const ref = one(v, 'BASICORDERREF', 'OTHERREFERENCES', 'REFERENCE');
-    out.push({fromXml:true, vtype:type, vno:one(v, 'VOUCHERNUMBER'), ref_no:one(v, 'REFERENCE'), ref_date:ymd(one(v, 'REFERENCEDATE')), po_no:one(v, 'VOUCHERNUMBER', 'REFERENCE'), po_date:ymd(one(v, 'DATE')), supplier_name:party, supplier_gstin:one(v, 'PARTYGSTIN', 'GSTREGISTRATIONNUMBER'),
+    // bill-wise details of the party (Agst Ref / New Ref / Advance), e.g. the invoice a credit note is against
+    const pl = leds.find(l => /^yes$/i.test(one(l, 'ISPARTYLEDGER')) || normName(one(l, 'LEDGERNAME')) === normName(party));
+    const bills = pl ? kids(pl, 'BILLALLOCATIONS.LIST').map(b => ({type:billType(one(b, 'BILLTYPE')), ref:one(b, 'NAME'), amt:num(one(b, 'AMOUNT'))})).filter(b => b.ref || b.type === 'adv') : [];
+    // credit / debit note in accounting mode (no stock items): one line from the other ledgers
+    if (!lines.length && (kind === 'cn' || kind === 'dn')){
+      const oth = leds.filter(l => l !== pl && !/gst|cgst|sgst|igst|tax|round/i.test(one(l, 'LEDGERNAME'))), base = oth.reduce((a, l) => a + num(one(l, 'AMOUNT')), 0);
+      if (base) lines.push({name:oth.map(l => one(l, 'LEDGERNAME')).join(', '), qty:0, unit:'', rate:0, amount:r2(base), gst:Math.round(tax / base * 100) || 0, hsn:''});
+    }
+    out.push({fromXml:true, bills, vtype:type, vno:one(v, 'VOUCHERNUMBER'), ref_no:one(v, 'REFERENCE'), ref_date:ymd(one(v, 'REFERENCEDATE')), po_no:one(v, 'VOUCHERNUMBER', 'REFERENCE'), po_date:ymd(one(v, 'DATE')), supplier_name:party, supplier_gstin:one(v, 'PARTYGSTIN', 'GSTREGISTRATIONNUMBER'),
       supplier_addr1:addr[0] || '', supplier_addr2:addr[1] || '', supplier_addr3:addr.slice(2).join(', ') + (one(v, 'PARTYPINCODE') && !addr.join(' ').includes(one(v, 'PARTYPINCODE')) ? ' ' + one(v, 'PARTYPINCODE') : ''),
       enq:(String(ref).match(/\d{3,6}(?:-[A-Za-z]{1,3})?/) || [''])[0], notes:one(v, 'NARRATION'), total:partyAmt || r2(taxable + tax), lines});
   });
@@ -2380,7 +2390,10 @@ async function poClassify(d){
 const AVK = {
   pi:{col:'mat_pi', one:'Purchase Invoice', reg:'Purchase Invoice List', party:'Supplier', pre:'PI', ref:"Supplier invoice / PO no", newK:'pi_new', regK:'mat_pi'},
   so:{col:'mat_so', one:'Sales Order', reg:'Sales Order List', party:'Customer', pre:'SO', ref:"Customer PO / order ref", newK:'so_new', regK:'mat_so'},
-  si:{col:'mat_si', one:'Sales Invoice', reg:'Sales Invoice List', party:'Customer', pre:'SI', ref:'Order ref', newK:'si_new', regK:'mat_si'}};
+  si:{col:'mat_si', one:'Sales Invoice', reg:'Sales Invoice List', party:'Customer', pre:'SI', ref:'Order ref', newK:'si_new', regK:'mat_si'},
+  // Credit Note: goods back from / allowance to a customer (customer Cr). Debit Note: goods back to / claim on a supplier (supplier Dr)
+  cn:{col:'mat_cn', one:'Credit Note', reg:'Credit Note List', party:'Customer', pre:'CN', ref:'Against invoice no', newK:'cn_new', regK:'mat_cn'},
+  dn:{col:'mat_dn', one:'Debit Note', reg:'Debit Note List', party:'Supplier', pre:'DN', ref:'Against invoice no', newK:'dn_new', regK:'mat_dn'}};
 const blankAvL = () => ({name:'', hsn:'', qty:'', unit:'', rate:'', value:'', gst:18});
 const avNewDoc = m => ({co:curCo(), no:'', date:TODAY, party:'', gstin:'', addr1:'', addr2:'', addr3:'', ref:'', enq:'', remarks:'', lines:[blankAvL()]});
 // other amount (transport, branding … charges) is added to the final total, without GST
@@ -2388,9 +2401,9 @@ const otherBox = (m, d) => `<div class="igrid" style="margin-top:10px;max-width:
 // Tally XML: voucher total above the products + GST = freight / other ledgers → other amount
 const xmlOther = x => { const L = x.lines || [], tx = L.reduce((a, l) => a + (+l.amount || 0), 0), tax = L.reduce((a, l) => a + (+l.amount || 0) * (+l.gst || 0) / 100, 0), o = r2((+x.total || 0) - tx - tax); return o > 2 ? {other:o, otherLabel:'Other charges (from Tally)'} : {}; };
 function avTot(d){ const L = d.lines || [], tx = r2(L.reduce((a, l) => a + (+l.value || 0), 0)), tax = r2(L.reduce((a, l) => a + (+l.value || 0) * (+l.gst || 0) / 100, 0)), oth = r2(+d.other || 0), c = tx + tax + oth; return {tx, tax, oth, total:r2(d.total && Math.abs(d.total - c) <= 2 ? d.total : c)}; }
-const avParties = m => m === 'pi' ? (SUPL || []).map(x => x.name) : matParties();
+const avParties = m => m === 'pi' || m === 'dn' ? (SUPL || []).map(x => x.name) : matParties();
 function avPartyInfo(m, name){
-  if (m === 'pi'){ const x = (SUPL || []).find(y => normName(y.name) === normName(name)); return x ? {gstin:x.gstin || '', addr1:x.addr1 || '', addr2:x.addr2 || '', addr3:x.addr3 || ''} : null; }
+  if (m === 'pi' || m === 'dn'){ const x = (SUPL || []).find(y => normName(y.name) === normName(name)); return x ? {gstin:x.gstin || '', addr1:x.addr1 || '', addr2:x.addr2 || '', addr3:x.addr3 || ''} : null; }
   const c = D.cust_addr.get(mapKey(name)); return c ? {gstin:c.gstin || '', addr1:c.addr1 || '', addr2:c.addr2 || '', addr3:c.addr3 || ''} : null;
 }
 function avInput(t, m, d, k, v){
@@ -2471,7 +2484,7 @@ async function avXmlFile(t){
       if (sm) x.supplier_name = sm.name;
       else if (sd.supName && Array.isArray(SUPL)){ try { await poSupplier(sd, 'Purchase Invoice'); x.supplier_name = sd.supName; nSup++; } catch(e){ if (!/already in the (supplier )?list/i.test(e.message || '')) bad.push(x.po_no + ': supplier ' + sd.supName + ' not created (' + (e.message || e) + ')'); } }
     }
-    const doc = avClean(m, {co:curCo(), no:x.po_no, date:x.po_date || TODAY, party:x.supplier_name, gstin:x.supplier_gstin || '', addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || '', ref:'', enq:x.enq || '', remarks:String(x.notes || '').trim().slice(0, 300), total:x.total || 0, ...xmlOther(x),
+    const doc = avClean(m, {co:curCo(), no:x.po_no, date:x.po_date || TODAY, party:x.supplier_name, gstin:x.supplier_gstin || '', addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || '', ref:(m === 'cn' || m === 'dn') ? ((x.bills || []).find(b => b.type === 'agst') || {}).ref || x.ref_no || '' : '', bills:x.bills || [], enq:x.enq || '', remarks:String(x.notes || '').trim().slice(0, 300), total:x.total || 0, ...xmlOther(x),
       lines:x.lines.map(l => ({name:l.name, item:l.item || undefined, hsn:l.hsn, qty:l.qty, unit:l.unit, rate:l.rate, value:l.amount, gst:l.gst})), src:'tally_xml'});
     try { await avStore(m, doc); n++; } catch(e){ bad.push(x.po_no + ': ' + (e.message || e)); }
   }
@@ -2544,10 +2557,231 @@ async function poXmlFile(t){
 
 
 
+
+/* ---------- Payment / Receipt / Journal (accounting vouchers, as in Tally / Zoho Books) ----------
+   Payment: "Paid from" (bank / cash, Credit) → the ledgers paid (Debit), any number of lines.
+   Receipt: "Received in" (bank / cash, Debit) ← the ledgers received from (Credit).
+   Journal: lines with Dr / Cr, totals must match.
+   A supplier / customer line is split bill-wise like Tally: Advance, Agst Ref (a pending bill) or New Ref.
+   Stored: lines [{ledger, side:'dr'|'cr', amt, bank?, bills:[{type:'adv'|'agst'|'new', ref, amt}]}]; pk = the ledgers, for access rules. */
+const ACK = {
+  pay:{col:'mat_pay', one:'Payment', reg:'Payment List', pre:'PAY', newK:'pay_new', regK:'mat_pay', bankLab:'Paid from (bank / cash)', bankSide:'cr', lineSide:'dr', partyLab:'Paid to'},
+  rcpt:{col:'mat_rcpt', one:'Receipt', reg:'Receipt List', pre:'RCT', newK:'rcpt_new', regK:'mat_rcpt', bankLab:'Received in (bank / cash)', bankSide:'dr', lineSide:'cr', partyLab:'Received from'},
+  jv:{col:'mat_jv', one:'Journal', reg:'Journal List', pre:'JV', newK:'jv_new', regK:'mat_jv'}};
+const BILLT = {agst:'Agst Ref', new:'New Ref', adv:'Advance'};
+function billType(t){ t = String(t || '').toLowerCase(); return /agst|against/.test(t) ? 'agst' : /adv/.test(t) ? 'adv' : /new/.test(t) ? 'new' : /account/.test(t) ? 'acc' : 'new'; }
+const canAcc = () => isTop() || canStock() || role() === 'Manager';
+const canAccEdit = () => isTop();
+const ledOf = (co, name) => D.ledgers.get(ledId(co, name)) || [...D.ledgers.values()].find(x => x.co === co && pkc(x.name) === pkc(name)) || null;
+const isPartyLed = (co, name) => { const L = ledOf(co, name); return !!L && (L.kind === 'sup' || L.kind === 'cust'); };
+const bankLeds = co => [...D.ledgers.values()].filter(x => x.co === co && x.kind === 'oth' && /bank|cash/i.test((x.group || '') + ' ' + x.name)).sort((a, b) => a.name.localeCompare(b.name));
+const accLines = d => (d.lines || []).filter(l => l.ledger && +l.amt);
+// Dr / Cr entries of any voucher for one ledger (used by the ledger statement and the bill-wise balances)
+const VE_MEMO = {};
+function vchEntries(co){
+  const sig = ['mat_pi', 'mat_dn', 'mat_si', 'mat_cn', 'mat_pay', 'mat_rcpt', 'mat_jv'].map(c => D[c].size).join(',') + '|' + Math.floor(Date.now() / 1500);
+  if (VE_MEMO[co] && VE_MEMO[co].sig === sig) return VE_MEMO[co].out;
+  const out = [];
+  const inv = (m, sign, type) => [...D[AVK[m].col].values()].filter(x => coOf(x, AVK[m].col) === co).forEach(x => { const t = avTot(x).total;
+    out.push({date:x.date, type, no:x.no, ref:x.ref || '', led:x.party, gst:String(x.gstin || '').toUpperCase(), dr:sign > 0 ? t : 0, cr:sign < 0 ? t : 0, m, id:x.id,
+      bills:(x.bills && x.bills.length) ? x.bills.map(b => ({...b, amt:b.amt || t})) : (m === 'cn' || m === 'dn') && x.ref ? [{type:'agst', ref:x.ref, amt:t}] : [{type:'new', ref:x.no, amt:t}]}); });
+  inv('pi', -1, 'Purchase'); inv('dn', 1, 'Debit Note'); inv('si', 1, 'Sales'); inv('cn', -1, 'Credit Note');
+  Object.entries(ACK).forEach(([t, K]) => [...D[K.col].values()].filter(x => x.co === co).forEach(x => accLines(x).forEach(l =>
+    out.push({date:x.date, type:K.one, no:x.no, ref:x.narration || '', led:l.ledger, gst:'', dr:l.side === 'dr' ? +l.amt : 0, cr:l.side === 'cr' ? +l.amt : 0, a:t, id:x.id, bills:l.bills || []}))));
+  VE_MEMO[co] = {sig, out};
+  return out;
+}
+const entOf = (L, E) => { const k = pkc(L.name), g = L.gstin; return E.filter(e => pkc(e.led) === k || (g && e.gst && e.gst === g)); };
+// pending bills of a party ledger: New Ref / Advance / invoices less Agst Ref; signed Dr + / Cr −
+function pendBills(co, name, exceptId){
+  const L = ledOf(co, name) || {name, gstin:''}, M = new Map();
+  entOf(L, vchEntries(co)).filter(e => e.id !== exceptId).forEach(e => (e.bills || []).forEach(b => { if (b.type === 'acc') return;
+    const k = pkc(b.ref) || 'adv_' + e.no, sg = e.dr ? 1 : -1, x = M.get(k) || {ref:b.ref || '(advance)', date:e.date, type:b.type, bal:0};
+    if (b.type !== 'agst' && e.date < x.date) x.date = e.date; x.bal = r2(x.bal + sg * (+b.amt || 0)); M.set(k, x); }));
+  return [...M.values()].filter(x => Math.abs(x.bal) >= 0.01).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
+const acNewDoc = t => { const K = ACK[t]; return {co:curCo(), no:'', date:TODAY, narration:'', bank:'', lines:t === 'jv' ? [{ledger:'', side:'dr', amt:'', bills:[]}, {ledger:'', side:'cr', amt:'', bills:[]}] : [{ledger:'', side:K.lineSide, amt:'', bills:[]}]}; };
+const acTot = d => { const L = accLines(d); return {dr:r2(L.filter(l => l.side === 'dr').reduce((a, l) => a + +l.amt, 0)), cr:r2(L.filter(l => l.side === 'cr').reduce((a, l) => a + +l.amt, 0))}; };
+// a payment / receipt keeps its bank line inside lines; in the form it is the "Paid from / Received in" box
+function acForm(t, d){
+  if (!d.bank && t !== 'jv'){ const b = (d.lines || []).find(l => l.bank); if (b){ d.bank = b.ledger; d.lines = d.lines.filter(l => !l.bank); } }
+  return d;
+}
+function viewAcNew(t){
+  const K = ACK[t]; if (!canAccEdit()) return `<div class="card"><p>Only the Admin and Sub Admins create ${K.one.toLowerCase()}s.</p></div>`;
+  if (!F.acv || F.acv.t !== t) F.acv = {t, d:acNewDoc(t)};
+  const d = acForm(t, F.acv.d), co = d.co || curCo(), names = [...D.ledgers.values()].filter(x => x.co === co).map(x => x.name).sort((a, b) => a.localeCompare(b));
+  const T = acTot(d), inp = (k, v, o = {}) => `<input class="acf" id="acv_${k}" data-k="${k}" ${o.type ? `type="${o.type}"` : ''} value="${esc(v ?? '')}" ${o.ph ? `placeholder="${esc(o.ph)}"` : ''} ${o.list ? `list="${o.list}"` : ''} autocomplete="off" ${o.num ? 'inputmode="decimal"' : ''}>`;
+  const billRows = (l, i) => { if (!isPartyLed(co, l.ledger)) return '';
+    const pend = pendBills(co, l.ledger, d.id), bills = l.bills || [], sum = r2(bills.reduce((a, b) => a + (+b.amt || 0), 0)), left = r2((+l.amt || 0) - sum);
+    return `<div class="bills"><div class="mut" style="font-size:12px;margin:6px 0 4px">Bill-wise details for ${esc(l.ledger)}</div>${bills.map((b, j) => `<div class="brow">
+      <select class="acf" id="acv_b${i}_${j}_type" data-l="${i}" data-b="${j}" data-k="type" aria-label="Type of reference">${Object.entries(BILLT).map(([k, v]) => `<option value="${k}" ${b.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      ${b.type === 'agst' ? `<select class="acf" id="acv_b${i}_${j}_ref" data-l="${i}" data-b="${j}" data-k="ref" aria-label="Bill"><option value="">Pick the pending bill</option>${pend.map(x => `<option value="${esc(x.ref)}" ${pkc(x.ref) === pkc(b.ref) ? 'selected' : ''}>${esc(x.ref)} · ${fmtD(x.date)} · ${drcr(x.bal)}</option>`).join('')}${b.ref && !pend.some(x => pkc(x.ref) === pkc(b.ref)) ? `<option value="${esc(b.ref)}" selected>${esc(b.ref)}</option>` : ''}</select>`
+        : `<input class="acf" id="acv_b${i}_${j}_ref" data-l="${i}" data-b="${j}" data-k="ref" value="${esc(b.ref || '')}" placeholder="${b.type === 'adv' ? 'Advance ref (PO no …)' : 'New bill ref'}" autocomplete="off">`}
+      <input class="acf r" id="acv_b${i}_${j}_amt" data-l="${i}" data-b="${j}" data-k="amt" value="${esc(b.amt ?? '')}" inputmode="decimal" placeholder="Amount">
+      <button class="btn sm" data-act="acBillDel" data-l="${i}" data-b="${j}" aria-label="Remove reference">×</button></div>`).join('')}
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn sm" data-act="acBillAdd" data-l="${i}">+ Add reference</button><span class="mut" style="font-size:12px" id="acv_left${i}">${left ? `Not allocated: ${inr(left)}` : bills.length && +l.amt ? 'Fully allocated' : ''}</span></div></div>`; };
+  const rows = d.lines.map((l, i) => `<div class="card acl" style="margin-bottom:8px;padding:10px 12px"><div class="acgrid">
+      ${t === 'jv' ? `<label class="f">Dr / Cr<select class="acf" id="acv_l${i}_side" data-l="${i}" data-k="side"><option value="dr" ${l.side === 'dr' ? 'selected' : ''}>Dr (debit)</option><option value="cr" ${l.side === 'cr' ? 'selected' : ''}>Cr (credit)</option></select></label>` : ''}
+      <label class="f" style="grid-column:span 2">${t === 'jv' ? 'Ledger' : K.partyLab + ' (ledger)'}<input class="acf" id="acv_l${i}_ledger" data-l="${i}" data-k="ledger" value="${esc(l.ledger)}" list="acv_leds" autocomplete="off" placeholder="Type to pick a ledger"></label>
+      <label class="f">Amount (₹)<input class="acf r" id="acv_l${i}_amt" data-l="${i}" data-k="amt" value="${esc(l.amt ?? '')}" inputmode="decimal"></label>
+      <button class="btn sm" data-act="acLineDel" data-l="${i}" aria-label="Remove line" style="align-self:end">×</button></div>${billRows(l, i)}</div>`).join('');
+  const bank = t === 'jv' ? '' : `<label class="f">${K.bankLab} *<input class="acf" id="acv_bank" data-k="bank" value="${esc(d.bank || '')}" list="acv_banks" autocomplete="off" placeholder="Bank or cash ledger"></label>
+    <datalist id="acv_banks">${bankLeds(co).map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>`;
+  const totH = t === 'jv' ? `Debit <b>${inr(T.dr)}</b> · Credit <b>${inr(T.cr)}</b>${T.dr !== T.cr ? ` · <span style="color:#b42318">Difference ${inr(Math.abs(T.dr - T.cr))}</span>` : ''}` : `Total <b>${inr(t === 'pay' ? T.dr : T.cr)}</b>`;
+  return `<div class="head"><div><h1>${d.id ? 'Edit' : 'Create'} ${K.one}</h1><p class="sub">${COS[co].name}${t === 'jv' ? ' · debit and credit must be equal' : ''}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${d.id ? '' : `<label class="btn" for="acx_${t}" style="cursor:pointer">📄 Import Tally XML (bulk)</label><input id="acx_${t}" class="acxml" data-t="${t}" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">`}<button class="btn" data-act="go" data-k="${K.regK}">${K.reg}</button></div></div>
+  <div class="card"><div class="igrid"><label class="f">${K.one} no${inp('no', d.no, {ph:'Auto: ' + K.pre + '/…'})}</label><label class="f">Date *${inp('date', d.date, {type:'date'})}</label>${bank}</div></div>
+  <h2 style="margin:14px 0 8px">${t === 'jv' ? 'Entries' : t === 'pay' ? 'Debit (paid to)' : 'Credit (received from)'}</h2>
+  <datalist id="acv_leds">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>${rows}
+  <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button class="btn" data-act="acLineAdd">+ Add line</button><span id="acv_tot" style="margin-left:auto">${totH}</span></div>
+  <div class="card" style="margin-top:12px"><label class="f">Narration<textarea class="acf" id="acv_narration" data-k="narration" rows="2">${esc(d.narration || '')}</textarea></label></div>
+  <p class="err" id="acv_err" role="alert"></p>
+  <div class="acts" style="justify-content:flex-start"><button class="btn pri" data-act="acSave">Save ${K.one}</button><button class="btn" data-act="acCancel">Cancel</button></div>
+  ${names.length ? '' : `<div class="note" style="margin-top:10px">No ledgers in ${COS[co].name} yet. Import them first: Accounts → Ledgers → Import Tally ledgers.</div>`}`;
+}
+// redraw after the event that caused it (a redraw during blur / change removes the field being left)
+const acRedraw = () => { clearTimeout(acRedraw.t); acRedraw.t = setTimeout(() => { forceRender = true; render(); }, 0); };
+function acInput(t){
+  const A = F.acv; if (!A) return; const d = A.d, k = t.dataset.k, v = t.value;
+  if (t.dataset.b != null){ const b = ((d.lines[+t.dataset.l] || {}).bills || [])[+t.dataset.b]; if (!b) return; b[k] = v;
+    if (k === 'ref' && b.type === 'agst' && !+b.amt){ const L = d.lines[+t.dataset.l], p = pendBills(d.co, L.ledger, d.id).find(x => pkc(x.ref) === pkc(v)); if (p){ const sum = L.bills.reduce((a, y) => y === b ? a : a + (+y.amt || 0), 0); b.amt = r2(Math.min(Math.abs(p.bal), Math.max(0, (+L.amt || 0) - sum)) || Math.abs(p.bal)); } }
+    if (k === 'type' || k === 'ref'){ acRedraw(); return; } }
+  else if (t.dataset.l != null){ const l = d.lines[+t.dataset.l]; if (!l) return; l[k] = v;
+    if (k === 'ledger' || k === 'side'){ if (t.type !== 'text' || isPartyLed(d.co, v) || k === 'side'){ if (isPartyLed(d.co, l.ledger) && !(l.bills || []).length) l.bills = [{type:'agst', ref:'', amt:''}]; if (!isPartyLed(d.co, l.ledger)) l.bills = []; acRedraw(); return; } } }
+  else d[k] = v;
+  const T = acTot(d), e = document.getElementById('acv_tot'); if (e) e.innerHTML = A.t === 'jv' ? `Debit <b>${inr(T.dr)}</b> · Credit <b>${inr(T.cr)}</b>${T.dr !== T.cr ? ` · <span style="color:#b42318">Difference ${inr(Math.abs(T.dr - T.cr))}</span>` : ''}` : `Total <b>${inr(A.t === 'pay' ? T.dr : T.cr)}</b>`;
+  d.lines.forEach((l, i) => { const x = document.getElementById('acv_left' + i); if (!x) return; const left = r2((+l.amt || 0) - (l.bills || []).reduce((a, b) => a + (+b.amt || 0), 0)); x.textContent = left ? `Not allocated: ${inr(left)}` : (l.bills || []).length && +l.amt ? 'Fully allocated' : ''; });
+}
+document.addEventListener('input', ev => { if (ev.target.classList && ev.target.classList.contains('acf') && ev.target.tagName !== 'SELECT') acInput(ev.target); });
+document.addEventListener('change', ev => { if (ev.target.classList && ev.target.classList.contains('acf')) acInput(ev.target); if (ev.target.classList && ev.target.classList.contains('acxml')) acXmlFile(ev.target); });
+// checks + the stored shape (bank line inside lines)
+function acBuild(t, d){
+  const K = ACK[t], co = d.co || curCo(), lines = d.lines.map(l => ({ledger:String(l.ledger || '').trim(), side:t === 'jv' ? (l.side === 'cr' ? 'cr' : 'dr') : K.lineSide, amt:r2(+l.amt || 0),
+    bills:(l.bills || []).filter(b => b.ref || +b.amt || b.type === 'adv').map(b => ({type:b.type, ref:String(b.ref || '').trim(), amt:r2(+b.amt || 0)}))})).filter(l => l.ledger || l.amt);
+  if (!d.date) return 'Pick the date.';
+  if (!lines.length) return 'Add at least one line.';
+  for (const l of lines){
+    if (!l.ledger) return 'Pick the ledger on every line.';
+    if (!ledOf(co, l.ledger)) return `"${l.ledger}" is not a ledger of ${COS[co].name}. Pick it from the list (import the ledgers from Tally first).`;
+    if (!(l.amt > 0)) return `Enter the amount for ${l.ledger}.`;
+    if (isPartyLed(co, l.ledger)){
+      if (!l.bills.length) return `Add the bill-wise reference for ${l.ledger} (Advance, Agst Ref or New Ref).`;
+      for (const b of l.bills){ if (!(b.amt > 0)) return `Enter the amount of each reference of ${l.ledger}.`; if (b.type !== 'adv' && !b.ref) return `Pick or type the bill reference of ${l.ledger}.`; }
+      const sum = r2(l.bills.reduce((a, b) => a + b.amt, 0)); if (Math.abs(sum - l.amt) > 0.01) return `${l.ledger}: references total ${inr(sum)} but the line is ${inr(l.amt)}. Make them equal.`;
+    } else l.bills = [];
+  }
+  if (t !== 'jv'){ const b = String(d.bank || '').trim(); if (!b) return `Pick the ${K.bankLab.split(' (')[0].toLowerCase()} ledger.`; if (!ledOf(co, b)) return `"${b}" is not a ledger of ${COS[co].name}.`;
+    lines.push({ledger:b, side:K.bankSide, amt:r2(lines.reduce((a, l) => a + l.amt, 0)), bank:true, bills:[]}); }
+  const dr = r2(lines.filter(l => l.side === 'dr').reduce((a, l) => a + l.amt, 0)), cr = r2(lines.filter(l => l.side === 'cr').reduce((a, l) => a + l.amt, 0));
+  if (Math.abs(dr - cr) > 0.01) return `Debit ${inr(dr)} and credit ${inr(cr)} are not equal.`;
+  const no = String(d.no || '').trim() || vno(K.col, K.pre, 'no', d.date, co);
+  if ([...D[K.col].values()].some(x => x.id !== d.id && x.co === co && normName(x.no) === normName(no))) return `${K.one} no ${no} is already used in ${COS[co].name}.`;
+  return {...d, co, no, lines, total:dr, pk:[...new Set(lines.map(l => pkc(l.ledger)))], narration:String(d.narration || '').trim()};
+}
+async function acStore(t, doc){ const K = ACK[t], id = doc.id || uid(t); delete doc.bank; await Store.set(K.col, id, {...doc, id, by:doc.by || S.me, at:doc.at || nowISO(), editedAt:doc.id ? nowISO() : undefined}); return id; }
+function acParty(x){ const L = (x.lines || []).filter(l => !l.bank); return [...new Set(L.map(l => l.ledger))].join(', '); }
+function viewAcReg(t){
+  const K = ACK[t], co = curCo();
+  if (F.acView && F.acView[t] && D[K.col].get(F.acView[t])) return viewAcOne(t, D[K.col].get(F.acView[t]));
+  const q = (F['acq_' + t] || '').trim().toLowerCase(), cells = x => [fmtD(x.date), x.no, acParty(x), ((x.lines || []).find(l => l.bank) || {}).ledger || '', inr(x.total) + ' ' + x.total];
+  const all = [...D[K.col].values()].filter(x => x.co === co);
+  const L = all.filter(x => cfDateOk('ac' + t, x.date) && cfOk('ac' + t, cells(x)) && (!q || [x.no, acParty(x), x.narration].join(' ').toLowerCase().includes(q))).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.no).localeCompare(String(a.no), undefined, {numeric:true}));
+  const P = pg(L, 'acreg_' + t, 50), tot = r2(L.reduce((a, x) => a + (+x.total || 0), 0)), R = F['acRes_' + t];
+  const body = P.items.map(x => `<tr class="clk" data-act="acOpen" data-t="${t}" data-id="${esc(x.id)}" tabindex="0"><td>${fmtD(x.date)}</td><td class="mono"><b>${esc(x.no)}</b></td><td class="wrap">${esc(acParty(x))}</td><td class="wrap">${esc(((x.lines || []).find(l => l.bank) || {}).ledger || '')}</td><td class="r num">${inr(x.total)}</td></tr>`).join('');
+  return `<div class="head"><div><h1>${K.reg}</h1><p class="sub">${COS[co].name} · ${all.length} ${K.one.toLowerCase()}${all.length === 1 ? '' : 's'} · click one to see its entries</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${canAccEdit() ? `<button class="btn pri" data-act="go" data-k="${K.newK}">+ Create ${K.one}</button><label class="btn" for="acr_${t}" style="cursor:pointer">📄 Import Tally XML</label><input id="acr_${t}" class="acxml" data-t="${t}" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : ''}${XB('acExport')}</div></div>
+  ${R ? `<div class="note ${R.bad ? '' : 'good'}" style="margin-bottom:10px">${esc(R.msg)}</div>` : ''}
+  <div class="bar sfb"><label class="sf"><span>Search</span><input id="acq_${t}" data-f="acq_${t}" type="search" placeholder="No, ledger, narration" value="${esc(F['acq_' + t] || '')}" autocomplete="off"></label>${cfDates('ac' + t)}</div>
+  <div class="tw"><table><thead><tr><th>Date</th><th>${K.one} no</th><th>${t === 'jv' ? 'Ledgers' : t === 'pay' ? 'Paid to' : 'Received from'}</th><th>${t === 'jv' ? '' : t === 'pay' ? 'Paid from' : 'Received in'}</th><th class="r">Amount</th></tr>${cfRow('ac' + t, 5)}</thead>
+  <tbody>${body || `<tr><td colspan="5" class="empty">${all.length ? `No ${K.one.toLowerCase()} matches these filters.` : `No ${K.one.toLowerCase()}s in ${COS[co].name} yet.`}</td></tr>`}</tbody>${L.length ? `<tfoot><tr><td colspan="4" class="r">Total (${L.length})</td><td class="r num"><b>${inr(tot)}</b></td></tr></tfoot>` : ''}</table></div>${P.html}`;
+}
+function viewAcOne(t, x){
+  const K = ACK[t], L = x.lines || [], f = (k, v) => `<div><div class="mut" style="font-size:12px">${k}</div><b>${v || '—'}</b></div>`;
+  const rows = L.map(l => `<tr><td class="wrap"><b>${esc(l.ledger)}</b>${l.bank ? ' <span class="mut">(bank / cash)</span>' : ''}${(l.bills || []).map(b => `<div class="mut" style="font-size:12px">${BILLT[b.type] || 'On Account'} · ${esc(b.ref || '')} · ${inr(b.amt)}</div>`).join('')}</td><td class="r num">${l.side === 'dr' ? inr(l.amt) : ''}</td><td class="r num">${l.side === 'cr' ? inr(l.amt) : ''}</td></tr>`).join('');
+  const T = acTot(x);
+  return `<div class="head"><div><h1 style="margin-top:8px">${esc(x.no)}</h1><p class="sub">${K.one} · ${COS[x.co].name} · ${fmtD(x.date)}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="acPrint" data-t="${t}" data-id="${esc(x.id)}">Print preview</button>${canAccEdit() ? `<button class="btn" data-act="acEdit" data-t="${t}" data-id="${esc(x.id)}">Edit</button>` : ''}${isAdm() ? `<button class="btn dng" data-act="acDel" data-t="${t}" data-id="${esc(x.id)}">Delete</button>` : ''}</div></div>
+  <div class="card"><div class="igrid">${f(K.one + ' no', esc(x.no))}${f('Date', fmtD(x.date))}${t !== 'jv' ? f(K.bankLab.split(' (')[0], esc((L.find(l => l.bank) || {}).ledger || '')) : ''}${f('Amount', inr(x.total))}${f('Narration', esc(x.narration || ''))}</div></div>
+  <div class="tw" style="margin-top:12px"><table><thead><tr><th>Particulars</th><th class="r">Debit</th><th class="r">Credit</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td class="r"><b>Total</b></td><td class="r num"><b>${inr(T.dr)}</b></td><td class="r num"><b>${inr(T.cr)}</b></td></tr></tfoot></table></div>`;
+}
+function acPrintHTML(t, x){
+  const K = ACK[t], C = COINFO[COS[x.co].key] || {}, L = x.lines || [], T = acTot(x);
+  const rows = L.map(l => `<tr><td><b>${esc(l.ledger)}</b>${(l.bills || []).map(b => `<div class="sm">${BILLT[b.type] || 'On Account'} ${esc(b.ref || '')} &nbsp; ${pn(b.amt)} ${l.side === 'dr' ? 'Dr' : 'Cr'}</div>`).join('')}</td><td class="r">${l.side === 'dr' ? pn(l.amt) : ''}</td><td class="r">${l.side === 'cr' ? pn(l.amt) : ''}</td></tr>`).join('');
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(K.pre + ' ' + x.no)}</title><style>@page{size:A4;margin:12mm}body{font:12px/1.4 Arial,Helvetica,sans-serif;color:#000;margin:0}
+  .co{text-align:center;margin-bottom:6px}.co b{font-size:15px}.ttl{text-align:center;font-weight:700;font-size:14px;margin:8px 0;letter-spacing:.04em}.meta{display:flex;justify-content:space-between;margin-bottom:6px}
+  table{width:100%;border-collapse:collapse}th,td{border:1px solid #000;padding:5px 7px;vertical-align:top}th{background:#f2f2f2}.r{text-align:right;white-space:nowrap}.sm{font-size:11px;padding-left:12px}.nar{margin-top:8px}.sig{margin-top:40px;display:flex;justify-content:space-between}
+  @media print{.np{display:none}}</style></head><body><div class="np" style="text-align:center;margin:8px"><button onclick="print()">Print</button></div>
+  <div class="co"><b>${esc(C.name || COS[x.co].name)}</b><div>${(C.lines || []).map(esc).join(', ')}</div>${C.gstin ? `<div>GSTIN: ${esc(C.gstin)}</div>` : ''}</div>
+  <div class="ttl">${K.one.toUpperCase()} VOUCHER</div><div class="meta"><span>No. : <b>${esc(x.no)}</b></span><span>Dated : <b>${fmtD(x.date)}</b></span></div>
+  <table><thead><tr><th>Particulars</th><th class="r" style="width:22%">Debit</th><th class="r" style="width:22%">Credit</th></tr></thead><tbody>${rows}</tbody>
+  <tfoot><tr><td class="r"><b>Total</b></td><td class="r"><b>${pn(T.dr)}</b></td><td class="r"><b>${pn(T.cr)}</b></td></tr></tfoot></table>
+  <div class="nar"><b>Amount (in words):</b> ${inWords(x.total)}</div>${x.narration ? `<div class="nar"><b>Narration:</b> ${esc(x.narration)}</div>` : ''}
+  <div class="sig"><span>Receiver's Signature</span><span>Authorised Signatory</span></div></body></html>`;
+}
+// Tally XML: Payment / Receipt / Journal vouchers with their ledger entries and bill-wise details
+function tallyAccXml(text, t){
+  text = String(text || '').replace(/^﻿/, '').replace(/&#(?:[0-8]|1[124-9]|2\d|3[01]);/g, '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+  const doc = new DOMParser().parseFromString(text, 'text/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('This is not a valid XML file. Export it again from Tally (Alt+E → XML).');
+  const kids = (el, tag) => el ? [...el.children].filter(c => c.tagName.toUpperCase() === tag) : [];
+  const one = (el, ...tags) => { for (const g of tags){ const c = kids(el, g)[0]; if (c && c.textContent.trim()) return c.textContent.trim(); } return ''; };
+  const sn = v => { const m = String(v || '').replace(/,/g, '').match(/-?\d+(?:\.\d+)?/); return m ? +m[0] : 0; };
+  const ymd = v => { const m = /^(\d{4})(\d{2})(\d{2})$/.exec(String(v || '').trim()); return m ? `${m[1]}-${m[2]}-${m[3]}` : ''; };
+  const RE = {pay:/payment/i, rcpt:/receipt/i, jv:/journal/i}[t], out = [], types = new Set();
+  [...doc.getElementsByTagName('VOUCHER')].forEach(v => {
+    const type = (v.getAttribute('VCHTYPE') || one(v, 'VOUCHERTYPENAME')).trim(); if (type) types.add(type);
+    if (!RE.test(type) || /note/i.test(type)) return;
+    if (/^yes$/i.test(one(v, 'ISCANCELLED')) || /^yes$/i.test(one(v, 'ISOPTIONAL'))) return;
+    const lines = [...kids(v, 'ALLLEDGERENTRIES.LIST'), ...kids(v, 'LEDGERENTRIES.LIST')].map(e => { const a = sn(one(e, 'AMOUNT'));   // Tally: Dr is −
+      return {ledger:one(e, 'LEDGERNAME'), side:a < 0 ? 'dr' : 'cr', amt:r2(Math.abs(a)), bills:kids(e, 'BILLALLOCATIONS.LIST').map(b => ({type:billType(one(b, 'BILLTYPE')), ref:one(b, 'NAME'), amt:r2(Math.abs(sn(one(b, 'AMOUNT'))))})).filter(b => b.amt)}; }).filter(l => l.ledger && l.amt);
+    if (lines.length) out.push({no:one(v, 'VOUCHERNUMBER'), date:ymd(one(v, 'DATE')), narration:one(v, 'NARRATION'), lines});
+  });
+  const cur = [...doc.getElementsByTagName('SVCURRENTCOMPANY')].map(x => x.textContent).join(' ');
+  out.co = /branditude|excoso/i.test(cur) ? 'B' : /expert/i.test(cur) ? 'E' : ''; out.types = [...types];
+  return out;
+}
+async function acXmlFile(inp){
+  const t = inp.dataset.t, K = ACK[t], file = inp.files[0]; if (!file) return; inp.value = '';
+  let L; try { L = tallyAccXml(await file.text(), t); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
+  if (!L.length){ toast(`No ${K.one} voucher found in this XML.${L.types.length ? ' Voucher types in the file: ' + L.types.join(', ') + '.' : ''} In Tally: Day Book (or the ${K.one} register) → Alt+E → XML (Data Interchange).`); return; }
+  const co = curCo(); if (L.co && L.co !== co){ toast(`This XML is from ${COS[L.co].name}. Open the ${COS[L.co].name} tab first, then import.`); return; }
+  F['acRes_' + t] = {msg:`Importing ${L.length} ${K.one.toLowerCase()}s… keep this page open.`}; ACT.nav({dataset:{k:K.regK, keep:1}}); forceRender = true; render();
+  const have = new Set([...D[K.col].values()].filter(x => x.co === co).map(x => normName(x.no))), now = nowISO(), docs = [], unk = new Set(); let skip = 0;
+  for (const x of L){
+    if (x.no && have.has(normName(x.no))){ skip++; continue; }
+    if (t !== 'jv'){ const bs = K.bankSide, b = x.lines.find(l => l.side === bs && !isPartyLed(co, l.ledger)) || x.lines.find(l => l.side === bs); if (b) b.bank = true; }
+    x.lines.forEach(l => { if (!ledOf(co, l.ledger)) unk.add(l.ledger); });
+    const dr = r2(x.lines.filter(l => l.side === 'dr').reduce((a, l) => a + l.amt, 0));
+    docs.push({id:uid(t), co, no:x.no || vno(K.col, K.pre, 'no', x.date, co), date:x.date || TODAY, narration:x.narration, lines:x.lines, total:dr, pk:[...new Set(x.lines.map(l => pkc(l.ledger)))], src:'tally_xml', by:S.me, at:now});
+    have.add(normName(x.no));
+  }
+  try { if (docs.length) await Store.setMany(K.col, docs); } catch(e){ F['acRes_' + t] = {bad:1, msg:'Could not save: ' + e.message}; forceRender = true; render(); return; }
+  F['acRes_' + t] = {bad:unk.size ? 1 : 0, msg:`Saved ${docs.length} of ${L.length} ${K.one.toLowerCase()}s from ${file.name} in ${COS[co].name}${skip ? ` · ${skip} already saved (skipped)` : ''}.${unk.size ? ` ${unk.size} ledger${unk.size === 1 ? ' is' : 's are'} not in the Ledgers list yet (import the Tally ledgers again): ${[...unk].slice(0, 15).join(', ')}${unk.size > 15 ? ' …' : ''}` : ''}`};
+  await logAct('Accounts', `Tally XML import (${K.one}): ${docs.length} saved in ${COS[co].name}`);
+  forceRender = true; render();
+}
+const ACACT = {
+  acLineAdd:() => { const A = F.acv; if (!A) return; A.d.lines.push({ledger:'', side:A.t === 'jv' ? 'dr' : ACK[A.t].lineSide, amt:'', bills:[]}); forceRender = true; render(); },
+  acLineDel:t => { const A = F.acv; if (!A) return; A.d.lines.splice(+t.dataset.l, 1); if (!A.d.lines.length) A.d.lines.push({ledger:'', side:A.t === 'jv' ? 'dr' : ACK[A.t].lineSide, amt:'', bills:[]}); forceRender = true; render(); },
+  acBillAdd:t => { const A = F.acv, l = A && A.d.lines[+t.dataset.l]; if (!l) return; l.bills = l.bills || []; const left = r2((+l.amt || 0) - l.bills.reduce((a, b) => a + (+b.amt || 0), 0)); l.bills.push({type:'agst', ref:'', amt:left > 0 ? left : ''}); forceRender = true; render(); },
+  acBillDel:t => { const A = F.acv, l = A && A.d.lines[+t.dataset.l]; if (!l) return; l.bills.splice(+t.dataset.b, 1); forceRender = true; render(); },
+  acCancel:() => { const t = F.acv ? F.acv.t : 'pay'; F.acv = null; ACT.nav({dataset:{k:ACK[t].regK}}); },
+  acSave:async t => { const A = F.acv; if (!A || t.disabled) return; const r = acBuild(A.t, A.d), err = document.getElementById('acv_err');
+    if (typeof r === 'string'){ if (err) err.textContent = r; toast(r); return; }
+    t.disabled = true; try { const id = await acStore(A.t, r); await logAct('Accounts', `${ACK[A.t].one} ${A.d.id ? 'edited' : 'created'}: ${r.no} · ${acParty(r)} · ₹${r.total}`); const k = A.t; F.acv = null; F.acView = F.acView || {}; F.acView[k] = id; ACT.nav({dataset:{k:ACK[k].regK, keep:1}}); F.acView[k] = id; forceRender = true; render(); toastOk(`Saved ${r.no}.`); }
+    catch(e){ toast('Could not save: ' + (e.message || e)); t.disabled = false; } },
+  acOpen:t => { F.acView = F.acView || {}; F.acView[t.dataset.t] = t.dataset.id; forceRender = true; render(); window.scrollTo(0, 0); },
+  acEdit:t => { const K = ACK[t.dataset.t], x = D[K.col].get(t.dataset.id); if (!x) return; F.acv = {t:t.dataset.t, d:JSON.parse(JSON.stringify(x))}; F.acvKeep = true; ACT.nav({dataset:{k:K.newK}}); },
+  acDel:async t => { const K = ACK[t.dataset.t], x = D[K.col].get(t.dataset.id); if (!x || !isAdm()) return; if (!confirm(`Delete ${K.one} ${x.no}?`)) return; await Store.del(K.col, x.id); await logAct('Accounts', `${K.one} deleted: ${x.no}`); F.acView[t.dataset.t] = ''; forceRender = true; render(); },
+  acPrint:t => { const x = D[ACK[t.dataset.t].col].get(t.dataset.id); if (!x) return; const w = window.open('', '_blank'); if (!w){ toast('Allow pop-ups for this site to print.'); return; } w.document.open(); w.document.write(acPrintHTML(t.dataset.t, x)); w.document.close(); w.focus(); },
+  acExport:() => { const t = {mat_pay:'pay', mat_rcpt:'rcpt', mat_jv:'jv'}[S.view] || 'pay', K = ACK[t], co = curCo();
+    return exportSheet(`${K.reg.replace(/ /g, '_')}_${COS[co].name}`, K.one, ['Date', K.one + ' no', 'Ledger', 'Dr / Cr', 'Amount', 'Bill type', 'Bill ref', 'Bill amount', 'Narration'],
+      [...D[K.col].values()].filter(x => x.co === co).sort((a, b) => String(a.date).localeCompare(String(b.date))).flatMap(x => (x.lines || []).flatMap(l => (l.bills && l.bills.length ? l.bills : [null]).map((b, i) => [fmtD(x.date), x.no, l.ledger, l.side === 'dr' ? 'Dr' : 'Cr', i ? '' : l.amt, b ? BILLT[b.type] || 'On Account' : '', b ? b.ref : '', b ? b.amt : '', x.narration || '']))));
+  },
+};
+
 /* ---------- browser Back / Forward ----------
    Every screen change (menu item, opening a voucher, a ledger, a stock item, a month …) becomes a browser history entry,
    so Chrome's ← / → (and Alt+←, the mouse back button, Backspace outside a text box) move between screens like web pages. */
-const navKey = () => JSON.stringify({v:S.view, po:F.poView || '', av:F.avView || {}, si:F.stkI || '', ci:F.csI || '', sm:F.stkM ?? null, sy:F.stkY || '', li:F.ledI || '', co:curCo()});
+const navKey = () => JSON.stringify({v:S.view, po:F.poView || '', av:F.avView || {}, si:F.stkI || '', ci:F.csI || '', sm:F.stkM ?? null, sy:F.stkY || '', li:F.ledI || '', ac:F.acView || {}, co:curCo()});
 let navLast = null, navBusy = false;
 function navTrack(){
   if (navBusy || !me()) return;
@@ -2571,7 +2805,7 @@ function navApply(st){
   try {
     if (o.co && o.co !== curCo()){ F.co = o.co; try { localStorage.setItem('eo_co', o.co); } catch(e){} }
     if (o.v !== S.view) ACT.nav({dataset:{k:o.v, keep:1}});
-    F.poView = o.po; F.avView = o.av || {}; F.stkI = o.si || null; F.csI = o.ci || null; F.stkM = o.sm; if (o.sy) F.stkY = o.sy; F.ledI = o.li || null;
+    F.poView = o.po; F.avView = o.av || {}; F.stkI = o.si || null; F.csI = o.ci || null; F.stkM = o.sm; if (o.sy) F.stkY = o.sy; F.ledI = o.li || null; F.acView = o.ac || {};
     forceRender = true; render();
     const m = $('#main'); if (m) m.scrollTop = st.y || 0;
   } finally { navBusy = false; navLast = navKey(); }
@@ -2647,10 +2881,9 @@ document.addEventListener('change', ev => { if (ev.target.id === 'led_xml') ledX
 const FY_START = (() => { const [y, m] = TODAY.split('-').map(Number); return (m >= 4 ? y : y - 1) + '-04-01'; })();
 // the vouchers of one ledger: Purchase Invoices (Cr, supplier) and Sales Invoices (Dr, customer) of the same company
 function ledMoves(L){
-  const k = pkc(L.name), g = L.gstin, hit = x => (g && String(x.gstin || '').toUpperCase() === g) || pkc(x.party) === k, out = [];
-  if (L.kind !== 'cust') [...D.mat_pi.values()].filter(x => coOf(x, 'mat_pi') === L.co && hit(x)).forEach(x => out.push({date:x.date, type:'Purchase', no:x.no, ref:x.ref || '', dr:0, cr:avTot(x).total, m:'pi', id:x.id}));
-  if (L.kind !== 'sup') [...D.mat_si.values()].filter(x => coOf(x, 'mat_si') === L.co && hit(x)).forEach(x => out.push({date:x.date, type:'Sales', no:x.no, ref:x.ref || '', dr:avTot(x).total, cr:0, m:'si', id:x.id}));
-  return out.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.no).localeCompare(String(b.no), undefined, {numeric:true}));
+  // every voucher of the ledger's company: invoices, notes, payments, receipts, journals
+  return entOf(L, vchEntries(L.co)).map(e => ({date:e.date, type:e.type, no:e.no, ref:e.ref, dr:e.dr, cr:e.cr, m:e.m, a:e.a, id:e.id}))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.no).localeCompare(String(b.no), undefined, {numeric:true}));
 }
 function ledClosing(L){ return r2((+L.opening || 0) + ledMoves(L).reduce((a, r) => a + r.dr - r.cr, 0)); }
 function viewLedgers(){
@@ -2674,21 +2907,21 @@ function viewLedger(L){
   let bal = +L.opening || 0; M.filter(r => fr && r.date < fr).forEach(r => { bal += r.dr - r.cr; });
   const open = r2(bal), shown = M.filter(r => (!fr || r.date >= fr) && (!to || r.date <= to));
   let dr = 0, cr = 0;
-  const rows = shown.map(r => { bal += r.dr - r.cr; dr += r.dr; cr += r.cr; return `<tr class="clk" data-act="ledVch" data-m="${r.m}" data-id="${esc(r.id)}" tabindex="0"><td>${fmtD(r.date)}</td><td>${r.type}</td><td class="mono">${esc(r.no)}</td><td>${esc(r.ref)}</td><td class="r num">${r.dr ? inr(r.dr) : ''}</td><td class="r num">${r.cr ? inr(r.cr) : ''}</td><td class="r num">${drcr(bal)}</td></tr>`; }).join('');
+  const rows = shown.map(r => { bal += r.dr - r.cr; dr += r.dr; cr += r.cr; return `<tr class="clk" data-act="ledVch" data-m="${r.m || ''}" data-a="${r.a || ''}" data-id="${esc(r.id)}" tabindex="0"><td>${fmtD(r.date)}</td><td>${r.type}</td><td class="mono">${esc(r.no)}</td><td>${esc(r.ref)}</td><td class="r num">${r.dr ? inr(r.dr) : ''}</td><td class="r num">${r.cr ? inr(r.cr) : ''}</td><td class="r num">${drcr(bal)}</td></tr>`; }).join('');
   const f = (k, v) => `<div><div class="mut" style="font-size:12px">${k}</div><b>${v || '—'}</b></div>`;
-  return `<div class="head"><div><button class="btn sm" data-act="ledBack">← Ledgers</button><h1 style="margin-top:8px">${esc(L.name)}</h1><p class="sub">${COS[L.co].name} · ${esc(L.group || LED_KIND[L.kind])} · Ledger statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${XB('xLedger')}<button class="btn" data-act="ledPrint">Print</button></div></div>
+  return `<div class="head"><div><h1>${esc(L.name)}</h1><p class="sub">${COS[L.co].name} · ${esc(L.group || LED_KIND[L.kind])} · Ledger statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${XB('xLedger')}<button class="btn" data-act="ledPrint">Print</button></div></div>
   <div class="card"><div class="igrid">${f('GSTIN', esc(L.gstin))}${f('Address', esc([L.addr1, L.addr2, L.addr3].filter(Boolean).join(', ')))}${f('State', esc(L.state))}${f('Opening on 1-Apr', drcr(L.opening))}${f('Closing', drcr(r2(bal + M.filter(r => to && r.date > to).reduce((a, r) => a + r.dr - r.cr, 0))))}</div></div>
   <div class="bar sfb" style="margin-top:12px">${`<label class="sf"><span>From date</span><input id="ledF" data-f="ledF" type="date" value="${esc(fr)}"></label><label class="sf"><span>To date</span><input id="ledT" data-f="ledT" type="date" value="${esc(to)}"></label>`}</div>
   <div class="tw"><table><thead><tr><th>Date</th><th>Voucher type</th><th>Voucher no</th><th>Reference</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Balance</th></tr></thead>
   <tbody><tr class="mut"><td>${fr ? fmtD(fr) : fmtD(L.openDate || FY_START)}</td><td colspan="5"><i>Opening balance</i></td><td class="r num">${drcr(open)}</td></tr>${rows || '<tr><td colspan="7" class="empty">No vouchers in this period.</td></tr>'}</tbody>
   <tfoot><tr><td colspan="4" class="r">Total</td><td class="r num">${inr(dr)}</td><td class="r num">${inr(cr)}</td><td></td></tr><tr><td colspan="6" class="r"><b>Closing balance</b></td><td class="r num"><b>${drcr(bal)}</b></td></tr></tfoot></table></div>
-  <p class="mut" style="font-size:12px">Now: opening balance, Purchase Invoices and Sales Invoices. Payments, receipts, credit / debit notes and journals will be added here as they are imported.</p>`;
+  <p class="mut" style="font-size:12px">Opening balance, invoices, credit / debit notes, payments, receipts and journals of ${COS[L.co].name}. Click a voucher to open it.</p>`;
 }
 const LEDACT = {
   ledOpen:t => { F.ledI = t.dataset.id; F.ledF = ''; F.ledT = ''; forceRender = true; render(); window.scrollTo(0, 0); },
   ledBack:() => { F.ledI = null; forceRender = true; render(); },
   ledPrint:() => window.print(),
-  ledVch:t => { const m = t.dataset.m; ACT.nav({dataset:{k:AVK[m].regK}}); ACT.avOpen({dataset:{m, id:t.dataset.id}}); },
+  ledVch:t => { const m = t.dataset.m, a = t.dataset.a; if (a){ ACT.nav({dataset:{k:ACK[a].regK}}); ACT.acOpen({dataset:{t:a, id:t.dataset.id}}); return; } ACT.nav({dataset:{k:AVK[m].regK}}); ACT.avOpen({dataset:{m, id:t.dataset.id}}); },
   xLedgers:() => { const co = curCo(); return exportSheet(`Ledgers_${COS[co].name}`, 'Ledgers', ['Ledger', 'Group', 'Type', 'GSTIN', 'Address', 'State', 'Opening (Dr + / Cr −)', 'Closing (Dr + / Cr −)'],
     [...D.ledgers.values()].filter(x => x.co === co).sort((a, b) => a.name.localeCompare(b.name)).map(x => [x.name, x.group || '', LED_KIND[x.kind] || '', x.gstin || '', [x.addr1, x.addr2, x.addr3].filter(Boolean).join(', '), x.state || '', +x.opening || 0, ledClosing(x)])); },
   xLedger:() => { const L = D.ledgers.get(F.ledI); if (!L) return; let b = +L.opening || 0; return exportSheet(`Ledger_${L.name}`.slice(0, 60), 'Ledger', ['Date', 'Voucher type', 'Voucher no', 'Reference', 'Debit', 'Credit', 'Balance (Dr + / Cr −)'],
@@ -3273,7 +3506,7 @@ function viewCollection(){
 const NAVIC = {"mail": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"m3 7 9 6 9-6\"/>", "contacts": "<rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/><path d=\"M7.5 17c.8-2 2.5-3 4.5-3s3.7 1 4.5 3\"/>", "billing": "<path d=\"M6 3h12v18l-3-2-3 2-3-2-3 2z\"/><path d=\"M9 8h6M9 12h6\"/>", "chat": "<path d=\"M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.6A8 8 0 1 1 21 12z\"/>", "collection": "<path d=\"M3 7a2 2 0 0 1 2-2h13v4\"/><path d=\"M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2z\"/><circle cx=\"16\" cy=\"14.5\" r=\"1.2\"/>", "wa": "<path d=\"M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.6A8 8 0 1 1 21 12z\"/><path d=\"M9 10.5c.3 1.6 1.9 3.2 3.5 3.5l1-1 1.5.6v1.4c-2.9.3-6.4-3.2-6.1-6.1H10l.6 1.5z\"/>", "dashboard": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"2\"/>", "create": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 8v8M8 12h8\"/>", "outstanding": "<path d=\"M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z\"/><path d=\"M14 3v5h5M9 13h6M9 17h6\"/>", "parties": "<circle cx=\"9\" cy=\"8\" r=\"3.5\"/><path d=\"M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .8 3.5 2.7 3.5 6\"/>", "followups": "<path d=\"M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0\"/>", "edits": "<path d=\"M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z\"/>", "activity": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>"};
 const ico = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAVIC[k] || ''}</svg>`;
 const NAV = [
-  ['dashboard','Dashboard',viewDashboard,()=>!noSales()],['wa','Send WhatsApp Alert',viewWA,()=>canAlert() && waPeople().length > 0],['mail','Send Payment Mail',viewMail,canAlert],['create','Create',viewCreate,isAdm],['outstanding','Outstanding',viewOutstanding,()=>!noSales()],['billing','Billing',viewBilling,()=>!noSales()],['collection','Collection',viewCollection,()=>!noSales()],['contacts','Customer Contacts',viewContacts,isTop],['inv_stock','Stock List',viewStock,canStock],['inv_item','Create Stock Item',viewInvItems,canStock],['po_new','Create Purchase Order',viewPOnew,canStock],['mat_in_new','Create GRN',()=>viewMatIn('new'),canStock],['mat_in','GRN Register',()=>viewMatIn('list'),canStock],['mat_po','Purchase Order List',viewPOReg,canStock],['pi_new','Create Purchase Invoice',()=>viewAvNew('pi'),canStock],['mat_pi','Purchase Register',()=>viewAvReg('pi'),canStock],['so_new','Create Sales Order',()=>viewAvNew('so'),canStock],['mat_so','Sales Order Register',()=>viewAvReg('so'),canStock],['si_new','Create Sales Invoice',()=>viewAvNew('si'),canStock],['mat_si','Sales Invoice Register',()=>viewAvReg('si'),canStock],['po_rep','PO vs Received',viewPORep,canStock],['dc_new','Create Delivery Challan',()=>viewMatOut('dc','dc'),canStock],['rdc_new','Create Returnable DC',()=>viewMatOut('dc','rdc'),canStock],['mat_dc','Delivery Challan Register',()=>viewMatOut('dc'),canStock],['mat_rdc','Returnable DC Register',()=>viewMatOut('dc'),canStock],['rn_new','Create Receipt Note',()=>viewMatOut('rn','new'),canStock],['mat_rn','Receipt Note Register',()=>viewMatOut('rn'),canStock],['backup','Backup Download',viewBackup,isAdm],['ledgers','Ledgers',viewLedgers,canLedger],['cust_list','Customer List',viewCustList,()=>isTop() || (role() === 'Manager' && !noSales())],['ps_new','Create Physical Stock',()=>viewPS('new'),canStock],['cls_stock','Closing Stock Details',viewClosing,()=>true],['mat_ps','Physical Stock Register',()=>viewPS('list'),canStock],['smp_pend','Pending Samples',viewSamplesPending,()=>true],['inv_brand','Brand',()=>viewMaster('brand'),canStock],['inv_cat','Category',()=>viewMaster('cat'),canStock],['inv_sub','Sub Category',()=>viewMaster('sub'),canStock],['inv_unit','Units',()=>viewMaster('unit'),canStock],['inv_gst','GST Percentage',()=>viewMaster('gst'),canStock],['chat','Chat',viewChat,()=>true],
+  ['dashboard','Dashboard',viewDashboard,()=>!noSales()],['wa','Send WhatsApp Alert',viewWA,()=>canAlert() && waPeople().length > 0],['mail','Send Payment Mail',viewMail,canAlert],['create','Create',viewCreate,isAdm],['outstanding','Outstanding',viewOutstanding,()=>!noSales()],['billing','Billing',viewBilling,()=>!noSales()],['collection','Collection',viewCollection,()=>!noSales()],['contacts','Customer Contacts',viewContacts,isTop],['inv_stock','Stock List',viewStock,canStock],['inv_item','Create Stock Item',viewInvItems,canStock],['po_new','Create Purchase Order',viewPOnew,canStock],['mat_in_new','Create GRN',()=>viewMatIn('new'),canStock],['mat_in','GRN Register',()=>viewMatIn('list'),canStock],['mat_po','Purchase Order List',viewPOReg,canStock],['pi_new','Create Purchase Invoice',()=>viewAvNew('pi'),canStock],['mat_pi','Purchase Register',()=>viewAvReg('pi'),canStock],['so_new','Create Sales Order',()=>viewAvNew('so'),canStock],['mat_so','Sales Order Register',()=>viewAvReg('so'),canStock],['si_new','Create Sales Invoice',()=>viewAvNew('si'),canStock],['mat_si','Sales Invoice Register',()=>viewAvReg('si'),canStock],['po_rep','PO vs Received',viewPORep,canStock],['dc_new','Create Delivery Challan',()=>viewMatOut('dc','dc'),canStock],['rdc_new','Create Returnable DC',()=>viewMatOut('dc','rdc'),canStock],['mat_dc','Delivery Challan Register',()=>viewMatOut('dc'),canStock],['mat_rdc','Returnable DC Register',()=>viewMatOut('dc'),canStock],['rn_new','Create Receipt Note',()=>viewMatOut('rn','new'),canStock],['mat_rn','Receipt Note Register',()=>viewMatOut('rn'),canStock],['backup','Backup Download',viewBackup,isAdm],['ledgers','Ledgers',viewLedgers,canLedger],['cn_new','Create Credit Note',()=>viewAvNew('cn'),canStock],['mat_cn','Credit Note List',()=>viewAvReg('cn'),canStock],['dn_new','Create Debit Note',()=>viewAvNew('dn'),canStock],['mat_dn','Debit Note List',()=>viewAvReg('dn'),canStock],['pay_new','Create Payment',()=>viewAcNew('pay'),canAcc],['mat_pay','Payment List',()=>viewAcReg('pay'),canAcc],['rcpt_new','Create Receipt',()=>viewAcNew('rcpt'),canAcc],['mat_rcpt','Receipt List',()=>viewAcReg('rcpt'),canAcc],['jv_new','Create Journal',()=>viewAcNew('jv'),canAcc],['mat_jv','Journal List',()=>viewAcReg('jv'),canAcc],['cust_list','Customer List',viewCustList,()=>isTop() || (role() === 'Manager' && !noSales())],['ps_new','Create Physical Stock',()=>viewPS('new'),canStock],['cls_stock','Closing Stock Details',viewClosing,()=>true],['mat_ps','Physical Stock Register',()=>viewPS('list'),canStock],['smp_pend','Pending Samples',viewSamplesPending,()=>true],['inv_brand','Brand',()=>viewMaster('brand'),canStock],['inv_cat','Category',()=>viewMaster('cat'),canStock],['inv_sub','Sub Category',()=>viewMaster('sub'),canStock],['inv_unit','Units',()=>viewMaster('unit'),canStock],['inv_gst','GST Percentage',()=>viewMaster('gst'),canStock],['chat','Chat',viewChat,()=>true],
   ['edits','Edit History',viewEdits,()=>true],
   ['activity','Activity log',viewActivity,()=>true]
 ];
@@ -3853,7 +4086,7 @@ async function exportX(){
 
 /* ---------- events ---------- */
 const ACT = {
-  nav:t => { S.editRow = null; if (t.dataset.k === 'ledgers' && !t.dataset.keep){ F.ledI = null; F.ledRes = null; } if (t.dataset.k === 'mat_dc' && !t.dataset.keep) F.dcty = 'dc'; if (t.dataset.k === 'mat_rdc' && !t.dataset.keep) F.dcty = 'rdc'; if (t.dataset.k === 'inv_stock' && !t.dataset.keep){ F.stkI = ''; F.stkM = null; } if (t.dataset.k === 'cls_stock' && !t.dataset.keep){ F.csI = ''; F.stkM = null; } if (t.dataset.k === 'mat_po' && !t.dataset.keep) F.poView = ''; if (t.dataset.k !== 'mat_po') F.poXmlRes = null; if (F.matXmlRes && !F.matXmlRes.busy && !t.dataset.keep && t.dataset.k !== MX_REG[F.matXmlRes.pg]) F.matXmlRes = null; ['pi', 'so', 'si'].forEach(m => { if (t.dataset.k !== AVK[m].regK) F['avRes_' + m] = null; if (t.dataset.k === AVK[m].regK && !t.dataset.keep && F.avView) F.avView[m] = ''; }); if (!t.dataset.keep && !/_new$/.test(t.dataset.k)) F.stkRet = null; S.view = t.dataset.k; if (t.dataset.role){ F.cr = t.dataset.role; createMsg = ''; S.createOpen = true; } closeDrawer(); forceRender = true; render(); },
+  nav:t => { S.editRow = null; if (/^(pay|rcpt|jv)_new$/.test(t.dataset.k) && !F.acvKeep && !t.dataset.keep) F.acv = null; F.acvKeep = false; if (/^mat_(pay|rcpt|jv)$/.test(t.dataset.k) && !t.dataset.keep && F.acView){ F.acView[t.dataset.k.slice(4)] = ''; } if (!/^mat_(pay|rcpt|jv)$/.test(t.dataset.k)){ ['pay', 'rcpt', 'jv'].forEach(x => { F['acRes_' + x] = null; }); } if (t.dataset.k === 'ledgers' && !t.dataset.keep){ F.ledI = null; F.ledRes = null; } if (t.dataset.k === 'mat_dc' && !t.dataset.keep) F.dcty = 'dc'; if (t.dataset.k === 'mat_rdc' && !t.dataset.keep) F.dcty = 'rdc'; if (t.dataset.k === 'inv_stock' && !t.dataset.keep){ F.stkI = ''; F.stkM = null; } if (t.dataset.k === 'cls_stock' && !t.dataset.keep){ F.csI = ''; F.stkM = null; } if (t.dataset.k === 'mat_po' && !t.dataset.keep) F.poView = ''; if (t.dataset.k !== 'mat_po') F.poXmlRes = null; if (F.matXmlRes && !F.matXmlRes.busy && !t.dataset.keep && t.dataset.k !== MX_REG[F.matXmlRes.pg]) F.matXmlRes = null; ['pi', 'so', 'si', 'cn', 'dn'].forEach(m => { if (t.dataset.k !== AVK[m].regK) F['avRes_' + m] = null; if (t.dataset.k === AVK[m].regK && !t.dataset.keep && F.avView) F.avView[m] = ''; }); if (!t.dataset.keep && !/_new$/.test(t.dataset.k)) F.stkRet = null; S.view = t.dataset.k; if (t.dataset.role){ F.cr = t.dataset.role; createMsg = ''; S.createOpen = true; } closeDrawer(); forceRender = true; render(); },
   billDelAll:() => { if (!isAdm()) return; openModal(`<h2>Delete all bill details?</h2><p>This permanently deletes all <b>${D.billing.size}</b> billing rows for every area. You can import them again from Excel afterwards. This cannot be undone.</p><div class="acts"><button class="btn" data-act="closeModal">No</button><button class="btn dng" data-act="billDelAllYes">Yes, delete all</button></div>`); },
   billDelAllYes:async t => { if (!isAdm()) return; t.disabled = true; const n = D.billing.size; const ok = await Store.delAll('billing'); if (ok) await logAct('Billing delete all', n + ' billing rows deleted'); closeModal(); forceRender = true; render(); },
   addBill:() => { if (canBill()) billModal(); },
@@ -4021,7 +4254,7 @@ const ACT = {
   ...Object.fromEntries(Object.entries(XACT).map(([k, f]) => [k, async t => { const l = t.textContent; t.textContent = 'Preparing…'; t.disabled = true; try { await f(); } finally { t.textContent = l; t.disabled = false; } }])),
   sampleX, applyModalImport, exportX, applyImport, cancelImport:() => { pendingImport = null; render(); }
 };
-Object.assign(ACT, MATACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT);
+Object.assign(ACT, MATACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
 let armed = null;
 function confirmDel(t, text){ if (armed === t.dataset.id){ armed = null; return true; } armed = t.dataset.id; t.textContent = 'Click again to confirm'; setTimeout(() => { if (armed === t.dataset.id){ armed = null; if (t.isConnected) t.textContent = 'Delete'; } }, 4000); return false; }
 document.addEventListener('click', ev => {
