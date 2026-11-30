@@ -2313,6 +2313,12 @@ const ymdOk = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? s : '';
 const VCH_RE = {po:t => /purchase/i.test(t) && /order/i.test(t) || (/order/i.test(t) && !/sales/i.test(t)), pi:t => /purchase/i.test(t) && !/order|return/i.test(t), so:t => /sales/i.test(t) && /order/i.test(t), si:t => /sales/i.test(t) && !/order|return/i.test(t), cn:t => /credit\s*note|sales\s*return/i.test(t), dn:t => /debit\s*note|purchase\s*return/i.test(t),
   // GRN = Tally Receipt Note; DC / Returnable DC = Delivery Note (a type name with "returnable" → returnable DC); samples back = Rejection In / Return / Receipt
   grn:t => /receipt\s*note|grn|goods\s*receipt|material\s*in/i.test(t) && !/rejection|sample/i.test(t), dcx:t => /delivery|challan|\bdc\b|rdc|returnable|material\s*out/i.test(t), rnx:t => /receipt|rejection\s*in|return|sample/i.test(t) && !/returnable|order/i.test(t)};
+// Tally writes XML in UTF-16 when "Encoding Language" is "Default (All Languages)" / Unicode, else UTF-8: read both
+async function xmlText(file){
+  const b = new Uint8Array(await file.arrayBuffer());
+  const le = (b[0] === 0xFF && b[1] === 0xFE) || (b.length > 3 && b[1] === 0 && b[3] === 0 && b[0] !== 0), be = (b[0] === 0xFE && b[1] === 0xFF) || (b.length > 3 && b[0] === 0 && b[2] === 0 && b[1] !== 0);
+  return new TextDecoder(le ? 'utf-16le' : be ? 'utf-16be' : 'utf-8').decode(b);
+}
 const tallyPOXml = text => tallyXml(text, 'po');
 function tallyXml(text, kind){
   text = String(text || '').replace(/^﻿/, '').replace(/&#(?:[0-8]|1[124-9]|2\d|3[01]);/g, '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
@@ -2457,7 +2463,9 @@ function viewAvOne(m, x){
   <div class="tw" style="margin-top:12px"><table><thead><tr><th>Sl</th><th>Product</th><th>HSN</th><th class="r">GST</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>${rows}</tbody>
   <tfoot><tr><td colspan="6" class="r">Taxable value</td><td class="r num">${inr(T.tx)}</td></tr><tr><td colspan="6" class="r">GST</td><td class="r num">${inr(T.tax)}</td></tr>${T.oth ? `<tr><td colspan="6" class="r">${esc(x.otherLabel || 'Other amount')}</td><td class="r num">${inr(T.oth)}</td></tr>` : ''}<tr><td colspan="6" class="r"><b>Total</b></td><td class="r num"><b>${inr(T.total)}</b></td></tr></tfoot></table></div>`;
 }
-const avDup = (m, no, id, co) => [...D[AVK[m].col].values()].find(x => x.id !== id && coOf(x, AVK[m].col) === (co || curCo()) && normName(x.no) === normName(no));
+// same number in the same company and financial year; for purchase invoices / debit notes (the supplier's own numbers) also the same supplier
+const avDup = (m, no, id, co, date, party) => [...D[AVK[m].col].values()].find(x => x.id !== id && coOf(x, AVK[m].col) === (co || curCo()) && normName(x.no) === normName(no)
+  && (!date || !x.date || fyOf(x.date) === fyOf(date)) && (!(m === 'pi' || m === 'dn') || !party || pkc(x.party) === pkc(party)));
 function avClean(m, d){
   const lines = (d.lines || []).filter(l => String(l.name || '').trim()).map(l => ({name:String(l.name).trim(), hsn:String(l.hsn || '').replace(/\D/g, ''), qty:+l.qty || 0, unit:String(l.unit || '').toUpperCase().trim(), rate:+l.rate || 0, value:r2(+l.value || (+l.qty || 0) * (+l.rate || 0)), gst:+l.gst || 0, enq:enqOf(l.name) || '', ...(l.item ? {item:l.item} : {})}));
   const doc = {...d, lines, no:String(d.no || '').trim(), party:String(d.party || '').trim(), gstin:String(d.gstin || '').toUpperCase().trim(), co:coOf(d, AVK[m].col), other:r2(+d.other || 0), otherLabel:String(d.otherLabel || '').trim()};
@@ -2467,7 +2475,7 @@ function avClean(m, d){
 async function avStore(m, doc){ const K = AVK[m], id = doc.id || uid(m); await Store.set(K.col, id, {...doc, id, by:doc.by || S.me, at:doc.at || nowISO(), editedBy:doc.id ? S.me : undefined, editedAt:doc.id ? nowISO() : undefined}); await logAct('Inventory', `${K.one} ${doc.id ? 'edited' : 'saved'}: ${doc.no} · ${doc.party}`); return id; }
 async function avXmlFile(t){
   const m = t.dataset.m, K = AVK[m], file = t.files[0]; if (!file) return; t.value = '';
-  let L; try { L = tallyXml(await file.text(), m); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
+  let L; try { L = tallyXml(await xmlText(file), m); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
   if (!L.length){ toast(`No ${K.one} found in this XML.${L.types && L.types.length ? ' Voucher types in the file: ' + L.types.join(', ') + '.' : ''} In Tally open the voucher, press Alt+E, pick XML (Data Interchange).`); return; }
   if (L[0].co && L[0].co !== curCo()){ F.co = L[0].co; try { localStorage.setItem('eo_co', F.co); } catch(e){} }
   let n = 0, skip = 0, nSup = 0, nIt = 0; const bad = [], made = new Map();
@@ -2476,7 +2484,7 @@ async function avXmlFile(t){
   // qty and value stay only inside the voucher: no stock items are created and stock does not change.
   if (m === 'pi' && SB){ try { const r = await Store.sb.from('pr_suppliers').select('id,name,gstin,addr1,addr2,addr3,state,pincode,mobile,email,exec_id,exec_name,mgr_id,mgr_name,team'); if (!r.error) SUPL = r.data || []; } catch(e){} }
   for (const x of L){
-    if (avDup(m, x.po_no)){ skip++; continue; }
+    if (avDup(m, x.po_no, null, null, x.po_date, x.supplier_name)){ skip++; continue; }
     if (m === 'pi'){
       let g = String(x.supplier_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); if (OUR_GSTS.includes(g) || !/^\d{2}[A-Z0-9]{13}$/.test(g)) g = '';
       const sd = {supName:String(x.supplier_name || '').replace(/\s+/g, ' ').trim(), supGst:g, supAddr:{addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || ''}};
@@ -2501,7 +2509,7 @@ const AVACT = {
     if (!d) return; const doc = avClean(m, d);
     if (!doc.no || !doc.date || !doc.party) return bad(`Fill the voucher no, date and ${K.party.toLowerCase()}.`);
     if (!doc.lines.length) return bad('Add at least one product.');
-    if (avDup(m, doc.no, d.id, doc.co)) return bad(`${doc.no} is already in the ${COS[doc.co].name} ${K.reg}.`);
+    if (avDup(m, doc.no, d.id, doc.co, doc.date, doc.party)) return bad(`${doc.no} is already in the ${COS[doc.co].name} ${K.reg}.`);
     t.disabled = true; let id; try { id = await avStore(m, doc); } catch(e){ t.disabled = false; return bad('Could not save: ' + (e.message || e)); }
     toastOk(`Saved ${doc.no}.`); F[m] = null; F['avLast_' + m] = id; F.avView = {}; ACT.nav({dataset:{k:K.regK}}); },
   avOpen:t => { F.avView = F.avView || {}; F.avView[t.dataset.m] = F['avLast_' + t.dataset.m] = t.dataset.id; forceRender = true; render(); window.scrollTo(0, 0); },
@@ -2531,7 +2539,7 @@ async function poTeamXls(t){
 // fill those later (Edit, or Export Excel → type → Import Excel)
 async function poXmlFile(t){
   const file = t.files[0]; if (!file) return; t.value = '';
-  let L; try { L = tallyPOXml(await file.text()); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
+  let L; try { L = tallyPOXml(await xmlText(file)); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
   if (!L.length){ toast('No Purchase Order found in this XML file. In Tally open the PO, press Alt+E, pick XML (Data Interchange) and export.'); return; }
   if (L[0].co && L[0].co !== curCo()){ F.co = L[0].co; try { localStorage.setItem('eo_co', F.co); } catch(e){} }
   const fresh = L.filter(x => !poRegDup(x.po_no)), skip = L.length - fresh.length;
@@ -2676,7 +2684,7 @@ function acBuild(t, d){
   const dr = r2(lines.filter(l => l.side === 'dr').reduce((a, l) => a + l.amt, 0)), cr = r2(lines.filter(l => l.side === 'cr').reduce((a, l) => a + l.amt, 0));
   if (Math.abs(dr - cr) > 0.01) return `Debit ${inr(dr)} and credit ${inr(cr)} are not equal.`;
   const no = String(d.no || '').trim() || vno(K.col, K.pre, 'no', d.date, co);
-  if ([...D[K.col].values()].some(x => x.id !== d.id && x.co === co && normName(x.no) === normName(no))) return `${K.one} no ${no} is already used in ${COS[co].name}.`;
+  if ([...D[K.col].values()].some(x => x.id !== d.id && x.co === co && normName(x.no) === normName(no) && fyOf(x.date) === fyOf(d.date))) return `${K.one} no ${no} is already used in ${COS[co].name} this financial year.`;
   return {...d, co, no, lines, total:dr, pk:[...new Set(lines.map(l => pkc(l.ledger)))], narration:String(d.narration || '').trim()};
 }
 async function acStore(t, doc){ const K = ACK[t], id = doc.id || uid(t); delete doc.bank; await Store.set(K.col, id, {...doc, id, by:doc.by || S.me, at:doc.at || nowISO(), editedAt:doc.id ? nowISO() : undefined}); return id; }
@@ -2741,18 +2749,18 @@ function tallyAccXml(text, t){
 }
 async function acXmlFile(inp){
   const t = inp.dataset.t, K = ACK[t], file = inp.files[0]; if (!file) return; inp.value = '';
-  let L; try { L = tallyAccXml(await file.text(), t); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
+  let L; try { L = tallyAccXml(await xmlText(file), t); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
   if (!L.length){ toast(`No ${K.one} voucher found in this XML.${L.types.length ? ' Voucher types in the file: ' + L.types.join(', ') + '.' : ''} In Tally: Day Book (or the ${K.one} register) → Alt+E → XML (Data Interchange).`); return; }
   const co = curCo(); if (L.co && L.co !== co){ toast(`This XML is from ${COS[L.co].name}. Open the ${COS[L.co].name} tab first, then import.`); return; }
   F['acRes_' + t] = {msg:`Importing ${L.length} ${K.one.toLowerCase()}s… keep this page open.`}; ACT.nav({dataset:{k:K.regK, keep:1}}); forceRender = true; render();
-  const have = new Set([...D[K.col].values()].filter(x => x.co === co).map(x => normName(x.no))), now = nowISO(), docs = [], unk = new Set(); let skip = 0;
+  const nk = x => normName(x.no) + '|' + fyOf(x.date || TODAY), have = new Set([...D[K.col].values()].filter(x => x.co === co).map(nk)), now = nowISO(), docs = [], unk = new Set(); let skip = 0;
   for (const x of L){
-    if (x.no && have.has(normName(x.no))){ skip++; continue; }
+    if (x.no && have.has(nk(x))){ skip++; continue; }
     if (t !== 'jv'){ const bs = K.bankSide, b = x.lines.find(l => l.side === bs && !isPartyLed(co, l.ledger)) || x.lines.find(l => l.side === bs); if (b) b.bank = true; }
     x.lines.forEach(l => { if (!ledOf(co, l.ledger)) unk.add(l.ledger); });
     const dr = r2(x.lines.filter(l => l.side === 'dr').reduce((a, l) => a + l.amt, 0));
     docs.push({id:uid(t), co, no:x.no || vno(K.col, K.pre, 'no', x.date, co), date:x.date || TODAY, narration:x.narration, lines:x.lines, total:dr, pk:[...new Set(x.lines.map(l => pkc(l.ledger)))], src:'tally_xml', by:S.me, at:now});
-    have.add(normName(x.no));
+    have.add(nk(x));
   }
   try { if (docs.length) await Store.setMany(K.col, docs); } catch(e){ F['acRes_' + t] = {bad:1, msg:'Could not save: ' + e.message}; forceRender = true; render(); return; }
   F['acRes_' + t] = {bad:unk.size ? 1 : 0, msg:`Saved ${docs.length} of ${L.length} ${K.one.toLowerCase()}s from ${file.name} in ${COS[co].name}${skip ? ` · ${skip} already saved (skipped)` : ''}.${unk.size ? ` ${unk.size} ledger${unk.size === 1 ? ' is' : 's are'} not in the Ledgers list yet (import the Tally ledgers again): ${[...unk].slice(0, 15).join(', ')}${unk.size > 15 ? ' …' : ''}` : ''}`};
@@ -2852,7 +2860,7 @@ function tallyLedgers(text){
 }
 async function ledXmlFile(t){
   const file = t.files[0]; if (!file) return; t.value = '';
-  let R; try { R = tallyLedgers(await file.text()); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
+  let R; try { R = tallyLedgers(await xmlText(file)); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
   if (!R.list.length){ toast('No ledger found in this XML. In Tally: Gateway → Display → List of Accounts → Alt+E → XML (Data Interchange).'); return; }
   const co = curCo(), cname = COS[co].name;
   // the file says which Tally company it is: refuse the other company's file
@@ -2940,7 +2948,7 @@ function mxItem(l){ const nm = String(l.name || '').replace(/\s+/g, ' ').trim();
 async function matXmlFile(t){
   const pg = t.dataset.pg, file = t.files[0]; if (!file) return; t.value = '';
   const kind = pg === 'mi' ? 'grn' : pg === 'rn' ? 'rnx' : 'dcx', NAME = {mi:'GRN (Tally Receipt Note)', dc:'Delivery Note', rdc:'Delivery Note', rn:'Rejection In / Receipt'}[pg];
-  let L; try { L = tallyXml(await file.text(), kind); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
+  let L; try { L = tallyXml(await xmlText(file), kind); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
   if (!L.length){ toast(`No ${NAME} voucher found in this XML file. In Tally open the Day Book or the voucher register, press Alt+E, pick XML (Data Interchange) and export.`); return; }
   const m = pg === 'mi' ? 'mi' : pg === 'rn' ? 'rn' : 'dc', R = F.matXmlRes = {pg, busy:true, n:L.length, done:[], fail:[], skip:0};
   ACT.nav({dataset:{k:MX_REG[pg]}}); forceRender = true; render();
@@ -3943,7 +3951,8 @@ const ikey = e => [e.sub.toLowerCase(), (e.ref || '').toLowerCase(), e.party.toL
 function planImport(rows, sheets){
   if (!isAdm()){ const known = new Set(allSubs()); rows = rows.filter(r => known.has(r.sub)); sheets = sheets.filter(s => known.has(s)); }
   const ex = new Map([...D.entries.values()].map(e => [ikey(e), e])); const seen = new Set(), plan = {add:[], upd:[], same:0, missing:[]};
-  rows.forEach(r => { const k = ikey(r), o = ex.get(k); seen.add(k); if (!o) plan.add.push(r); else if (o.amount !== r.amount || o.date !== r.date || o.due !== r.due || o.status === 'Paid') plan.upd.push({o, r}); else plan.same++; });
+  // an invoice already in the app keeps everything (due date, expected date, executive, follow-ups, Paid status); only a changed pending amount is taken
+  rows.forEach(r => { const k = ikey(r), o = ex.get(k); seen.add(k); if (!o) plan.add.push(r); else if (o.status !== 'Paid' && round2(o.amount) !== round2(r.amount)) plan.upd.push({o, r}); else plan.same++; });
   const subSet = new Set(rows.map(r => r.sub).concat(sheets));
   plan.missing = [...D.entries.values()].filter(e => e.status !== 'Paid' && subSet.has(e.sub) && !seen.has(ikey(e)));
   return plan;
@@ -3952,7 +3961,7 @@ function importPreview(){
   const p = pendingImport; if (!p) return '';
   const pl = p.plan;
   return `<div class="note info"><b>${p.rows.length}</b> rows read from <b>${p.sheets.length}</b> sheets${p.skipped.length ? ' (skipped: ' + esc(p.skipped.join(', ')) + ')' : ''}.</div>
-  <p style="margin:10px 0"><b>${pl.add.length}</b> new · <b>${pl.upd.length}</b> updated · <b>${pl.same}</b> unchanged · <b>${pl.missing.length}</b> open in the app but not in this file</p>
+  <p style="margin:10px 0"><b>${pl.add.length}</b> new · <b>${pl.upd.length}</b> pending amount changed · <b>${pl.same}</b> unchanged · <b>${pl.missing.length}</b> open in the app but not in this file</p>
   <label style="display:block;margin-bottom:10px"><input type="checkbox" id="clrmiss"> Mark the ${pl.missing.length} missing invoices as paid (cleared)</label>
   <button class="btn pri" data-act="applyImport">Apply import</button> <button class="btn" data-act="cancelImport">Cancel</button><div id="impmsg" class="mut" style="margin-top:8px"></div>`;
 }
@@ -3960,7 +3969,7 @@ async function pool(tasks, n, prog){ let i = 0, done = 0; await Promise.all(Arra
 async function applyImport(){
   const p = pendingImport, pl = p.plan, clr = $('#clrmiss')?.checked, msg = $('#impmsg'), tasks = [];
   pl.add.forEach(r => tasks.push(() => Store.set('entries', uid('e'), {...r, status:'Open'})));
-  pl.upd.forEach(({o, r}) => tasks.push(() => Store.set('entries', o.id, {...o, sub:r.sub, date:r.date, due:r.due, amount:r.amount, party:r.party, ref:r.ref || o.ref, status:o.status === 'Paid' ? 'Open' : o.status})));
+  pl.upd.forEach(({o, r}) => tasks.push(() => Store.set('entries', o.id, {...o, amount:r.amount})));
   if (clr) pl.missing.forEach(o => tasks.push(async () => { await Store.set('entries', o.id, {...o, status:'Paid', amount:0, paidOn:TODAY, nextFu:'', promiseDate:''}); await Store.set('followups', uid('f'), {entryId:o.id, party:o.party, sub:o.sub, by:S.me, at:nowISO(), mode:'System', outcome:'Paid', outcomeLabel:'Cleared by import', remark:'Not in latest outstanding file', next:''}); }));
   const subs = new Set(D.meta.get('settings')?.subgroups || []); p.sheets.forEach(s => subs.add(s)); p.rows.forEach(r => subs.add(r.sub));
   tasks.push(() => Store.set('meta', 'settings', {subgroups:[...subs]}));
