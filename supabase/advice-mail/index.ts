@@ -1,7 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import nodemailer from 'npm:nodemailer@6.9.14';
 
-// Payment advice mail: one mail per Paid payment request, sent from accounts@ when the admin imports the payment advice.
+// Payment advice mail: one mail per Paid supplier payment request or expense request (kind 'exp'), sent from accounts@ when the admin imports the payment advice.
 // To = requester, CC = requester's manager + fixed CC list. The advice PDF goes as the attachment.
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -47,7 +47,8 @@ Deno.serve(async (req) => {
     if (!PASS) return json({ error: 'mail not set up (add ACCOUNTS_APP_PASSWORD in Supabase)' }, 400);
 
     const id = String(body.id || '');
-    const { data: r } = await admin.from('pr_payments').select('*').eq('id', id).maybeSingle();
+    const exp = body.kind === 'exp';
+    const { data: r } = await admin.from(exp ? 'pr_expenses' : 'pr_payments').select('*').eq('id', id).maybeSingle();
     if (!r) return json({ error: 'request not found' }, 404);
     if (r.status !== 'Paid' || !r.advice) return json({ error: 'request is not Paid with an advice' }, 400);
     const sentKey = id + '_' + String(r.advice.ref || '');
@@ -60,7 +61,7 @@ Deno.serve(async (req) => {
     const cc = [...new Map([...(m && ok(m.email) ? [String(m.email).trim()] : []), ...FIXED_CC]
       .filter((x) => x.toLowerCase() !== to.toLowerCase()).map((x) => [x.toLowerCase(), x])).values()];
 
-    const a = r.advice, ben = a.ben || r.supplier || '';
+    const a = r.advice, ben = a.ben || (exp ? r.paid_to : r.supplier) || '';
     const lines: [string, string][] = [['Amount', n2(a.amt)], ['Beneficiary Name', ben], ["Sender's Name", a.snd || ''], ['Transaction Date', fdate(a.dt)],
       ['Transaction Reference No.', a.ref || ''], ['Remarks', a.rem || ''], ['Transaction Status', a.st || '']];
     const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
