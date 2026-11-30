@@ -1125,7 +1125,7 @@ async function open(k,id){
    +'<p style="margin:10px 0 0;font-size:12px;opacity:.75">'+(isAdm()?'As admin you can add or delete files at any time.':ed?'You can add or delete files until '+esc(when(made(k,r)+DAY))+' (24 hours after the request). After that only the admin can change them.':'Files can no longer be changed (more than 24 hours since the request). Ask the admin if something must change.')+'</p>';
   var fa=o.querySelector('#fadd');
   fa.innerHTML=ed&&(imgs.length<MAXF||pdfs.length<MAXF)?'<label class="sb" style="cursor:pointer;display:inline-block">+ Add photos / PDFs<input id="fpick" type="file" multiple accept="image/*,application/pdf,.pdf" style="position:absolute;opacity:0;width:1px;height:1px"></label>':'';
-  o.querySelectorAll('[data-fdel]').forEach(function(b){b.onclick=async function(){if(!confirmDel(b))return;err('');b.disabled=true;var q=await SB.storage.from(BK).remove([k+'/'+id+'/'+b.dataset.fdel]);if(q.error||!(q.data||[]).length){err('Could not delete: '+((q.error&&q.error.message)||'not allowed'));b.disabled=false;return}draw()}});
+  o.querySelectorAll('[data-fdel]').forEach(function(b){b.onclick=async function(){if(!confirmDel(b))return;err('');b.disabled=true;var q=await SB.storage.from(BK).remove([k+'/'+id+'/'+b.dataset.fdel]);if(q.error||!(q.data||[]).length){err('Could not delete: '+((q.error&&q.error.message)||'not allowed'));b.disabled=false;return}window.prFilesChanged(k);draw()}});
   var pk=o.querySelector('#fpick');if(pk)pk.onchange=async function(){var fl=[].slice.call(pk.files||[]);pk.value='';err('');
    var ni=imgs.length,np=pdfs.length,skip=[];
    for(var f of fl){var pdf=/pdf/i.test(f.type)||isPdf(f.name),img=/^image\//.test(f.type)||/\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name);
@@ -1137,18 +1137,37 @@ async function open(k,id){
     var q=await SB.storage.from(BK).upload(k+'/'+id+'/'+nm,f,{contentType:f.type||(pdf?'application/pdf':'image/jpeg'),upsert:false});
     if(q.error){skip.push(f.name+' ('+q.error.message+')');continue}
     if(pdf)np++;else ni++}
-   if(skip.length)err('Not added: '+skip.join('; '));draw()};
+   if(skip.length)err('Not added: '+skip.join('; '));window.prFilesChanged(k);draw()};
  }
  function confirmDel(b){if(b.dataset.sure)return true;b.dataset.sure=1;b.textContent='Sure? Delete';setTimeout(function(){if(b.isConnected){delete b.dataset.sure;b.textContent='Delete'}},4000);return false}
  draw();
 }
-/* a 📎 button next to every request number in the tables */
-function decorate(){var v=document.getElementById('view');if(!v)return;v.querySelectorAll('tbody tr').forEach(function(tr){if(tr.dataset.fdec)return;tr.dataset.fdec=1;
-  for(var j=0;j<Math.min(2,tr.cells.length);j++){var c=tr.cells[j],t=(c.textContent||'').trim(),m=/^(PR|EX)-\d+$/.exec(t);if(m&&!c.querySelector('input,select,textarea')){c.insertAdjacentHTML('beforeend',' <button type="button" class="link" data-files="'+(m[1]==='EX'?'exp':'pay')+'|'+t+'" title="Files (bills, QR code, bank details)" aria-label="Files of '+t+'" style="font-size:15px;padding:0 2px">📎</button>');break}}})}
+/* under every request number: "Upload" (when this user may add files) and "View" (only when the request has files) */
+var HAS={pay:null,exp:null},LOADING={};
+async function loadHas(k){if(LOADING[k])return LOADING[k];LOADING[k]=(async function(){var set={},off=0;for(;;){var q=await SB.storage.from(BK).list(k,{limit:1000,offset:off});if(q.error)break;(q.data||[]).forEach(function(f){if(f.name)set[f.name]=1});if(!q.data||q.data.length<1000)break;off+=1000}HAS[k]=set;LOADING[k]=null;redecorate()})();return LOADING[k]}
+function redecorate(){var v=document.getElementById('view');if(!v)return;v.querySelectorAll('.rqf').forEach(function(x){x.remove()});v.querySelectorAll('tr[data-fdec]').forEach(function(tr){delete tr.dataset.fdec});decorate()}
+window.prFilesChanged=function(k){HAS[k]=null;loadHas(k)};
+function decorate(){var v=document.getElementById('view');if(!v)return;v.querySelectorAll('tbody tr').forEach(function(tr){if(tr.dataset.fdec)return;
+  for(var j=0;j<Math.min(2,tr.cells.length);j++){var c=tr.cells[j],t=(c.textContent||'').trim(),m=/^(PR|EX)-\d+$/.exec(t);if(!m||c.querySelector('input,select,textarea'))continue;
+   var k=m[1]==='EX'?'exp':'pay';if(!HAS[k]){loadHas(k);return}tr.dataset.fdec=1;
+   var r=rowOf(k,t),up=canEdit(k,r),has=!!HAS[k][t];if(!up&&!has)break;
+   c.insertAdjacentHTML('beforeend','<div class="rqf" style="display:flex;flex-direction:column;align-items:flex-start;gap:1px;margin-top:2px;line-height:1.15">'+(up?'<button type="button" class="link" data-fup="'+k+'|'+t+'" style="font-size:12px;padding:0">⬆ Upload</button>':'')+(has?'<button type="button" class="link" data-files="'+k+'|'+t+'" style="font-size:12px;padding:0">👁 View</button>':'')+'</div>');break}})}
+async function quickUp(k,id){var r=rowOf(k,id);if(!canEdit(k,r))return;var L;try{L=await list(k,id)}catch(e){alert('Could not check the files: '+e.message);return}
+ var ni=L.filter(function(f){return !isPdf(f.name)}).length,np=L.length-ni,inp=document.createElement('input');inp.type='file';inp.multiple=true;inp.accept='image/*,application/pdf,.pdf';inp.style.display='none';document.body.appendChild(inp);
+ inp.onchange=async function(){var fl=[].slice.call(inp.files||[]);inp.remove();var skip=[],ok=0;
+  for(var f of fl){var pdf=/pdf/i.test(f.type)||isPdf(f.name),img=/^image\//.test(f.type)||/\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name);
+   if(!pdf&&!img){skip.push(f.name+' (only photos and PDFs)');continue}
+   if(pdf?np>=MAXF:ni>=MAXF){skip.push(f.name+' (already '+MAXF+' '+(pdf?'PDFs':'photos')+')');continue}
+   if(f.size>10*1048576){skip.push(f.name+' (over 10 MB)');continue}
+   var nm=Date.now().toString(36)+'_'+safe(f.name);if(pdf&&!isPdf(nm))nm+='.pdf';
+   var q=await SB.storage.from(BK).upload(k+'/'+id+'/'+nm,f,{contentType:f.type||(pdf?'application/pdf':'image/jpeg'),upsert:false});
+   if(q.error){skip.push(f.name+' ('+q.error.message+')');continue}if(pdf)np++;else ni++;ok++}
+  if(ok)window.prFilesChanged(k);if(skip.length)alert('Not added: '+skip.join('\n'));};
+ inp.click()}
 var mo=new MutationObserver(function(){decorate()});
 function hook(){var v=document.getElementById('view');if(v){mo.observe(v,{childList:true,subtree:true});decorate()}else setTimeout(hook,500)}
 hook();
-document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-files]');if(!b)return;e.preventDefault();e.stopPropagation();var p=b.dataset.files.split('|');open(p[0],p[1])},true);
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-files],[data-fup]');if(!b)return;e.preventDefault();e.stopPropagation();var p=(b.dataset.files||b.dataset.fup).split('|');if(b.dataset.fup)quickUp(p[0],p[1]);else open(p[0],p[1])},true);
 })();
 </script>
 <!-- v: executive entry row at bottom -->
