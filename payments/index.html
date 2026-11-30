@@ -290,7 +290,7 @@ var URLB='https://ogvltuavclcgbxlyxkhs.supabase.co',KEYB='eyJhbGciOiJIUzI1NiIsIn
 var PCOL={1:'req_name',2:'enq',3:'req_date',4:'po',5:'supplier',6:'customer',7:'purpose',8:'delivery_date',9:'lead_time',10:'stock_status',11:'stock_location',12:'amount',13:'status',14:'requester_remark',15:'accounts_remark',16:'pr_status',17:'paid_at',20:'priority'};
 var OCOL={0:'enq',1:'po_date',2:'supplier',3:'po_num',4:'po_value',5:'paid',6:'balance',7:'requester'};
 var SNAP={pay:{},po:{},exp:{}},BUSY=0,RTC=null,RTM=null,POLL=null,LOADING=false,RETRY=null;
-function pay2row(d){return [d.id,d.req_name,d.enq,d.req_date,d.po,d.supplier,d.customer,d.purpose,d.delivery_date,d.lead_time,d.stock_status,d.stock_location,Number(d.amount),d.status,d.requester_remark,d.accounts_remark,d.pr_status,Number(d.paid_at)||0,d.returned?'Returned':'',d.n,d.priority||'Medium',d.requester_id,Number(d.sent_at)||0,d.advice||null]}
+function pay2row(d){return [d.id,d.req_name,d.enq,d.req_date,d.po,d.supplier,d.customer,d.purpose,d.delivery_date,d.lead_time,d.stock_status,d.stock_location,Number(d.amount),d.status,d.requester_remark,d.accounts_remark,d.pr_status,Number(d.paid_at)||0,d.returned?'Returned':'',d.n,d.priority||'Medium',d.requester_id,Number(d.sent_at)||0,d.advice||null,d.created_at||null]}
 function po2row(d){return [d.enq,d.po_date,d.supplier,d.po_num,Number(d.po_value),Number(d.paid),Number(d.balance),d.requester||'',d.n]}
 function pvals(r){var o={};Object.keys(PCOL).forEach(function(k){o[PCOL[k]]=r[k]===undefined||r[k]===null?'':r[k]});o.amount=+r[12]||0;o.paid_at=+r[17]||0;o.returned=r[18]==='Returned';o.advice=r[23]||null;return o}
 function ovals(r){var o={};Object.keys(OCOL).forEach(function(k){o[OCOL[k]]=r[k]===undefined||r[k]===null?'':r[k]});['po_value','paid','balance'].forEach(function(c){o[c]=+o[c]||0});return o}
@@ -457,7 +457,7 @@ function applyFilters(){var page=fpage(),f=Object.assign({},FIL[page],poTyped())
  [].forEach.call(document.querySelectorAll('#view .fcount'),function(el){el.textContent=act.length?'Showing '+n+' of '+t+' requests':''});[].forEach.call(document.querySelectorAll('#view .fclr'),function(cl){cl.style.display=act.length?'':'none'})}
 var EXP=[],EEDIT=null,EUNL=null;
 var ECOL={1:'req_name',2:'req_date',3:'purpose',4:'paid_to',5:'amount',6:'status',7:'requester_remark',8:'accounts_remark',9:'pr_status',10:'paid_at',14:'priority',15:'enq',16:'debit_to',17:'department'};
-function exp2row(d){return [d.id,d.req_name,d.req_date,d.purpose,d.paid_to,Number(d.amount),d.status,d.requester_remark,d.accounts_remark,d.pr_status,Number(d.paid_at)||0,d.returned?'Returned':'',d.n,d.requester_id,d.priority||'Medium',d.enq||'',d.debit_to||'',d.department||'',Number(d.sent_at)||0,d.advice||null]}
+function exp2row(d){return [d.id,d.req_name,d.req_date,d.purpose,d.paid_to,Number(d.amount),d.status,d.requester_remark,d.accounts_remark,d.pr_status,Number(d.paid_at)||0,d.returned?'Returned':'',d.n,d.requester_id,d.priority||'Medium',d.enq||'',d.debit_to||'',d.department||'',Number(d.sent_at)||0,d.advice||null,d.created_at||null]}
 function evals(r){var o={};Object.keys(ECOL).forEach(function(k){o[ECOL[k]]=r[k]===undefined||r[k]===null?'':r[k]});o.amount=+r[5]||0;o.paid_at=+r[10]||0;o.returned=r[11]==='Returned';o.advice=r[19]||null;return o}
 function epmoved(r){return r[6]==='Paid'&&(!r[10]||Date.now()-r[10]>=PM)}
 var EHEAD=['Request ID','Requester Name','Request Date','ENQ Num','Debit To','Paid To','Purpose','Request Amount','Priority','Status','Requester Remark','Accounts Remark','Payment Request Status','Request Sent','Request In'];
@@ -1090,6 +1090,66 @@ document.addEventListener('keydown',function(e){var t=e.target;if(!t.classList||
  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!L.length)return;if(L[i])L[i].classList.remove('on');i=(i+(e.key==='ArrowDown'?1:-1)+L.length)%L.length;L[i].classList.add('on');L[i].scrollIntoView({block:'nearest'})}
  else if(e.key==='Enter'){if(L[i]){e.preventDefault();supAcPick(t,L[i].dataset.n)}}else if(e.key==='Escape')supAcHide()});
 window.addEventListener('scroll',function(){var el=document.getElementById('supac_l');if(el&&!el.hidden&&el._for)supAcShow(el._for)},true);
+
+/* ---------- request attachments (bills, QR codes, bank details): up to 5 photos + 5 PDFs per request ----------
+   Stored in the private storage bucket pr-files at pay/<PR id>/… or exp/<EX id>/…
+   The requester can add or delete files within 24 hours of raising the request; after that only the payment admin.
+   Whoever can see the request can view its files (the same rules as the request itself). */
+(function(){
+var BK='pr-files',MAXF=5,DAY=864e5;
+function rowOf(k,id){return (k==='exp'?EXP:PAY).find(function(r){return r[0]===id})}
+function made(k,r){var c=r&&r[k==='exp'?20:24];return c?Date.parse(c):Date.now()}
+function isAdm(){return ME&&ME.role==='admin'&&!ME.sub}
+function canEdit(k,r){if(!ME||!r)return false;if(isAdm())return true;return r[k==='exp'?13:21]===ME.id&&Date.now()-made(k,r)<DAY}
+function isPdf(n){return /\.pdf$/i.test(n)}
+function safe(n){return String(n||'file').replace(/[^A-Za-z0-9._-]+/g,'_').slice(-80)}
+function when(ms){try{return new Date(ms).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hour12:true})}catch(e){return ''}}
+async function list(k,id){var q=await SB.storage.from(BK).list(k+'/'+id,{limit:100,sortBy:{column:'created_at',order:'asc'}});if(q.error)throw q.error;return (q.data||[]).filter(function(f){return f.name&&f.id})}
+async function urls(k,id,L){if(!L.length)return {};var q=await SB.storage.from(BK).createSignedUrls(L.map(function(f){return k+'/'+id+'/'+f.name}),3600);var o={};(q.data||[]).forEach(function(x,i){o[L[i].name]=x.signedUrl});return o}
+function disp(n){return n.replace(/^[0-9a-z]{6,12}_/,'')}
+async function open(k,id){
+ var r=rowOf(k,id);if(!r)return;
+ var o=dlg('<h2>Files – '+esc(id)+'</h2><p class="fsub" style="margin:0 0 10px">'+esc(k==='exp'?(r[4]||'')+' · '+inr(+r[5]||0):(r[5]||'')+' · '+inr(+r[12]||0))+'</p><div id="flist" style="max-height:55vh;overflow:auto">Loading…</div><div class="derr" id="ferr" role="alert"></div><div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:12px"><span id="fadd"></span><button type="button" class="sb" id="fclose">Close</button></div>');
+ o.querySelector('form').onsubmit=function(e){e.preventDefault()};
+ o.querySelector('#fclose').onclick=function(){o.remove()};
+ o.addEventListener('click',function(e){if(e.target===o)o.remove()});
+ var err=function(m){o.querySelector('#ferr').textContent=m||''};
+ async function draw(){
+  var L;try{L=await list(k,id)}catch(e){o.querySelector('#flist').textContent='Could not load the files: '+e.message;return}
+  var U=await urls(k,id,L).catch(function(){return {}}),ed=canEdit(k,r);
+  var imgs=L.filter(function(f){return !isPdf(f.name)}),pdfs=L.filter(function(f){return isPdf(f.name)});
+  var item=function(f){var u=U[f.name]||'#',del=ed?'<button type="button" class="link" data-fdel="'+esc(f.name)+'" style="font-size:13px;color:var(--red,#c0392b)">Delete</button>':'';
+   return isPdf(f.name)?'<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line,#e5e5e5)"><span style="font-size:22px">📄</span><a href="'+esc(u)+'" target="_blank" rel="noopener" style="flex:1;word-break:break-all;font-weight:700">'+esc(disp(f.name))+'</a>'+del+'</div>'
+    :'<div style="display:inline-block;width:110px;margin:0 8px 10px 0;vertical-align:top;text-align:center"><a href="'+esc(u)+'" target="_blank" rel="noopener"><img src="'+esc(u)+'" alt="'+esc(disp(f.name))+'" style="width:110px;height:110px;object-fit:cover;border-radius:8px;border:1px solid var(--line,#ddd)"></a><div>'+del+'</div></div>'};
+  o.querySelector('#flist').innerHTML=(L.length?'':'<p style="margin:0">No files yet.</p>')+(imgs.length?'<b>Photos ('+imgs.length+'/'+MAXF+')</b><div style="margin-top:6px">'+imgs.map(item).join('')+'</div>':'')+(pdfs.length?'<b style="display:block;margin-top:8px">PDFs ('+pdfs.length+'/'+MAXF+')</b>'+pdfs.map(item).join(''):'')
+   +'<p style="margin:10px 0 0;font-size:12px;opacity:.75">'+(isAdm()?'As admin you can add or delete files at any time.':ed?'You can add or delete files until '+esc(when(made(k,r)+DAY))+' (24 hours after the request). After that only the admin can change them.':'Files can no longer be changed (more than 24 hours since the request). Ask the admin if something must change.')+'</p>';
+  var fa=o.querySelector('#fadd');
+  fa.innerHTML=ed&&(imgs.length<MAXF||pdfs.length<MAXF)?'<label class="sb" style="cursor:pointer;display:inline-block">+ Add photos / PDFs<input id="fpick" type="file" multiple accept="image/*,application/pdf,.pdf" style="position:absolute;opacity:0;width:1px;height:1px"></label>':'';
+  o.querySelectorAll('[data-fdel]').forEach(function(b){b.onclick=async function(){if(!confirmDel(b))return;err('');b.disabled=true;var q=await SB.storage.from(BK).remove([k+'/'+id+'/'+b.dataset.fdel]);if(q.error||!(q.data||[]).length){err('Could not delete: '+((q.error&&q.error.message)||'not allowed'));b.disabled=false;return}draw()}});
+  var pk=o.querySelector('#fpick');if(pk)pk.onchange=async function(){var fl=[].slice.call(pk.files||[]);pk.value='';err('');
+   var ni=imgs.length,np=pdfs.length,skip=[];
+   for(var f of fl){var pdf=/pdf/i.test(f.type)||isPdf(f.name),img=/^image\//.test(f.type)||/\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name);
+    if(!pdf&&!img){skip.push(f.name+' (only photos and PDFs)');continue}
+    if(pdf?np>=MAXF:ni>=MAXF){skip.push(f.name+' (already '+MAXF+' '+(pdf?'PDFs':'photos')+')');continue}
+    if(f.size>10*1048576){skip.push(f.name+' (over 10 MB)');continue}
+    var nm=Date.now().toString(36)+'_'+safe(f.name);if(pdf&&!isPdf(nm))nm+='.pdf';
+    fa.textContent='Uploading '+f.name+' …';
+    var q=await SB.storage.from(BK).upload(k+'/'+id+'/'+nm,f,{contentType:f.type||(pdf?'application/pdf':'image/jpeg'),upsert:false});
+    if(q.error){skip.push(f.name+' ('+q.error.message+')');continue}
+    if(pdf)np++;else ni++}
+   if(skip.length)err('Not added: '+skip.join('; '));draw()};
+ }
+ function confirmDel(b){if(b.dataset.sure)return true;b.dataset.sure=1;b.textContent='Sure? Delete';setTimeout(function(){if(b.isConnected){delete b.dataset.sure;b.textContent='Delete'}},4000);return false}
+ draw();
+}
+/* a 📎 button next to every request number in the tables */
+function decorate(){var v=document.getElementById('view');if(!v)return;v.querySelectorAll('tbody tr').forEach(function(tr){if(tr.dataset.fdec)return;tr.dataset.fdec=1;
+  for(var j=0;j<Math.min(2,tr.cells.length);j++){var c=tr.cells[j],t=(c.textContent||'').trim(),m=/^(PR|EX)-\d+$/.exec(t);if(m&&!c.querySelector('input,select,textarea')){c.insertAdjacentHTML('beforeend',' <button type="button" class="link" data-files="'+(m[1]==='EX'?'exp':'pay')+'|'+t+'" title="Files (bills, QR code, bank details)" aria-label="Files of '+t+'" style="font-size:15px;padding:0 2px">📎</button>');break}}})}
+var mo=new MutationObserver(function(){decorate()});
+function hook(){var v=document.getElementById('view');if(v){mo.observe(v,{childList:true,subtree:true});decorate()}else setTimeout(hook,500)}
+hook();
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-files]');if(!b)return;e.preventDefault();e.stopPropagation();var p=b.dataset.files.split('|');open(p[0],p[1])},true);
+})();
 </script>
 <!-- v: executive entry row at bottom -->
 </body>
