@@ -1,0 +1,5 @@
+-- Applied 30-11-2026 (migrations delivery_requests + dlv_number_and_balance_guard):
+-- docs col 'dlv' visibility (dlv_can_see), storage dlv/<id> file policies, and trigger dlv_guard:
+--   INSERT: DR number given by the server under an advisory lock (DR/NNN/<fy>), SO balance re-checked per line → exception DLV_BALANCE
+--   UPDATE: the DR number never changes
+-- unique index docs_dlv_no on (data->>'no') where col = 'dlv'

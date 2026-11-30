@@ -3719,7 +3719,13 @@ const DLVACT = {
       addr1:d.addr1 || '', addr2:d.addr2 || '', addr3:d.addr3 || '', billTo, ship:shipTo, shipSame:d.shipSame !== false, lines:L.map(l => ({li:l.li ?? null, name:l.name, enq:String(l.enq || '').trim(), unit:String(l.unit || '').toUpperCase(), qty:l.qty, rate:+l.rate || 0, item:l.item || ''})),
       rcvName:String(d.rcvName).trim(), rcvMob:String(d.rcvMob).replace(/\D/g, '').slice(-10), invMail:String(d.invMail).trim(), remarks:String(d.remarks || '').trim(),
       status:'Pending', by:S.me, exec:d.exec || (role() === 'Executive' ? S.me : ''), mgr:d.mgr || me()?.managerId || '', at:nowISO(), log:[{at:nowISO(), by:S.me, what:'Requested'}]};
-    try { await Store.set('dlv', id, doc); } catch(err){ return bad('Could not save: ' + err.message); }
+    // the server gives the DR number and re-checks the SO balance under a lock (two people saving at once never clash)
+    const btn = document.querySelector('[data-act=dlvSave]'); if (btn){ if (btn.disabled) return; btn.disabled = true; btn.textContent = 'Sending…'; }
+    const done = () => { if (btn && btn.isConnected){ btn.disabled = false; btn.textContent = 'Send to delivery team'; } };
+    if (Store.sb){ const {data:row, error} = await Store.sb.from('docs').insert({col:'dlv', id, data:doc}).select('data').single();
+      if (error){ done(); const m = String(error.message || ''); return bad(/DLV_BALANCE/.test(m) ? m.replace(/^.*DLV_BALANCE:\s*/, '') : /duplicate|unique/i.test(m) ? 'Another request was saved at the same moment. Press Send again.' : 'Could not save: ' + m); }
+      Object.assign(doc, row.data, {id}); D.dlv.set(id, doc); }
+    else { try { await Store.set('dlv', id, doc); } catch(err){ done(); return bad('Could not save: ' + err.message); } }
     logAct('Delivery request', `${doc.no} · ${doc.party} · ${L.length} product(s)`);
     DLV_TEAM.forEach(to => { if (to !== S.me) Store.set('chats', uid('c'), {from:S.me, to, text:`🚚 New delivery request ${doc.no}\nCustomer: ${doc.party}\nDelivery date: ${fmtD(doc.dlvDate)}\n${L.map(l => '• ' + l.name + ' – ' + l.qty + (l.unit ? ' ' + l.unit : '')).join('\n')}`, at:nowISO()}).catch(() => {}); });
     F.dlv = null; F.dlvI = id; toastOk('Sent to the delivery team.'); ACT.nav({dataset:{k:role() === 'Executive' ? 'dlv_my' : 'dlv_all', keep:1}}); F.dlvI = id; forceRender = true; render(); },
