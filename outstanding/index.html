@@ -374,6 +374,8 @@ tr.flash td{background:#fef08a!important;transition:background .3s}
 .lnk{background:none;border:0;padding:0;color:#4338ca;text-decoration:underline;cursor:pointer;font:inherit;font-size:12px}
 .acgrid{display:grid;grid-template-columns:1fr 180px auto;gap:8px;align-items:end}.acgrid.jv{grid-template-columns:150px 1fr 180px auto}.acgrid .f{margin:0}.bills{margin-top:6px;padding:8px;background:#f7f8fc;border-radius:8px}.brow{display:grid;grid-template-columns:130px 1fr 140px auto;gap:6px;margin-bottom:6px}.brow select,.brow input{min-width:0}@media(max-width:640px){.acgrid,.acgrid.jv{grid-template-columns:1fr auto}.acgrid .f{grid-column:1/-1}.acgrid .f:has(input[data-k=amt]){grid-column:1}.acgrid .f[style*='span 2']{grid-column:1/-1}.brow{grid-template-columns:1fr 1fr}.brow input[data-k=ref],.brow select[data-k=ref]{grid-column:1/-1;order:-1}}
 tr.cfr td{padding:4px 6px;background:#fafbff}tr.cfr input{width:100%;min-width:72px;box-sizing:border-box;padding:5px 7px;border:1px solid #e3e7ee;border-radius:7px;font:inherit;font-size:12.5px;background:#fff}tr.cfr input:focus{outline:2px solid #7c6cf2;outline-offset:0;border-color:#7c6cf2}
+.ctiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.ctile{display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card,#fff);cursor:pointer;font:inherit;color:inherit}.ctile span{font-size:12px;color:var(--mut)}.ctile b{font-size:20px;color:#12a594}.ctile small{font-size:12px;color:var(--mut)}.ctile.on{border-color:#12a594;box-shadow:0 0 0 2px rgba(18,165,148,.25)}@media(max-width:600px){.ctiles{gap:6px}.ctile{padding:9px 8px}.ctile b{font-size:15px}.ctile span,.ctile small{font-size:11px}}
+.pill.info{background:#e0f2fe;color:#075985}
 </style>
 </head>
 <body>
@@ -420,7 +422,7 @@ async function hashPw(pw, salt){
 }
 
 /* ---------- storage (shared db when available, local fallback) ---------- */
-const COLS_DB = ['ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps'];   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
+const COLS_DB = ['dlv','ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps'];   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
 const D = {}; COLS_DB.forEach(c => D[c] = new Map());
 const hasOut = u => !u || !Array.isArray(u.mods) || u.mods.includes('out'); // Payment Request-only people are not Customer Outstanding users
 const ALLU = new Map();   // every user doc (Sales and Purchase), used only by the Create pages
@@ -3272,6 +3274,21 @@ function hbars(items, act, cls = ''){
   const max = Math.max(...items.map(i => i.v), 1);
   return items.map(i => `<div class="hb" data-act="${act}" data-k="${esc(i.k)}" data-tip="${esc(i.l)}: ${money(i.v)} · ${i.n} invoice${i.n === 1 ? '' : 's'}"><div class="hbl">${esc(i.l)}</div><div class="hbt"><div class="hbf ${cls}" style="width:${i.v/max*100}%"></div></div><div class="hbv">${compact(i.v)}</div></div>`).join('');
 }
+/* payments collected: Admin / Sub Admin see every area; managers their team; executives their own areas */
+function collItems(f, t){
+  const base = isTop() ? [...D.entries.values()] : scoped(), E = new Map(base.map(e => [e.id, e])), out = [];
+  base.forEach(e => { if (e.status === 'Paid' && e.paidOn && e.paidOn >= f && e.paidOn <= t) out.push({date:e.paidOn, sub:e.sub, party:e.party, ref:e.ref || '', amount:+e.amount || 0, kind:'Full', exec:uname(ownerOf(e))}); });
+  D.payments.forEach(p => { const e = E.get(p.entryId); if (e && p.date && p.date >= f && p.date <= t) out.push({date:p.date, sub:e.sub, party:e.party, ref:e.ref || '', amount:+p.amount || 0, kind:'Part' + (p.mode ? ' · ' + p.mode : ''), exec:uname(ownerOf(e))}); });
+  return out.sort((a, b) => b.date.localeCompare(a.date) || b.amount - a.amount);
+}
+function collCard(){
+  const Y = addDays(TODAY, -1), M = TODAY.slice(0, 7) + '-01', R = {y:collItems(Y, Y), t:collItems(TODAY, TODAY), m:collItems(M, TODAY)}, k = F.dcol || '';
+  const L = {y:'Yesterday · ' + fmtD(Y), t:'Today · ' + fmtD(TODAY), m:'This month'};
+  const tile = x => `<button type="button" class="ctile ${k === x ? 'on' : ''}" data-act="dcol" data-k="${x}" aria-pressed="${k === x}"><span>${L[x]}</span><b>${money(sum(R[x]))}</b><small>${R[x].length} payment${R[x].length === 1 ? '' : 's'}</small></button>`;
+  const list = k ? R[k] : [], det = !k ? '' : `<div style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><b>${L[k]} · ${money(sum(list))}</b>${XB('xColl')}</div>
+    <div class="tw" style="margin-top:8px"><table><thead><tr><th>Received on</th><th>Area</th><th>Party Name</th><th>Ref No</th><th>Executive</th><th>Type</th><th class="r">Amount</th></tr></thead><tbody>${list.map(r => `<tr><td>${fmtD(r.date)}</td><td>${esc(r.sub)}</td><td class="wrap">${esc(r.party)}</td><td class="mono">${esc(r.ref || '—')}</td><td>${esc(r.exec || '—')}</td><td>${esc(r.kind)}</td><td class="r num">${money(r.amount)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No payments collected in this period.</td></tr>'}</tbody></table></div></div>`;
+  return `<div class="card" style="margin-top:14px"><h2 style="margin:0 0 10px">Payment collection <span class="mut" style="font-weight:500;font-size:13px">${isTop() ? 'All areas' : role() === 'Manager' ? 'Your team' : 'Your areas'}</span></h2><div class="ctiles">${tile('y')}${tile('t')}${tile('m')}</div>${det}</div>`;
+}
 function viewDashboard(){
   const rows = active(dScoped()), total = sum(rows);
   const over = rows.filter(e => od(e) > 0), overAmt = sum(over);
@@ -3317,6 +3334,7 @@ function viewDashboard(){
       <div class="s">${wk.length} invoice${wk.length === 1 ? '' : 's'} with an Expected Date this week</div></div>
     <div class="card kpi" style="--c:#12a594"><div class="ic">${I.wallet}</div><div class="l">Collected this month</div><div class="v">${compact(collected)}</div><div class="s">payments recorded</div></div>
   </div>
+  ${collCard()}
   ${billSummaryHTML()}
     <div class="grid g2" style="margin-top:14px">
     <div class="card"><h2>Aging of outstanding</h2><div class="cols">${cols}</div></div>
@@ -3539,10 +3557,184 @@ function viewCollection(){
   <div class="bar sfb" role="search" aria-label="Search the table"><label class="sf"><span>Search</span><input id="cq" data-f="cq" type="search" placeholder="Party, ref no, area" value="${esc(F.cq || '')}" autocomplete="off"></label>${drBtn('Date', 'cl_date_f', 'cl_date_t')}${drBtn('Due on', 'cl_due_f', 'cl_due_t')}${drBtn('Received on', 'cl_rcv_f', 'cl_rcv_t')}</div>
   <div class="tw"><table><thead><tr><th>Area</th><th>Date</th><th>Ref No</th><th>Party Name</th><th class="r">Amount</th><th>Due on</th><th>Received on</th><th>Status</th>${canStat() ? '<th></th>' : ''}</tr></thead><tbody>${body || `<tr><td colspan="9" class="empty">No paid invoices yet. Set an invoice's Status to Paid on the Outstanding page and it appears here.</td></tr>`}</tbody></table></div>${P.html}`;
 }
+/* ---------- Delivery Request ----------
+   Sales person: Pending SO → Delivery Request (qty can be less than the SO balance) → the delivery team gets it in Pending Delivery.
+   Delivery team (Jayaraj, Saikaran): transporter / courier details, status In Transit → Out for Delivery → Delivered.
+   Delivered needs a proof of delivery file (LR copy or the customer's signed copy). Nothing here changes stock; the DC is made separately. */
+const DLV_TEAM = ['74d4815e-c232-48cd-9cea-dfaa56a21e48', 'db4498a1-51a1-460a-b24a-e58cfc0aa615'];
+const DLV_ST = ['Pending', 'In Transit', 'Out for Delivery', 'Delivered'];
+const isDlvTeam = () => DLV_TEAM.includes(S.me);
+const dlvCanDispatch = () => isDlvTeam() || isTop();
+const dlvMine = d => d.by === S.me || d.exec === S.me;
+const dlvTeamOf = d => role() === 'Manager' && (d.mgr === S.me || D.users.get(d.by)?.managerId === S.me || D.users.get(d.exec)?.managerId === S.me);
+const dlvSee = d => isTop() || isDlvTeam() || dlvMine(d) || dlvTeamOf(d);
+const dlvAll = () => [...D.dlv.values()].filter(dlvSee).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+// quantity already asked for, per SO line (cancelled requests do not count)
+function dlvBooked(soId, skip){ const b = {}; D.dlv.forEach(d => { if (d.so !== soId || d.id === skip || d.status === 'Cancelled') return; (d.lines || []).forEach(l => { if (l.li != null) b[l.li] = (b[l.li] || 0) + (+l.qty || 0); }); }); return b; }
+const soOwner = so => so.exec || partyTeam(so.party).exec || '';
+function soMine(so){ if (isTop()) return true; const o = soOwner(so); if (o === S.me) return true; return role() === 'Manager' && (D.users.get(o)?.managerId === S.me || partyTeam(so.party).mgr === S.me); }
+function soPending(){ return [...D.mat_so.values()].filter(soMine).map(so => { const b = dlvBooked(so.id), L = (so.lines || []).map((l, i) => ({...l, li:i, ord:+l.qty || 0, req:b[i] || 0, bal:r2((+l.qty || 0) - (b[i] || 0))})); return {so, L, bal:L.reduce((a, l) => a + Math.max(0, l.bal), 0)}; }).filter(x => x.bal > 0).sort((a, b) => String(b.so.date || '').localeCompare(String(a.so.date || ''))); }
+const dlvNo = () => { const fy = fyOf(TODAY), re = new RegExp('^DR/(\\d+)/' + fy + '$'); let m = 0; D.dlv.forEach(d => { const k = String(d.no || '').match(re); if (k) m = Math.max(m, +k[1]); }); return `DR/${String(m + 1).padStart(3, '0')}/${fy}`; };
+const dlvPill = st => `<span class="pill ${st === 'Delivered' ? 'good' : st === 'Cancelled' ? 'bad' : st === 'Pending' ? 'warn' : 'info'}">${esc(st || 'Pending')}</span>`;
+const dlvLate = d => d.status !== 'Delivered' && d.status !== 'Cancelled' && d.dlvDate && d.dlvDate < TODAY;
+const dlvAddr = x => [x.addr1, x.addr2, x.addr3].filter(Boolean).join(', ');
+
+function viewDlvSO(){
+  const q = (F.dsq || '').trim().toLowerCase(), all = soPending(), list = all.filter(x => !q || [x.so.no, x.so.party, x.so.enq, x.so.refNo].join(' ').toLowerCase().includes(q)), P = pg(list, 'dlvso', 20);
+  const body = P.items.map(x => `<tr><td class="mono"><b>${esc(x.so.no)}</b></td><td>${fmtD(x.so.date)}</td><td class="wrap">${esc(x.so.party)}</td><td>${esc(x.so.enq || '—')}</td><td>${esc(uname(soOwner(x.so)) || '—')}</td>
+    <td class="wrap" style="font-size:12px">${x.L.filter(l => l.bal > 0).map(l => `${esc(l.name)} <b>${l.bal}</b>${l.unit ? ' ' + esc(l.unit) : ''}${l.req ? ` <span class="mut">(of ${l.ord})</span>` : ''}`).join('<br>')}</td>
+    <td><button class="btn pri sm" data-act="dlvFromSO" data-id="${esc(x.so.id)}">Delivery Request</button></td></tr>`).join('');
+  return `<div class="head"><div><h1>Pending SO</h1><p class="sub">Sales orders with quantity still to be delivered${isTop() ? '' : role() === 'Manager' ? ' · your team' : ' · your customers'}. Pick one and press Delivery Request.</p></div><div><button class="btn" data-act="dlvBlank">+ Without SO</button></div></div>
+  <div class="bar sfb"><label class="sf"><span>Search</span><input id="dsq" data-f="dsq" type="search" placeholder="SO no, customer, ENQ" value="${esc(F.dsq || '')}" autocomplete="off"></label></div>
+  <div class="tw"><table><thead><tr><th>SO No</th><th>Date</th><th>Customer</th><th>ENQ</th><th>Executive</th><th>Balance to deliver</th><th></th></tr></thead><tbody>${body || `<tr><td colspan="7" class="empty">No pending sales orders. ${D.mat_so.size ? '' : 'Sales orders made in Sales → Sales Order show here.'}</td></tr>`}</tbody></table></div>${P.html}`;
+}
+function dlvBlankDoc(){ return {no:dlvNo(), date:TODAY, dlvDate:'', so:'', soNo:'', enq:'', party:'', addr1:'', addr2:'', addr3:'', gstin:'', ship:'', lines:[{name:'', qty:'', unit:''}], rcvName:'', rcvMob:'', invMail:'', remarks:''}; }
+function viewDlvNew(){
+  const d = F.dlv; if (!d) { F.dlv = dlvBlankDoc(); return viewDlvNew(); }
+  const so = d.so ? D.mat_so.get(d.so) : null, fx = !!so, f = (k, l, req, ph, ty) => `<label class="sf"><span>${l}${req ? ' *' : ''}</span><input data-dl="${k}" type="${ty || 'text'}" value="${esc(d[k] || '')}" placeholder="${esc(ph || '')}" ${ty === 'tel' ? 'inputmode="numeric" maxlength="10"' : ''}></label>`;
+  const lines = (d.lines || []).map((l, i) => `<tr><td class="wrap">${fx ? `<b>${esc(l.name)}</b>` : `<input data-dll="${i}" data-k="name" value="${esc(l.name || '')}" placeholder="Product" style="min-width:180px">`}</td>
+    <td>${fx ? esc(l.unit || '') : `<input data-dll="${i}" data-k="unit" value="${esc(l.unit || '')}" placeholder="NOS" style="width:70px">`}</td>${fx ? `<td class="r num">${l.ord}</td><td class="r num">${l.bal}</td>` : ''}
+    <td><input data-dll="${i}" data-k="qty" type="number" min="0" step="any" value="${esc(l.qty)}" style="width:90px" aria-label="Qty for ${esc(l.name || 'line ' + (i + 1))}"></td>${fx ? '' : `<td><button class="btn sm" data-act="dlvDelLine" data-i="${i}" aria-label="Remove line">✕</button></td>`}</tr>`).join('');
+  return `<div class="head"><div><h1>Delivery Request</h1><p class="sub">${esc(d.no)}${so ? ' · against ' + esc(so.no) : ' · without SO'} · goes to the delivery team when you save</p></div><div><button class="btn" data-act="dlvBack">Cancel</button></div></div>
+  <div class="card"><div class="grid g2" style="gap:10px">
+    <label class="sf"><span>Request date</span><input value="${fmtD(d.date)}" disabled></label>${f('dlvDate', 'Delivery date', 1, '', 'date')}
+    ${fx ? `<label class="sf"><span>Customer</span><input value="${esc(d.party)}" disabled></label><label class="sf"><span>ENQ number</span><input value="${esc(d.enq)}" disabled></label>` : f('party', 'Customer', 1, 'Customer name') + f('enq', 'ENQ number', 0, 'ENQ')}
+  </div>
+  <div class="grid g2" style="gap:10px;margin-top:10px">
+    <label class="sf"><span>Bill to</span><textarea data-dl="billTo" rows="3">${esc(d.billTo != null ? d.billTo : [d.party, dlvAddr(d), d.gstin ? 'GSTIN ' + d.gstin : ''].filter(Boolean).join('\n'))}</textarea></label>
+    <label class="sf"><span>Ship to / delivery location *</span><textarea data-dl="ship" rows="3" placeholder="Where the stock must be delivered">${esc(d.ship || '')}</textarea></label>
+  </div>
+  <h2 style="margin:14px 0 6px">Products</h2>
+  <div class="tw"><table><thead><tr><th>Product</th><th>Unit</th>${fx ? '<th class="r">SO qty</th><th class="r">Balance</th>' : ''}<th>Qty to deliver</th>${fx ? '' : '<th></th>'}</tr></thead><tbody>${lines}</tbody></table></div>
+  ${fx ? '' : '<button class="btn sm" data-act="dlvAddLine" style="margin-top:6px">+ Add product</button>'}
+  <h2 style="margin:14px 0 6px">Receiver and invoice contact</h2>
+  <div class="grid g2" style="gap:10px">${f('rcvName', 'Receiver name', 1)}${f('rcvMob', 'Receiver mobile', 1, '10 digits', 'tel')}${f('invMail', 'Invoice mail ID', 1, 'name@company.com', 'email')}${f('remarks', 'Remarks', 0, 'Anything the delivery team should know')}</div>
+  <div class="note" id="dlverr" role="alert" style="display:none;margin-top:10px"></div>
+  <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"><button class="btn pri" data-act="dlvSave">Send to delivery team</button><button class="btn" data-act="dlvBack">Cancel</button></div></div>`;
+}
+function dlvTable(list, empty){
+  const P = pg(list, 'dlv_' + S.view, 20);
+  const body = P.items.map(d => `<tr class="clk" data-act="dlvOpen" data-id="${esc(d.id)}" tabindex="0"><td class="mono"><b>${esc(d.no)}</b></td><td>${fmtD(d.date)}</td><td${dlvLate(d) ? ' style="color:#c0392b;font-weight:700" title="Delivery date passed"' : ''}>${fmtD(d.dlvDate)}</td><td class="wrap">${esc(d.party)}</td><td>${esc(d.enq || '—')}</td><td class="mono">${esc(d.soNo || '—')}</td>
+    <td class="wrap" style="font-size:12px">${(d.lines || []).map(l => `${esc(l.name)} <b>${l.qty}</b>${l.unit ? ' ' + esc(l.unit) : ''}`).join('<br>')}</td><td>${esc(uname(d.by) || '—')}</td><td>${dlvPill(d.status)}${d.mode ? `<div class="mut" style="font-size:11px">${esc(d.mode === 'Courier' ? (d.cName || 'Courier') + (d.docket ? ' · ' + d.docket : '') : (d.tName || 'Transporter') + (d.vehicle ? ' · ' + d.vehicle : ''))}</div>` : ''}</td></tr>`).join('');
+  return `<div class="tw"><table><thead><tr><th>DR No</th><th>Request date</th><th>Delivery date</th><th>Customer</th><th>ENQ</th><th>SO No</th><th>Products</th><th>Requested by</th><th>Status</th></tr></thead><tbody>${body || `<tr><td colspan="9" class="empty">${empty}</td></tr>`}</tbody></table></div>${P.html}`;
+}
+function dlvListView(title, sub, list, empty){
+  if (F.dlvI && D.dlv.get(F.dlvI)) return viewDlvOne(D.dlv.get(F.dlvI));
+  const q = (F.dlq || '').trim().toLowerCase(), L = list.filter(d => !q || [d.no, d.party, d.enq, d.soNo, uname(d.by), d.status, d.vehicle, d.docket].join(' ').toLowerCase().includes(q));
+  return `<div class="head"><div><h1>${title}</h1><p class="sub">${sub}</p></div><div class="mut">${L.length} request${L.length === 1 ? '' : 's'}</div></div>
+  <div class="bar sfb"><label class="sf"><span>Search</span><input id="dlq" data-f="dlq" type="search" placeholder="DR no, customer, ENQ, vehicle, docket" value="${esc(F.dlq || '')}" autocomplete="off"></label></div>${dlvTable(L, empty)}`;
+}
+const viewDlvMy = () => dlvListView('My Request', 'Delivery requests you raised that are not delivered yet.', dlvAll().filter(d => dlvMine(d) && d.status !== 'Delivered'), 'No open delivery requests. Raise one from Pending SO.');
+const viewDlvAll = () => dlvListView('Delivery Request', isTop() ? 'All delivery requests that are not delivered yet.' : 'Your and your team\'s delivery requests that are not delivered yet.', dlvAll().filter(d => d.status !== 'Delivered'), 'No open delivery requests.');
+const viewDlvPend = () => dlvListView('Pending Delivery', 'Requests from the sales team waiting to be dispatched or delivered. Open one to fill the transporter / courier details and the status.', dlvAll().filter(d => d.status !== 'Delivered' && d.status !== 'Cancelled').sort((a, b) => String(a.dlvDate || '9').localeCompare(String(b.dlvDate || '9'))), 'Nothing pending for delivery.');
+const viewDlvDone = () => dlvListView('Delivered', 'Delivery requests marked Delivered with the proof of delivery.', dlvAll().filter(d => d.status === 'Delivered'), 'No delivered requests yet.');
+function viewDlvOne(d){
+  const x = F.dlvX && F.dlvX.id === d.id ? F.dlvX : (F.dlvX = {id:d.id, mode:d.mode || '', status:d.status || 'Pending', tName:d.tName || '', driver:d.driver || '', driverMob:d.driverMob || '', vehicle:d.vehicle || '', lr:d.lr || '', cName:d.cName || '', docket:d.docket || '', cMob:d.cMob || '', note:d.note || ''});
+  const ed = dlvCanDispatch() && d.status !== 'Cancelled', rw = (l, v) => v ? `<div><span class="mut" style="font-size:12px">${l}</span><div>${v}</div></div>` : '';
+  const g = (k, l, ph, ty) => `<label class="sf"><span>${l}</span><input data-dx="${k}" type="${ty || 'text'}" value="${esc(x[k] || '')}" placeholder="${esc(ph || '')}" ${ty === 'tel' ? 'inputmode="numeric" maxlength="10"' : ''}></label>`;
+  const disp = !ed ? (d.mode ? `<div class="grid g2" style="gap:8px">${rw('Mode', esc(d.mode))}${d.mode === 'Courier' ? rw('Courier', esc(d.cName)) + rw('Docket / tracking no', esc(d.docket)) + rw('Courier number', esc(d.cMob)) : rw('Transporter', esc(d.tName)) + rw('Driver', esc(d.driver)) + rw('Driver mobile', esc(d.driverMob)) + rw('Vehicle no', esc(d.vehicle)) + rw('LR no', esc(d.lr))}${rw('Note', esc(d.note))}</div>` : '<p class="mut" style="margin:0">Not dispatched yet.</p>')
+    : `<div class="grid g2" style="gap:10px"><label class="sf"><span>Mode</span><select data-dx="mode"><option value="">Select</option>${['Transporter', 'Courier'].map(o => `<option ${x.mode === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
+      <label class="sf"><span>Delivery status</span><select data-dx="status">${DLV_ST.map(o => `<option ${x.status === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
+      ${x.mode === 'Courier' ? g('cName', 'Courier name *', 'e.g. DTDC') + g('docket', 'Docket / tracking no *') + g('cMob', 'Courier number', '', 'tel') : x.mode === 'Transporter' ? g('tName', 'Transporter *') + g('driver', 'Driver name') + g('driverMob', 'Driver mobile', '10 digits', 'tel') + g('vehicle', 'Vehicle no *', 'TN 01 AB 1234') + g('lr', 'LR no') : ''}${g('note', 'Note', 'Optional')}</div>
+      <p class="mut" style="font-size:12px;margin:8px 0 0">To mark <b>Delivered</b>, first upload the proof of delivery below (LR copy or the customer's signed / received copy).</p>
+      <div class="note" id="dlxerr" role="alert" style="display:none;margin-top:8px"></div><div style="margin-top:10px"><button class="btn pri" data-act="dlvDisp">Save delivery details</button></div>`;
+  const canCancel = d.status === 'Pending' && (d.by === S.me || isTop());
+  setTimeout(() => dlvFilesDraw(d.id), 0);
+  return `<div class="head"><div><h1>${esc(d.no)} ${dlvPill(d.status)}</h1><p class="sub">${esc(d.party)}${d.soNo ? ' · ' + esc(d.soNo) : ''} · requested by ${esc(uname(d.by) || '—')} on ${fmtD(d.date)}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${canCancel ? '<button class="btn dng" data-act="dlvCancelReq" data-id="dlvc">Cancel request</button>' : ''}<button class="btn" data-act="dlvClose">← Back</button></div></div>
+  <div class="grid g2">
+    <div class="card"><h2 style="margin:0 0 8px">Request</h2><div class="grid g2" style="gap:8px">${rw('Delivery date', `<b${dlvLate(d) ? ' style="color:#c0392b"' : ''}>${fmtD(d.dlvDate)}</b>`)}${rw('ENQ', esc(d.enq || '—'))}${rw('Receiver', esc(d.rcvName))}${rw('Receiver mobile', `<a href="tel:${esc(d.rcvMob)}">${esc(d.rcvMob)}</a>`)}${rw('Invoice mail ID', `<a href="mailto:${esc(d.invMail)}">${esc(d.invMail)}</a>`)}${rw('Remarks', esc(d.remarks))}</div>
+      <div class="grid g2" style="gap:8px;margin-top:8px">${rw('Bill to', esc(d.billTo || '').replace(/\n/g, '<br>'))}${rw('Ship to / location', esc(d.ship || '').replace(/\n/g, '<br>'))}</div>
+      <div class="tw" style="margin-top:10px"><table><thead><tr><th>Product</th><th class="r">Qty</th><th>Unit</th></tr></thead><tbody>${(d.lines || []).map(l => `<tr><td class="wrap">${esc(l.name)}</td><td class="r num">${l.qty}</td><td>${esc(l.unit || '')}</td></tr>`).join('')}</tbody></table></div></div>
+    <div class="card"><h2 style="margin:0 0 8px">Dispatch</h2>${disp}
+      <h2 style="margin:14px 0 6px">Files <span class="mut" style="font-weight:500;font-size:12px">LR copy, proof of delivery · up to 5 photos + 5 PDFs</span></h2><div id="dlvfiles" class="mut">Loading…</div></div>
+  </div>
+  ${(d.log || []).length ? `<div class="card" style="margin-top:12px"><h2 style="margin:0 0 6px">History</h2>${d.log.slice().reverse().map(h => `<div style="font-size:13px;padding:3px 0">${esc(new Date(h.at).toLocaleString('en-IN', {timeZone:'Asia/Kolkata', day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit', hour12:true}))} · <b>${esc(h.what)}</b> · ${esc(uname(h.by) || '')}</div>`).join('')}</div>` : ''}`;
+}
+/* files: storage bucket pr-files, folder dlv/<request id>/ */
+const DLV_BK = 'pr-files';
+async function dlvFiles(id){ if (!SB) return []; const q = await SB.storage.from(DLV_BK).list('dlv/' + id, {limit:100, sortBy:{column:'created_at', order:'asc'}}); if (q.error) throw q.error; return (q.data || []).filter(f => f.name && f.id); }
+async function dlvFilesDraw(id){
+  const el = document.getElementById('dlvfiles'); if (!el) return;
+  let L = []; try { L = await dlvFiles(id); } catch(e){ el.textContent = 'Could not load the files: ' + e.message; return; }
+  const d = D.dlv.get(id), can = !!d && (dlvCanDispatch() || d.by === S.me), U = {};
+  if (L.length){ const q = await SB.storage.from(DLV_BK).createSignedUrls(L.map(f => 'dlv/' + id + '/' + f.name), 3600); (q.data || []).forEach((x, i) => U[L[i].name] = x.signedUrl); }
+  const nm = n => n.replace(/^[0-9a-z]{6,12}_/, ''), pdf = n => /\.pdf$/i.test(n), ni = L.filter(f => !pdf(f.name)).length, np = L.length - ni;
+  el.className = ''; el.innerHTML = (L.length ? L.map(f => `<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)">${pdf(f.name) ? '<span style="font-size:20px">📄</span>' : `<img src="${esc(U[f.name] || '')}" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:6px">`}<a href="${esc(U[f.name] || '#')}" target="_blank" rel="noopener" style="flex:1;word-break:break-all">${esc(nm(f.name))}</a>${can ? `<button class="btn sm dng" data-act="dlvFDel" data-n="${esc(f.name)}">Delete</button>` : ''}</div>`).join('') : '<p class="mut" style="margin:0">No files yet.</p>')
+    + (can && (ni < 5 || np < 5) ? `<label class="btn sm" style="cursor:pointer;margin-top:8px;display:inline-block">⬆ Upload<input id="dlv_up" type="file" multiple accept="image/*,application/pdf,.pdf" style="position:absolute;opacity:0;width:1px;height:1px"></label>` : '');
+  el.dataset.n = L.length;
+  const up = document.getElementById('dlv_up');
+  if (up) up.onchange = async () => { const fl = [...(up.files || [])]; up.value = ''; let i2 = ni, p2 = np; const skip = [];
+    for (const f of fl){ const isP = /pdf/i.test(f.type) || pdf(f.name), isI = /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name);
+      if (!isP && !isI){ skip.push(f.name + ' (only photos and PDFs)'); continue; } if (isP ? p2 >= 5 : i2 >= 5){ skip.push(f.name + ' (limit reached)'); continue; } if (f.size > 10485760){ skip.push(f.name + ' (over 10 MB)'); continue; }
+      let n = Date.now().toString(36) + '_' + String(f.name).replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80); if (isP && !pdf(n)) n += '.pdf';
+      el.insertAdjacentHTML('beforeend', `<div class="mut">Uploading ${esc(f.name)}…</div>`);
+      const q = await SB.storage.from(DLV_BK).upload('dlv/' + id + '/' + n, f, {contentType:f.type || (isP ? 'application/pdf' : 'image/jpeg'), upsert:false});
+      if (q.error) skip.push(f.name + ' (' + q.error.message + ')'); else if (isP) p2++; else i2++; }
+    if (skip.length) toast('Not added: ' + skip.join('; ')); dlvFilesDraw(id); };
+}
+const dlvMob = v => /^[6-9]\d{9}$/.test(String(v || '').replace(/\D/g, '').slice(-10)) && String(v || '').replace(/\D/g, '').length >= 10;
+const DLVACT = {
+  dlvFromSO:t => { const so = D.mat_so.get(t.dataset.id); if (!so) return; const b = dlvBooked(so.id), ca = custAddr(so.party) || {}, tm = partyTeam(so.party);
+    const lines = (so.lines || []).map((l, i) => ({li:i, name:l.name, unit:l.unit || '', item:l.item || '', ord:+l.qty || 0, bal:r2((+l.qty || 0) - (b[i] || 0)), qty:r2(Math.max(0, (+l.qty || 0) - (b[i] || 0)))})).filter(l => l.bal > 0);
+    const addr = {addr1:so.addr1 || ca.addr1 || '', addr2:so.addr2 || ca.addr2 || '', addr3:so.addr3 || ca.addr3 || '', gstin:so.gstin || ca.gstin || ''};
+    const sh = so.ship && so.ship.same === false ? [so.ship.name, so.ship.addr1, so.ship.addr2, so.ship.addr3].filter(Boolean).join('\n') : [so.party, addr.addr1, addr.addr2, addr.addr3].filter(Boolean).join('\n');
+    const last = [...D.dlv.values()].filter(d => normName(d.party) === normName(so.party)).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] || {};
+    F.dlv = {...dlvBlankDoc(), so:so.id, soNo:so.no, enq:so.enq || '', party:so.party, ...addr, ship:sh, exec:soOwner(so) || tm.exec || '', mgr:tm.mgr || '', lines, rcvName:last.rcvName || '', rcvMob:last.rcvMob || '', invMail:last.invMail || ''};
+    ACT.nav({dataset:{k:'dlv_new', keep:1}}); },
+  dlvBlank:() => { F.dlv = dlvBlankDoc(); ACT.nav({dataset:{k:'dlv_new', keep:1}}); },
+  dlvAddLine:() => { F.dlv.lines.push({name:'', qty:'', unit:''}); forceRender = true; render(); },
+  dlvDelLine:t => { F.dlv.lines.splice(+t.dataset.i, 1); if (!F.dlv.lines.length) F.dlv.lines.push({name:'', qty:'', unit:''}); forceRender = true; render(); },
+  dlvBack:() => { F.dlv = null; ACT.nav({dataset:{k:'dlv_so'}}); },
+  dlvSave:async () => { const d = F.dlv, e = document.getElementById('dlverr'), bad = m => { e.style.display = ''; e.textContent = m; e.scrollIntoView({block:'center'}); };
+    if (!d.dlvDate) return bad('Enter the delivery date.');
+    if (!String(d.party || '').trim()) return bad('Enter the customer.');
+    if (!String(d.ship || '').trim()) return bad('Enter the ship to / delivery location.');
+    const L = (d.lines || []).map(l => ({...l, name:String(l.name || '').trim(), qty:r2(+l.qty || 0)})).filter(l => l.name && l.qty > 0);
+    if (!L.length) return bad('Enter the quantity to deliver for at least one product.');
+    const over = L.find(l => l.bal != null && l.qty > l.bal + 1e-9); if (over) return bad(`${over.name}: only ${over.bal} is left to deliver on this SO.`);
+    if (!String(d.rcvName || '').trim()) return bad('Enter the receiver name.');
+    if (!dlvMob(d.rcvMob)) return bad('Enter the receiver\'s 10-digit mobile number.');
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(d.invMail || '').trim())) return bad('Enter a valid invoice mail ID.');
+    const id = uid('dr'), doc = {id, no:dlvNo(), date:TODAY, dlvDate:d.dlvDate, so:d.so || '', soNo:d.soNo || '', enq:String(d.enq || '').trim(), party:String(d.party).trim(), gstin:d.gstin || '',
+      billTo:d.billTo != null ? d.billTo : [d.party, dlvAddr(d), d.gstin ? 'GSTIN ' + d.gstin : ''].filter(Boolean).join('\n'), ship:String(d.ship).trim(), lines:L.map(l => ({li:l.li ?? null, name:l.name, unit:String(l.unit || '').toUpperCase(), qty:l.qty, item:l.item || ''})),
+      rcvName:String(d.rcvName).trim(), rcvMob:String(d.rcvMob).replace(/\D/g, '').slice(-10), invMail:String(d.invMail).trim(), remarks:String(d.remarks || '').trim(),
+      status:'Pending', by:S.me, exec:d.exec || (role() === 'Executive' ? S.me : ''), mgr:d.mgr || me()?.managerId || '', at:nowISO(), log:[{at:nowISO(), by:S.me, what:'Requested'}]};
+    try { await Store.set('dlv', id, doc); } catch(err){ return bad('Could not save: ' + err.message); }
+    logAct('Delivery request', `${doc.no} · ${doc.party} · ${L.length} product(s)`);
+    DLV_TEAM.forEach(to => { if (to !== S.me) Store.set('chats', uid('c'), {from:S.me, to, text:`🚚 New delivery request ${doc.no}\nCustomer: ${doc.party}\nDelivery date: ${fmtD(doc.dlvDate)}\n${L.map(l => '• ' + l.name + ' – ' + l.qty + (l.unit ? ' ' + l.unit : '')).join('\n')}`, at:nowISO()}).catch(() => {}); });
+    F.dlv = null; F.dlvI = id; toastOk('Sent to the delivery team.'); ACT.nav({dataset:{k:role() === 'Executive' ? 'dlv_my' : 'dlv_all', keep:1}}); F.dlvI = id; forceRender = true; render(); },
+  dlvOpen:t => { F.dlvI = t.dataset.id; F.dlvX = null; forceRender = true; render(); window.scrollTo(0, 0); },
+  dlvClose:() => { F.dlvI = null; F.dlvX = null; forceRender = true; render(); },
+  dlvCancelReq:async t => { const d = D.dlv.get(F.dlvI); if (!d || d.status !== 'Pending') return; if (!confirmDel(t)) return;
+    await Store.set('dlv', d.id, {...d, status:'Cancelled', log:[...(d.log || []), {at:nowISO(), by:S.me, what:'Cancelled'}]}); forceRender = true; render(); },
+  dlvDisp:async () => { const d = D.dlv.get(F.dlvI), x = F.dlvX, e = document.getElementById('dlxerr'), bad = m => { e.style.display = ''; e.textContent = m; };
+    if (!d || !x || !dlvCanDispatch()) return;
+    if (x.status !== 'Pending' && !x.mode) return bad('Select the mode: Transporter or Courier.');
+    if (x.mode === 'Transporter' && (!x.tName.trim() || !x.vehicle.trim())) return bad('Enter the transporter and the vehicle number.');
+    if (x.mode === 'Courier' && (!x.cName.trim() || !x.docket.trim())) return bad('Enter the courier name and the docket / tracking number.');
+    if (x.driverMob && x.mode === 'Transporter' && !dlvMob(x.driverMob)) return bad('Driver mobile must be 10 digits.');
+    if (x.status === 'Delivered'){ let n = 0; try { n = (await dlvFiles(d.id)).length; } catch(err){} if (!n) return bad('Upload the proof of delivery (LR copy or the customer\'s received copy) before marking Delivered.'); }
+    const keep = x.mode === 'Courier' ? {cName:x.cName.trim(), docket:x.docket.trim(), cMob:x.cMob.trim(), tName:'', driver:'', driverMob:'', vehicle:'', lr:''} : x.mode === 'Transporter' ? {tName:x.tName.trim(), driver:x.driver.trim(), driverMob:x.driverMob.trim(), vehicle:x.vehicle.trim().toUpperCase(), lr:x.lr.trim(), cName:'', docket:'', cMob:''} : {};
+    const chg = x.status !== d.status, nd = {...d, ...keep, mode:x.mode, status:x.status, note:x.note.trim(), dispBy:S.me, dispAt:d.dispAt || (x.status !== 'Pending' ? nowISO() : ''), ...(x.status === 'Delivered' && !d.deliveredAt ? {deliveredAt:nowISO()} : {}),
+      log:[...(d.log || []), {at:nowISO(), by:S.me, what:chg ? 'Status: ' + x.status : 'Delivery details updated'}]};
+    try { await Store.set('dlv', d.id, nd); } catch(err){ return bad('Could not save: ' + err.message); }
+    if (chg && d.by && d.by !== S.me) Store.set('chats', uid('c'), {from:S.me, to:d.by, text:`🚚 ${d.no} (${d.party}) is now ${x.status}.` + (x.mode === 'Courier' ? `\nCourier: ${keep.cName} · Docket ${keep.docket}` : x.mode === 'Transporter' ? `\nTransporter: ${keep.tName} · Vehicle ${keep.vehicle}${keep.driver ? ' · Driver ' + keep.driver : ''}${keep.driverMob ? ' ' + keep.driverMob : ''}` : ''), at:nowISO()}).catch(() => {});
+    toastOk(x.status === 'Delivered' ? 'Marked Delivered.' : 'Delivery details saved.'); F.dlvX = null; if (x.status === 'Delivered'){ F.dlvI = null; } forceRender = true; render(); },
+  dlvFDel:async t => { if (!confirmDel(t)) return; const q = await SB.storage.from(DLV_BK).remove(['dlv/' + F.dlvI + '/' + t.dataset.n]); if (q.error || !(q.data || []).length) toast('Could not delete: ' + ((q.error && q.error.message) || 'not allowed')); dlvFilesDraw(F.dlvI); },
+};
+document.addEventListener('input', ev => { const t = ev.target;
+  if (t.dataset && t.dataset.dl != null && F.dlv){ F.dlv[t.dataset.dl] = t.value; return; }
+  if (t.dataset && t.dataset.dll != null && F.dlv){ const l = F.dlv.lines[+t.dataset.dll]; if (l) l[t.dataset.k] = t.value; return; }
+  if (t.dataset && t.dataset.dx != null && F.dlvX){ F.dlvX[t.dataset.dx] = t.value; if (t.dataset.dx === 'mode'){ forceRender = true; render(); } } });
+document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.dx === 'mode' && F.dlvX){ F.dlvX.mode = t.value; forceRender = true; render(); } });
+
 const NAVIC = {"mail": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"m3 7 9 6 9-6\"/>", "contacts": "<rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/><path d=\"M7.5 17c.8-2 2.5-3 4.5-3s3.7 1 4.5 3\"/>", "billing": "<path d=\"M6 3h12v18l-3-2-3 2-3-2-3 2z\"/><path d=\"M9 8h6M9 12h6\"/>", "chat": "<path d=\"M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.6A8 8 0 1 1 21 12z\"/>", "collection": "<path d=\"M3 7a2 2 0 0 1 2-2h13v4\"/><path d=\"M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2z\"/><circle cx=\"16\" cy=\"14.5\" r=\"1.2\"/>", "wa": "<path d=\"M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.6A8 8 0 1 1 21 12z\"/><path d=\"M9 10.5c.3 1.6 1.9 3.2 3.5 3.5l1-1 1.5.6v1.4c-2.9.3-6.4-3.2-6.1-6.1H10l.6 1.5z\"/>", "dashboard": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"2\"/>", "create": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 8v8M8 12h8\"/>", "outstanding": "<path d=\"M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z\"/><path d=\"M14 3v5h5M9 13h6M9 17h6\"/>", "parties": "<circle cx=\"9\" cy=\"8\" r=\"3.5\"/><path d=\"M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .8 3.5 2.7 3.5 6\"/>", "followups": "<path d=\"M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0\"/>", "edits": "<path d=\"M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z\"/>", "activity": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>"};
 const ico = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAVIC[k] || ''}</svg>`;
 const NAV = [
   ['dashboard','Dashboard',viewDashboard,()=>!noSales()],['wa','Send WhatsApp Alert',viewWA,()=>canAlert() && waPeople().length > 0],['mail','Send Payment Mail',viewMail,canAlert],['create','Create',viewCreate,isAdm],['outstanding','Outstanding',viewOutstanding,()=>!noSales()],['billing','Billing',viewBilling,()=>!noSales()],['collection','Collection',viewCollection,()=>!noSales()],['contacts','Customer Contacts',viewContacts,isTop],['inv_stock','Stock List',viewStock,canStock],['inv_item','Create Stock Item',viewInvItems,canStock],['po_new','Create Purchase Order',viewPOnew,canStock],['mat_in_new','Create GRN',()=>viewMatIn('new'),canStock],['mat_in','GRN Register',()=>viewMatIn('list'),canStock],['mat_po','Purchase Order List',viewPOReg,canStock],['pi_new','Create Purchase Invoice',()=>viewAvNew('pi'),canStock],['mat_pi','Purchase Register',()=>viewAvReg('pi'),canStock],['so_new','Create Sales Order',()=>viewAvNew('so'),canStock],['mat_so','Sales Order Register',()=>viewAvReg('so'),canStock],['si_new','Create Sales Invoice',()=>viewAvNew('si'),canStock],['mat_si','Sales Invoice Register',()=>viewAvReg('si'),canStock],['po_rep','PO vs Received',viewPORep,canStock],['dc_new','Create Delivery Challan',()=>viewMatOut('dc','dc'),canStock],['rdc_new','Create Returnable DC',()=>viewMatOut('dc','rdc'),canStock],['mat_dc','Delivery Challan Register',()=>viewMatOut('dc'),canStock],['mat_rdc','Returnable DC Register',()=>viewMatOut('dc'),canStock],['rn_new','Create Receipt Note',()=>viewMatOut('rn','new'),canStock],['mat_rn','Receipt Note Register',()=>viewMatOut('rn'),canStock],['backup','Backup Download',viewBackup,isAdm],['ledgers','Ledgers',viewLedgers,canLedger],['cn_new','Create Credit Note',()=>viewAvNew('cn'),canStock],['mat_cn','Credit Note List',()=>viewAvReg('cn'),canStock],['dn_new','Create Debit Note',()=>viewAvNew('dn'),canStock],['mat_dn','Debit Note List',()=>viewAvReg('dn'),canStock],['pay_new','Create Payment',()=>viewAcNew('pay'),canAcc],['mat_pay','Payment List',()=>viewAcReg('pay'),canAcc],['rcpt_new','Create Receipt',()=>viewAcNew('rcpt'),canAcc],['mat_rcpt','Receipt List',()=>viewAcReg('rcpt'),canAcc],['jv_new','Create Journal',()=>viewAcNew('jv'),canAcc],['mat_jv','Journal List',()=>viewAcReg('jv'),canAcc],['cust_list','Customer List',viewCustList,()=>isTop() || (role() === 'Manager' && !noSales())],['ps_new','Create Physical Stock',()=>viewPS('new'),canStock],['cls_stock','Closing Stock Details',viewClosing,()=>true],['mat_ps','Physical Stock Register',()=>viewPS('list'),canStock],['smp_pend','Pending Samples',viewSamplesPending,()=>true],['inv_brand','Brand',()=>viewMaster('brand'),canStock],['inv_cat','Category',()=>viewMaster('cat'),canStock],['inv_sub','Sub Category',()=>viewMaster('sub'),canStock],['inv_unit','Units',()=>viewMaster('unit'),canStock],['inv_gst','GST Percentage',()=>viewMaster('gst'),canStock],['chat','Chat',viewChat,()=>true],
+  ['dlv_so','Pending SO',viewDlvSO,()=>!isDlvTeam() && !noSales()],['dlv_new','Delivery Request',viewDlvNew,()=>!isDlvTeam() && !noSales()],
+  ['dlv_my','My Request',viewDlvMy,()=>!isDlvTeam() && role() === 'Executive' && !noSales()],['dlv_all','Delivery Request',viewDlvAll,()=>!isDlvTeam() && (isTop() || role() === 'Manager')],
+  ['dlv_pend','Pending Delivery',viewDlvPend,()=>isDlvTeam() || isTop()],['dlv_done','Delivered',viewDlvDone,()=>isDlvTeam() || isTop() || !noSales()],
   ['edits','Edit History',viewEdits,()=>true],
   ['activity','Activity log',viewActivity,()=>true]
 ];
@@ -4125,7 +4317,7 @@ async function exportX(){
 
 /* ---------- events ---------- */
 const ACT = {
-  nav:t => { S.editRow = null; if (/^(pay|rcpt|jv)_new$/.test(t.dataset.k) && !F.acvKeep && !t.dataset.keep) F.acv = null; F.acvKeep = false; if (/^mat_(pay|rcpt|jv)$/.test(t.dataset.k) && !t.dataset.keep && F.acView){ F.acView[t.dataset.k.slice(4)] = ''; } if (!/^mat_(pay|rcpt|jv)$/.test(t.dataset.k)){ ['pay', 'rcpt', 'jv'].forEach(x => { F['acRes_' + x] = null; }); } if (t.dataset.k === 'ledgers' && !t.dataset.keep){ F.ledI = null; F.ledRes = null; } if (t.dataset.k === 'mat_dc' && !t.dataset.keep) F.dcty = 'dc'; if (t.dataset.k === 'mat_rdc' && !t.dataset.keep) F.dcty = 'rdc'; if (t.dataset.k === 'inv_stock' && !t.dataset.keep){ F.stkI = ''; F.stkM = null; } if (t.dataset.k === 'cls_stock' && !t.dataset.keep){ F.csI = ''; F.stkM = null; } if (t.dataset.k === 'mat_po' && !t.dataset.keep) F.poView = ''; if (t.dataset.k !== 'mat_po') F.poXmlRes = null; if (F.matXmlRes && !F.matXmlRes.busy && !t.dataset.keep && t.dataset.k !== MX_REG[F.matXmlRes.pg]) F.matXmlRes = null; ['pi', 'so', 'si', 'cn', 'dn'].forEach(m => { if (t.dataset.k !== AVK[m].regK) F['avRes_' + m] = null; if (t.dataset.k === AVK[m].regK && !t.dataset.keep && F.avView) F.avView[m] = ''; }); if (!t.dataset.keep && !/_new$/.test(t.dataset.k)) F.stkRet = null; S.view = t.dataset.k; if (t.dataset.role){ F.cr = t.dataset.role; createMsg = ''; S.createOpen = true; } closeDrawer(); forceRender = true; render(); },
+  nav:t => { S.editRow = null; if (/^dlv_/.test(t.dataset.k) && !t.dataset.keep){ F.dlvI = null; F.dlvX = null; } if (/^(pay|rcpt|jv)_new$/.test(t.dataset.k) && !F.acvKeep && !t.dataset.keep) F.acv = null; F.acvKeep = false; if (/^mat_(pay|rcpt|jv)$/.test(t.dataset.k) && !t.dataset.keep && F.acView){ F.acView[t.dataset.k.slice(4)] = ''; } if (!/^mat_(pay|rcpt|jv)$/.test(t.dataset.k)){ ['pay', 'rcpt', 'jv'].forEach(x => { F['acRes_' + x] = null; }); } if (t.dataset.k === 'ledgers' && !t.dataset.keep){ F.ledI = null; F.ledRes = null; } if (t.dataset.k === 'mat_dc' && !t.dataset.keep) F.dcty = 'dc'; if (t.dataset.k === 'mat_rdc' && !t.dataset.keep) F.dcty = 'rdc'; if (t.dataset.k === 'inv_stock' && !t.dataset.keep){ F.stkI = ''; F.stkM = null; } if (t.dataset.k === 'cls_stock' && !t.dataset.keep){ F.csI = ''; F.stkM = null; } if (t.dataset.k === 'mat_po' && !t.dataset.keep) F.poView = ''; if (t.dataset.k !== 'mat_po') F.poXmlRes = null; if (F.matXmlRes && !F.matXmlRes.busy && !t.dataset.keep && t.dataset.k !== MX_REG[F.matXmlRes.pg]) F.matXmlRes = null; ['pi', 'so', 'si', 'cn', 'dn'].forEach(m => { if (t.dataset.k !== AVK[m].regK) F['avRes_' + m] = null; if (t.dataset.k === AVK[m].regK && !t.dataset.keep && F.avView) F.avView[m] = ''; }); if (!t.dataset.keep && !/_new$/.test(t.dataset.k)) F.stkRet = null; S.view = t.dataset.k; if (t.dataset.role){ F.cr = t.dataset.role; createMsg = ''; S.createOpen = true; } closeDrawer(); forceRender = true; render(); },
   billDelAll:() => { if (!isAdm()) return; openModal(`<h2>Delete all bill details?</h2><p>This permanently deletes all <b>${D.billing.size}</b> billing rows for every area. You can import them again from Excel afterwards. This cannot be undone.</p><div class="acts"><button class="btn" data-act="closeModal">No</button><button class="btn dng" data-act="billDelAllYes">Yes, delete all</button></div>`); },
   billDelAllYes:async t => { if (!isAdm()) return; t.disabled = true; const n = D.billing.size; const ok = await Store.delAll('billing'); if (ok) await logAct('Billing delete all', n + ' billing rows deleted'); closeModal(); forceRender = true; render(); },
   addBill:() => { if (canBill()) billModal(); },
@@ -4258,6 +4450,8 @@ const ACT = {
   drClear:() => { const o = DR.o; if (!o) return; o.from = ''; o.to = ''; drApply(); },
   drClose:() => drClose(),
   drApply:() => drApply(),
+  dcol:t => { F.dcol = F.dcol === t.dataset.k ? '' : t.dataset.k; forceRender = true; render(); },
+  xColl:() => { const k = F.dcol; if (!k) return; const Y = addDays(TODAY, -1), M = TODAY.slice(0, 7) + '-01', L = k === 'y' ? collItems(Y, Y) : k === 't' ? collItems(TODAY, TODAY) : collItems(M, TODAY); return exportSheet('Collection_' + ({y:'Yesterday', t:'Today', m:'This_month'})[k], 'Collection', ['Received on', 'Area', 'Party Name', 'Ref No', 'Executive', 'Type', 'Amount'], L.map(r => [fmtD(r.date), r.sub, r.party, r.ref, r.exec, r.kind, r.amount])); },
   goWeek:() => { drReset(); SF.forEach(([k]) => F['c_' + k] = ''); F.page = 1; F.pgs = {}; F.sub = 'All'; F.aging = ''; F.exec = ''; F.issues = false; F.q = ''; F.showPaid = false; F.exp_f = S.wkS; F.exp_t = S.wkE; F.fromWeek = true; S.editRow = null; S.view = 'outstanding'; render(); },
   clearF:() => { drReset(); SF.forEach(([k]) => F['c_' + k] = ''); F.aging = ''; F.exec = ''; F.issues = false; F.q = ''; F.page = 1; render(); },
   saveRow:async t => {
@@ -4293,7 +4487,7 @@ const ACT = {
   ...Object.fromEntries(Object.entries(XACT).map(([k, f]) => [k, async t => { const l = t.textContent; t.textContent = 'Preparing…'; t.disabled = true; try { await f(); } finally { t.textContent = l; t.disabled = false; } }])),
   sampleX, applyModalImport, exportX, applyImport, cancelImport:() => { pendingImport = null; render(); }
 };
-Object.assign(ACT, MATACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
+Object.assign(ACT, MATACT); Object.assign(ACT, DLVACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
 let armed = null;
 function confirmDel(t, text){ if (armed === t.dataset.id){ armed = null; return true; } armed = t.dataset.id; t.textContent = 'Click again to confirm'; setTimeout(() => { if (armed === t.dataset.id){ armed = null; if (t.isConnected) t.textContent = 'Delete'; } }, 4000); return false; }
 document.addEventListener('click', ev => {

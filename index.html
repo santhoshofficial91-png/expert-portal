@@ -255,7 +255,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261130125934';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261130132857';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -333,6 +333,7 @@ const GICON = {
   mail:'<svg class="gi" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>',
   contacts:'<svg class="gi" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 17c.8-2 2.5-3 4.5-3s3.7 1 4.5 3"/></svg>',
   dashboard:'<svg class="gi" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/></svg>',
+  delivery:'<svg class="gi" viewBox="0 0 24 24"><path d="M3 6h11v10H3zM14 9h4l3 3v4h-7"/><circle cx="7" cy="17.5" r="1.6"/><circle cx="17" cy="17.5" r="1.6"/></svg>',
   accounts:'<svg class="gi" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 10h8M8 14h8M8 18h5"/></svg>',
   outst:'<svg class="gi" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 8h6M9 11h6M10 8c3 0 3 5 0 5l4 4"/></svg>',
   sales:'<svg class="gi" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>',
@@ -363,7 +364,7 @@ const OUT_INV = [{k:'inv_stock',label:'Stock List'},{k:'inv_item',label:'Create 
 const outFallback = () => { const adm = P && P.role === 'Admin', invOnly = P && P.role === 'Executive' && P.canInv === true && Array.isArray(P.subs) && !P.subs.length, items = invOnly ? OUT_BASE.filter(i => !['dashboard','outstanding','billing','collection'].includes(i.k)) : OUT_BASE.slice(); if (adm || (P && P.role === 'Sub Admin' && P.canAlert)) items.splice(1, 0, {k:'mail', label:'Send Payment Mail'}); if (adm || (P && (P.role === 'Sub Admin' || P.role === 'Manager'))) items.splice(items.findIndex(i => i.k === 'collection') + 1, 0, {k:'cust_list', label:'Customer List'}); if (adm || (P && P.canInv)) items.push(...OUT_INV); if (adm) items.push({k:'backup', label:'Backup Download'}); return items; };
 const RENAME = {outstanding:{outstanding:'Customer Outstanding', billing:'Billing Register', mat_po:'Purchase Order', mat_pi:'Purchase Invoice', mat_in:'GRN', mat_so:'Sales Order', mat_si:'Sales Invoice', po_new:'Purchase Order', pi_new:'Purchase Invoice', mat_in_new:'GRN', so_new:'Sales Order', si_new:'Sales Invoice', mat_dc:'Delivery Challan', dc_new:'Delivery Challan', mat_rdc:'Returnable DC', rdc_new:'Returnable DC', mat_rn:'Receipt Note', rn_new:'Receipt Note', mat_ps:'Physical Stock', ps_new:'Physical Stock', cls_stock:'Closing Stock', mat_cn:'Credit Note', cn_new:'Credit Note', mat_dn:'Debit Note', dn_new:'Debit Note', mat_pay:'Payment', pay_new:'Payment', mat_rcpt:'Receipt', rcpt_new:'Receipt', mat_jv:'Journal', jv_new:'Journal'}};
 // one panel item per voucher: its list opens, and the list has the Create button; the create page lights up the same item
-const SAME_ITEM = {po_new:'mat_po', pi_new:'mat_pi', mat_in_new:'mat_in', so_new:'mat_so', si_new:'mat_si', dc_new:'mat_dc', rdc_new:'mat_rdc', rn_new:'mat_rn', ps_new:'mat_ps', cn_new:'mat_cn', dn_new:'mat_dn', pay_new:'mat_pay', rcpt_new:'mat_rcpt', jv_new:'mat_jv'};  // Purchase labels are set by the module (they depend on the role)
+const SAME_ITEM = {dlv_new:'dlv_so', po_new:'mat_po', pi_new:'mat_pi', mat_in_new:'mat_in', so_new:'mat_so', si_new:'mat_si', dc_new:'mat_dc', rdc_new:'mat_rdc', rn_new:'mat_rn', ps_new:'mat_ps', cn_new:'mat_cn', dn_new:'mat_dn', pay_new:'mat_pay', rcpt_new:'mat_rcpt', jv_new:'mat_jv'};  // Purchase labels are set by the module (they depend on the role)
 const MOD_NAV = {};          // module key -> {items, view, role}
 let openG = {}, subOpen = {}, frameMod = null, frameReady = false, pendingGo = null;
 // the menu cache is tied to the app version and to the access ticks, so a new tick or a new version shows at once
@@ -417,6 +418,9 @@ function buildNav(){
   // Sales: sales order, sales invoice, delivery challan, returnable DC, billing register, customers
   const sal = [vch('mat_so', 'so_new'), vch('mat_si', 'si_new'), vch('mat_cn', 'cn_new'), vch('mat_rcpt', 'rcpt_new'), vch('mat_jv', 'jv_new'), vch('mat_dc', 'dc_new'), vch('mat_rdc', 'rdc_new'), get('billing'), get('contacts'), get('cust_list')].filter(Boolean);
   if (sal.length) h += groupHTML('sales', 'Sales', sub(sal), anyOn(sal));
+  // Delivery Request: pending SO, my / all requests, pending delivery (delivery team), delivered
+  const dlv = [vch('dlv_so', 'dlv_new'), get('dlv_my'), get('dlv_all'), get('dlv_pend'), get('dlv_done')].filter(Boolean);
+  if (dlv.length) h += groupHTML('delivery', 'Delivery Request', sub(dlv), anyOn(dlv) || (current === 'outstanding' && /^dlv_/.test((MOD_NAV.outstanding || {}).view || '')));
   // Purchase: supplier list, PO Master, purchase order, purchase invoice, GRN, receipt note, PO vs received, PO details
   const purV = [vch('mat_po', 'po_new'), vch('mat_pi', 'pi_new'), vch('mat_dn', 'dn_new'), vch('mat_pay', 'pay_new'), vch('mat_in', 'mat_in_new'), vch('mat_rn', 'rn_new'), get('po_rep')].filter(Boolean), purVH = purV.map(it => subBtn('outstanding', it, false)).join(''), purVOn = anyOn(purV);
   // Outstanding: customer outstanding + collection (after Purchase)
