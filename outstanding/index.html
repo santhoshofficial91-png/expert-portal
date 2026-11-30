@@ -2847,7 +2847,9 @@ document.addEventListener('keydown', ev => {
    Sundry Creditors → also added to the Supplier List, Sundry Debtors → also added to the Customer List.
    Amounts: Dr is +, Cr is − (Tally XML writes Dr as −). Statement: opening + Purchase Invoices (Cr) / Sales Invoices (Dr). */
 const LED_KIND = {sup:'Supplier', cust:'Customer', oth:'Other'};
-const canLedger = () => isTop() || canStock() || role() === 'Manager';
+// Ledgers page (ledger list + statement with all vouchers): Admin, Bala, Anbu and the managers only
+const LEDGER_IDS = ['f52adf78-9847-404e-a5c6-49d91e6f886d', '1a526353-236f-4bfe-9312-4f6e7cfc015a'];
+const canLedger = () => isAdm() || role() === 'Manager' || LEDGER_IDS.includes(S.me);
 const pkc = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const ledId = (co, name) => 'L' + co + '_' + pkc(name).slice(0, 100);
 const drcr = v => { v = r2(+v || 0); return v ? `${inr(Math.abs(v))} ${v > 0 ? 'Dr' : 'Cr'}` : '—'; };
