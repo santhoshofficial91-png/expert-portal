@@ -74,6 +74,7 @@ function nextKind(t: any, rows: any[], today: string): any {
   if ((t.type === 'inv' || t.type === 'ack') && !t.ackAt && (dmin == null || dmin > 7)) return {kind:'ack', remN:(t.ackCount || 0) + 1};
   return {kind:'fu', remN:0};
 }
+const ackGap = (t: any) => (!t.ackCount && t.type === 'inv') ? 2 : 1;
 const ackLabel = (n: number) => n <= 5 ? 'Follow-up ' + n : 'Reminder ' + (n - 5);
 
 /* ---------- helpers ---------- */
@@ -189,8 +190,9 @@ async function runCron() {
     const dd = rows.filter((e: any) => e.due).map((e: any) => dn(e.due) - dn(today)), dmin = dd.length ? Math.min(...dd) : null;
     const k = nextKind(t, rows, today);
     if (k.kind === 'fu' && (dmin == null || dmin > 7)) continue;
-    // acknowledgement mails: 2 days after the invoice mail, then every 2 days (IST days)
-    if (k.kind === 'ack' && dn(today) - dn(new Date(Date.parse(t.lastAt || 0) + IST).toISOString().slice(0, 10)) < 2) continue;
+    // acknowledgement follow-ups: the first one 2 days after the invoice mail (next day when the thread began with an
+    // acknowledgement mail), then every day (IST days; the Sunday stop above still applies)
+    if (k.kind === 'ack' && dn(today) - dn(new Date(Date.parse(t.lastAt || 0) + IST).toISOString().slice(0, 10)) < ackGap(t)) continue;
     const to = emails(t.to), cc = [...new Map([...emails(t.cc), ...defCc].map((x) => [x.toLowerCase(), x])).values()];
     if (!to.length) { skipped.push(t.party + ' (no mail ID)'); continue; }
     try {
