@@ -3566,11 +3566,14 @@ function viewCollection(){
    Delivered needs a proof of delivery file (LR copy or the customer's signed copy). Nothing here changes stock; the DC is made separately. */
 const DLV_TEAM = ['74d4815e-c232-48cd-9cea-dfaa56a21e48', 'db4498a1-51a1-460a-b24a-e58cfc0aa615'];
 const DLV_ST = ['Pending', 'In Transit', 'Out for Delivery', 'Delivered'];
+let DLV_HAS = null, DLV_HAS_L = null;   // request ids that have files (proof of delivery)
+async function dlvHasLoad(){ if (!Store.sb) { DLV_HAS = DLV_HAS || {}; return; } if (DLV_HAS_L) return DLV_HAS_L; DLV_HAS_L = (async () => { const set = {}; let off = 0; for (;;){ const q = await Store.sb.storage.from('pr-files').list('dlv', {limit:1000, offset:off}); if (q.error) break; (q.data || []).forEach(f => { if (f.name) set[f.name] = 1; }); if (!q.data || q.data.length < 1000) break; off += 1000; } DLV_HAS = set; DLV_HAS_L = null; if (/^dlv_/.test(S.view)){ forceRender = true; render(); } })(); return DLV_HAS_L; }
+const dlvHas = id => { if (DLV_HAS === null) dlvHasLoad(); return !!(DLV_HAS && DLV_HAS[id]); };
 const isDlvTeam = () => DLV_TEAM.includes(S.me);
 const dlvCanDispatch = () => isDlvTeam() || isTop();
 const dlvMine = d => d.by === S.me || d.exec === S.me;
 const dlvTeamOf = d => role() === 'Manager' && (d.mgr === S.me || D.users.get(d.by)?.managerId === S.me || D.users.get(d.exec)?.managerId === S.me);
-const dlvSee = d => isTop() || isDlvTeam() || dlvMine(d) || dlvTeamOf(d);
+const dlvSee = d => isTop() || isDlvTeam() || role() === 'Manager' || dlvMine(d);
 const dlvAll = () => [...D.dlv.values()].filter(dlvSee).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
 // quantity already asked for, per SO line (cancelled requests do not count)
 function dlvBooked(soId, skip){ const b = {}; D.dlv.forEach(d => { if (d.so !== soId || d.id === skip || d.status === 'Cancelled') return; (d.lines || []).forEach(l => { if (l.li != null) b[l.li] = (b[l.li] || 0) + (+l.qty || 0); }); }); return b; }
@@ -3636,22 +3639,32 @@ const dlvEnqs = d => [...new Set((d.lines || []).map(l => l.enq).filter(Boolean)
 const dlvCanEdit = d => d.status !== 'Delivered' && d.status !== 'Cancelled' && (dlvCanDispatch() || (d.by === S.me && (d.status === 'Pending' || d.status === 'Returned')));
 const dlvCanRevoke = d => isAdm() && !['Returned', 'Cancelled', 'Delivered'].includes(d.status);
 function dlvStatusCell(d){
-  const modeTxt = d.mode ? `<div class="mut" style="font-size:11px">${esc(d.mode === 'Courier' ? (d.cName || 'Courier') + (d.docket ? ' · ' + d.docket : '') : (d.tName || 'Transporter') + (d.vehicle ? ' · ' + d.vehicle : ''))}</div>` : '';
-  if (!dlvCanDispatch() || ['Returned', 'Cancelled'].includes(d.status)) return dlvPill(d.status) + modeTxt;
-  return `<select class="mdi" data-dst="${esc(d.id)}" aria-label="Status of ${esc(d.no)}" style="min-width:140px">${DLV_ST.map(o => `<option ${d.status === o ? 'selected' : ''}>${o}</option>`).join('')}</select>${modeTxt}`;
+  const modeTxt = d.mode ? `<div class="mut" style="font-size:11px">${esc(d.mode === 'Courier' ? (d.cName || 'Courier') + (d.docket ? ' · ' + d.docket : '') : (d.driver || d.tName || 'Transporter') + (d.vehicle ? ' · ' + d.vehicle : ''))}</div>` : '';
+  if (!dlvCanDispatch() || ['Returned', 'Cancelled', 'Delivered'].includes(d.status)) return dlvPill(d.status) + modeTxt;
+  const has = dlvHas(d.id), cr = d.mode === 'Courier';
+  const st = `<select class="mdi" data-dst="${esc(d.id)}" aria-label="Status of ${esc(d.no)}" style="min-width:140px">${DLV_ST.filter(o => o !== 'Delivered' || has).map(o => `<option ${d.status === o ? 'selected' : ''}>${o}</option>`).join('')}</select>`;
+  const md = `<select class="mdi" data-dmode="${esc(d.id)}" aria-label="Transporter or courier" style="min-width:120px"><option value="">Transporter / Courier</option>${['Transporter', 'Courier'].map(o => `<option ${d.mode === o ? 'selected' : ''}>${o}</option>`).join('')}</select>`;
+  const n1 = `<input class="mdi" data-dn1="${esc(d.id)}" value="${esc(cr ? d.cName || '' : d.driver || '')}" placeholder="${cr ? 'Courier name' : 'Driver name'}" aria-label="${cr ? 'Courier name' : 'Driver name'}" style="min-width:120px">`;
+  const n2 = `<input class="mdi" data-dn2="${esc(d.id)}" value="${esc(cr ? d.docket || '' : d.vehicle || '')}" placeholder="${cr ? 'Courier number' : 'Vehicle number'}" aria-label="${cr ? 'Courier number' : 'Vehicle number'}" style="min-width:120px">`;
+  return `<div style="display:flex;flex-direction:column;gap:4px">${st}${md}${n1}${n2}${has ? '' : '<span class="mut" style="font-size:11px">Upload the proof to mark Delivered</span>'}</div>`;
 }
-function dlvActs(d){ return `<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" data-act="dlvPrev" data-id="${esc(d.id)}">Preview</button>${dlvCanEdit(d) ? `<button class="btn sm" data-act="dlvEdit" data-id="${esc(d.id)}">Edit</button>` : ''}${dlvCanRevoke(d) ? `<button class="btn sm dng" data-act="dlvRevoke" data-id="${esc(d.id)}">Revoke</button>` : ''}</div>`; }
+function dlvFilesCell(d){
+  if (!dlvCanDispatch()) return '';
+  const has = dlvHas(d.id), up = d.status !== 'Cancelled' && d.status !== 'Returned';
+  return `<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">${up ? `<label class="btn sm" data-act="noop" style="cursor:pointer">⬆ Upload<input type="file" multiple accept="image/*,application/pdf,.pdf" data-dup="${esc(d.id)}" style="position:absolute;opacity:0;width:1px;height:1px"></label>` : ''}${has ? `<button class="btn sm" data-act="dlvFView" data-id="${esc(d.id)}">👁 View</button>` : ''}</div>`;
+}
+function dlvActs(d){ return `<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" data-act="dlvPrev" data-id="${esc(d.id)}">Preview</button>${dlvCanEdit(d) ? `<button class="btn sm" data-act="dlvEdit" data-id="${esc(d.id)}">Edit</button>` : ''}${dlvCanRevoke(d) ? `<button class="btn sm dng" data-act="dlvRevoke" data-id="${esc(d.id)}">Revoke</button>` : ''}${d.status === 'Delivered' && dlvCanDispatch() ? `<button class="btn sm dng" data-act="dlvUndo" data-id="${esc(d.id)}" title="Send back to Delivery Request (marked Delivered by mistake)">Revoke</button>` : ''}</div>`; }
 function dlvTable(list, empty){
   const P = pg(list, 'dlv_' + S.view, 20);
   const body = P.items.map(d => `<tr class="clk" data-act="dlvOpen" data-id="${esc(d.id)}" tabindex="0"><td class="mono"><b>${esc(d.no)}</b></td><td>${fmtD(d.date)}</td><td><b${dlvLate(d) ? ' style="color:#c0392b" title="Delivery date passed"' : ''}>${fmtD(d.dlvDate)}</b></td><td class="wrap">${esc(d.party)}</td><td>${dlvEnqs(d).map(esc).join('<br>') || '—'}</td><td class="mono">${esc(d.soNo || '—')}</td>
-    <td class="wrap" style="font-size:12px">${(d.lines || []).map(l => `${esc(l.name)} <b>${l.qty}</b>${l.unit ? ' ' + esc(l.unit) : ''}`).join('<br>')}</td><td>${esc(uname(d.by) || '—')}</td><td>${dlvStatusCell(d)}${d.status === 'Returned' && d.retNote ? `<div class="mut" style="font-size:11px">${esc(d.retNote)}</div>` : ''}</td><td>${dlvActs(d)}</td></tr>`).join('');
-  return `<div class="tw"><table><thead><tr><th>DR No</th><th>Request date</th><th>Delivery date</th><th>Customer</th><th>ENQ</th><th>SO No</th><th>Products</th><th>Requested by</th><th>Status</th><th></th></tr></thead><tbody>${body || `<tr><td colspan="10" class="empty">${empty}</td></tr>`}</tbody></table></div>${P.html}`;
+    <td class="wrap" style="font-size:12px">${(d.lines || []).map(l => `${esc(l.name)} <b>${l.qty}</b>${l.unit ? ' ' + esc(l.unit) : ''}`).join('<br>')}</td><td>${esc(uname(d.by) || '—')}</td><td>${dlvStatusCell(d)}${d.status === 'Returned' && d.retNote ? `<div class="mut" style="font-size:11px">${esc(d.retNote)}</div>` : ''}</td>${dlvCanDispatch() ? `<td>${dlvFilesCell(d)}</td>` : ''}<td>${dlvActs(d)}</td></tr>`).join('');
+  return `<div class="tw"><table><thead><tr><th>DR No</th><th>Request date</th><th>Delivery date</th><th>Customer</th><th>ENQ</th><th>SO No</th><th>Products</th><th>Requested by</th><th>Status</th>${dlvCanDispatch() ? '<th>Proof of delivery</th>' : ''}<th></th></tr></thead><tbody>${body || `<tr><td colspan="11" class="empty">${empty}</td></tr>`}</tbody></table></div>${P.html}`;
 }
 /* Preview: the same print format as the Sales Order / DC */
 function dlvPrintHTML(d){
   const ex = D.users.get(d.exec)?.name || D.users.get(d.by)?.name || '';
   const M = docModel('so', {no:d.no, date:d.date, party:d.party, addr1:d.addr1 || '', addr2:d.addr2 || '', addr3:d.addr3 || '', gstin:d.gstin || '', co:'E', enq:dlvEnqs(d).join(', '), remarks:d.remarks || '',
-    lines:(d.lines || []).map(l => ({name:l.name + (l.enq ? '' : ''), hsn:'', gst:0, qty:+l.qty || 0, unit:l.unit || 'nos', rate:+l.rate || 0, value:r2((+l.qty || 0) * (+l.rate || 0))}))});
+    lines:(d.lines || []).map(l => ({name:l.name, hsn:l.hsn || (d.so && l.li != null ? (D.mat_so.get(d.so)?.lines || [])[l.li]?.hsn : '') || D.inv_items.get(l.item)?.hsn || '', gst:0, qty:+l.qty || 0, unit:l.unit || 'nos', rate:+l.rate || 0, value:r2((+l.qty || 0) * (+l.rate || 0))}))});
   const sh = String(d.ship || '').split('\n'), mode = d.mode === 'Courier' ? `Courier: ${d.cName || ''}${d.docket ? ' · Docket ' + d.docket : ''}` : d.mode === 'Transporter' ? `${d.tName || ''}${d.vehicle ? ' · ' + d.vehicle : ''}${d.driver ? ' · Driver ' + d.driver : ''}${d.driverMob ? ' ' + d.driverMob : ''}` : '';
   M.kind = 'dlv'; M.title = 'DELIVERY REQUEST'; M.tag = 'DR'; M.hsnSummary = false; M.copy = d.status || 'Pending';
   M.parties = [{label:'Consignee (Ship to)', title:sh[0] || d.party, lines:sh.slice(1)}, M.parties[1] || M.parties[0]];
@@ -3666,18 +3679,18 @@ function dlvListView(title, sub, list, empty){
   return `<div class="head"><div><h1>${title}</h1><p class="sub">${sub}</p></div><div class="mut">${L.length} request${L.length === 1 ? '' : 's'}</div></div>
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="dlq" data-f="dlq" type="search" placeholder="DR no, customer, ENQ, vehicle, docket" value="${esc(F.dlq || '')}" autocomplete="off"></label></div>${dlvTable(L, empty)}`;
 }
-const viewDlvMy = () => dlvListView('My Request', 'Delivery requests you raised that are not delivered yet.', dlvAll().filter(d => dlvMine(d) && d.status !== 'Delivered'), 'No open delivery requests. Raise one from Pending SO.');
-const viewDlvAll = () => dlvListView('Delivery Request', isTop() ? 'All delivery requests that are not delivered yet.' : 'Your and your team\'s delivery requests that are not delivered yet.', dlvAll().filter(d => d.status !== 'Delivered'), 'No open delivery requests.');
+const viewDlvMy = () => dlvListView('Delivery Request', 'Delivery requests you raised that are not delivered yet.', dlvAll().filter(d => dlvMine(d) && d.status !== 'Delivered'), 'No open delivery requests. Raise one from Pending SO.');
+const viewDlvAll = () => dlvListView('Delivery Request', dlvCanDispatch() ? 'All delivery requests not delivered yet. Change the status, type the driver / courier details, and upload the proof of delivery to mark Delivered.' : 'All delivery requests not delivered yet.', dlvAll().filter(d => d.status !== 'Delivered').sort((a, b) => String(a.dlvDate || '9').localeCompare(String(b.dlvDate || '9'))), 'No open delivery requests.');
 const viewDlvPend = () => dlvListView('Pending Delivery', 'Requests from the sales team waiting to be dispatched or delivered. Open one to fill the transporter / courier details and the status.', dlvAll().filter(d => !['Delivered', 'Cancelled', 'Returned'].includes(d.status)).sort((a, b) => String(a.dlvDate || '9').localeCompare(String(b.dlvDate || '9'))), 'Nothing pending for delivery.');
-const viewDlvDone = () => dlvListView('Delivered', 'Delivery requests marked Delivered with the proof of delivery.', dlvAll().filter(d => d.status === 'Delivered'), 'No delivered requests yet.');
+const viewDlvDone = () => dlvListView('Delivered', 'Delivery requests marked Delivered with the proof of delivery.' + (dlvCanDispatch() ? ' Revoke sends one back to Delivery Request if it was marked Delivered by mistake.' : ''), dlvAll().filter(d => d.status === 'Delivered'), 'No delivered requests yet.');
 function viewDlvOne(d){
   const x = F.dlvX && F.dlvX.id === d.id ? F.dlvX : (F.dlvX = {id:d.id, mode:d.mode || '', status:d.status || 'Pending', tName:d.tName || '', driver:d.driver || '', driverMob:d.driverMob || '', vehicle:d.vehicle || '', lr:d.lr || '', cName:d.cName || '', docket:d.docket || '', cMob:d.cMob || '', note:d.note || ''});
   const ed = dlvCanDispatch() && !['Cancelled', 'Returned'].includes(d.status), rw = (l, v) => v ? `<div><span class="mut" style="font-size:12px">${l}</span><div>${v}</div></div>` : '';
   const g = (k, l, ph, ty) => `<label class="sf"><span>${l}</span><input data-dx="${k}" type="${ty || 'text'}" value="${esc(x[k] || '')}" placeholder="${esc(ph || '')}" ${ty === 'tel' ? 'inputmode="numeric" maxlength="10"' : ''}></label>`;
-  const disp = !ed ? (d.mode ? `<div class="grid g2" style="gap:8px">${rw('Mode', esc(d.mode))}${d.mode === 'Courier' ? rw('Courier', esc(d.cName)) + rw('Docket / tracking no', esc(d.docket)) + rw('Courier number', esc(d.cMob)) : rw('Transporter', esc(d.tName)) + rw('Driver', esc(d.driver)) + rw('Driver mobile', esc(d.driverMob)) + rw('Vehicle no', esc(d.vehicle)) + rw('LR no', esc(d.lr))}${rw('Note', esc(d.note))}</div>` : '<p class="mut" style="margin:0">Not dispatched yet.</p>')
+  const disp = !ed ? (d.mode ? `<div class="grid g2" style="gap:8px">${rw('Mode', esc(d.mode))}${d.mode === 'Courier' ? rw('Courier', esc(d.cName)) + rw('Docket / tracking no', esc(d.docket)) + rw('Courier number', esc(d.cMob)) : rw('Driver', esc(d.driver)) + rw('Transporter', esc(d.tName)) + rw('Driver mobile', esc(d.driverMob)) + rw('Vehicle no', esc(d.vehicle)) + rw('LR no', esc(d.lr))}${rw('Note', esc(d.note))}</div>` : '<p class="mut" style="margin:0">Not dispatched yet.</p>')
     : `<div class="grid g2" style="gap:10px"><label class="sf"><span>Mode</span><select data-dx="mode"><option value="">Select</option>${['Transporter', 'Courier'].map(o => `<option ${x.mode === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
-      <label class="sf"><span>Delivery status</span><select data-dx="status">${DLV_ST.map(o => `<option ${x.status === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
-      ${x.mode === 'Courier' ? g('cName', 'Courier name *', 'e.g. DTDC') + g('docket', 'Docket / tracking no *') + g('cMob', 'Courier number', '', 'tel') : x.mode === 'Transporter' ? g('tName', 'Transporter *') + g('driver', 'Driver name') + g('driverMob', 'Driver mobile', '10 digits', 'tel') + g('vehicle', 'Vehicle no *', 'TN 01 AB 1234') + g('lr', 'LR no') : ''}${g('note', 'Note', 'Optional')}</div>
+      <label class="sf"><span>Delivery status</span><select data-dx="status">${DLV_ST.filter(o => o !== 'Delivered' || dlvHas(d.id) || x.status === 'Delivered').map(o => `<option ${x.status === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
+      ${x.mode === 'Courier' ? g('cName', 'Courier name *', 'e.g. DTDC') + g('docket', 'Courier number / docket *') + g('cMob', 'Courier contact', '', 'tel') : x.mode === 'Transporter' ? g('driver', 'Driver name *') + g('vehicle', 'Vehicle no *', 'TN 01 AB 1234') + g('driverMob', 'Driver mobile', '10 digits', 'tel') + g('tName', 'Transporter') + g('lr', 'LR no') : ''}${g('note', 'Note', 'Optional')}</div>
       <p class="mut" style="font-size:12px;margin:8px 0 0">To mark <b>Delivered</b>, first upload the proof of delivery below (LR copy or the customer's signed / received copy).</p>
       <div class="note" id="dlxerr" role="alert" style="${F.dlvMsg ? '' : 'display:none;'}margin-top:8px">${esc(F.dlvMsg || '')}</div><div style="margin-top:10px"><button class="btn pri" data-act="dlvDisp">Save delivery details</button></div>`;
   const canCancel = (d.status === 'Pending' || d.status === 'Returned') && (d.by === S.me || isTop());
@@ -3694,36 +3707,29 @@ function viewDlvOne(d){
 }
 /* files: storage bucket pr-files, folder dlv/<request id>/ */
 const DLV_BK = 'pr-files';
-async function dlvFiles(id){ if (!SB) return []; const q = await SB.storage.from(DLV_BK).list('dlv/' + id, {limit:100, sortBy:{column:'created_at', order:'asc'}}); if (q.error) throw q.error; return (q.data || []).filter(f => f.name && f.id); }
+async function dlvFiles(id){ if (!Store.sb) return []; const q = await Store.sb.storage.from(DLV_BK).list('dlv/' + id, {limit:100, sortBy:{column:'created_at', order:'asc'}}); if (q.error) throw q.error; return (q.data || []).filter(f => f.name && f.id); }
 async function dlvFilesDraw(id){
   const el = document.getElementById('dlvfiles'); if (!el) return;
   let L = []; try { L = await dlvFiles(id); } catch(e){ el.textContent = 'Could not load the files: ' + e.message; return; }
-  const d = D.dlv.get(id), can = !!d && (dlvCanDispatch() || d.by === S.me), U = {};
-  if (L.length){ const q = await SB.storage.from(DLV_BK).createSignedUrls(L.map(f => 'dlv/' + id + '/' + f.name), 3600); (q.data || []).forEach((x, i) => U[L[i].name] = x.signedUrl); }
+  const d = D.dlv.get(id), can = !!d && dlvCanDispatch(), U = {};
+  if (L.length && Store.sb){ const q = await Store.sb.storage.from(DLV_BK).createSignedUrls(L.map(f => 'dlv/' + id + '/' + f.name), 3600); (q.data || []).forEach((x, i) => U[L[i].name] = x.signedUrl); }
   const nm = n => n.replace(/^[0-9a-z]{6,12}_/, ''), pdf = n => /\.pdf$/i.test(n), ni = L.filter(f => !pdf(f.name)).length, np = L.length - ni;
   el.className = ''; el.innerHTML = (L.length ? L.map(f => `<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)">${pdf(f.name) ? '<span style="font-size:20px">📄</span>' : `<img src="${esc(U[f.name] || '')}" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:6px">`}<a href="${esc(U[f.name] || '#')}" target="_blank" rel="noopener" style="flex:1;word-break:break-all">${esc(nm(f.name))}</a>${can ? `<button class="btn sm dng" data-act="dlvFDel" data-n="${esc(f.name)}">Delete</button>` : ''}</div>`).join('') : '<p class="mut" style="margin:0">No files yet.</p>')
     + (can && (ni < 5 || np < 5) ? `<label class="btn sm" style="cursor:pointer;margin-top:8px;display:inline-block">⬆ Upload<input id="dlv_up" type="file" multiple accept="image/*,application/pdf,.pdf" style="position:absolute;opacity:0;width:1px;height:1px"></label>` : '');
   el.dataset.n = L.length;
   const up = document.getElementById('dlv_up');
-  if (up) up.onchange = async () => { const fl = [...(up.files || [])]; up.value = ''; let i2 = ni, p2 = np; const skip = [];
-    for (const f of fl){ const isP = /pdf/i.test(f.type) || pdf(f.name), isI = /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name);
-      if (!isP && !isI){ skip.push(f.name + ' (only photos and PDFs)'); continue; } if (isP ? p2 >= 5 : i2 >= 5){ skip.push(f.name + ' (limit reached)'); continue; } if (f.size > 10485760){ skip.push(f.name + ' (over 10 MB)'); continue; }
-      let n = Date.now().toString(36) + '_' + String(f.name).replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80); if (isP && !pdf(n)) n += '.pdf';
-      el.insertAdjacentHTML('beforeend', `<div class="mut">Uploading ${esc(f.name)}…</div>`);
-      const q = await SB.storage.from(DLV_BK).upload('dlv/' + id + '/' + n, f, {contentType:f.type || (isP ? 'application/pdf' : 'image/jpeg'), upsert:false});
-      if (q.error) skip.push(f.name + ' (' + q.error.message + ')'); else if (isP) p2++; else i2++; }
-    if (skip.length) toast('Not added: ' + skip.join('; ')); dlvFilesDraw(id); };
+  if (up) up.onchange = () => { const fl = [...(up.files || [])]; up.value = ''; dlvUploadFiles(id, fl, () => dlvFilesDraw(id)); };
 }
 const dlvSplit = v => String(v || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
 const dlvMob = v => /^[6-9]\d{9}$/.test(String(v || '').replace(/\D/g, '').slice(-10)) && String(v || '').replace(/\D/g, '').length >= 10;
-const dlvHome = () => isDlvTeam() ? 'dlv_pend' : role() === 'Executive' ? 'dlv_my' : 'dlv_all';
+const dlvHome = () => role() === 'Executive' && !isDlvTeam() ? 'dlv_my' : 'dlv_all';
 async function dlvSaveEdit(d, L, mobs, mails, billTo, shipTo, bad){
   const o = D.dlv.get(d.editId); if (!o) return bad('This request was deleted.');
   if (o.so){ const b = dlvBooked(o.so, o.id), so = D.mat_so.get(o.so); if (so){ const over = L.find(l => l.li != null && l.qty > ((+(so.lines || [])[l.li]?.qty || 0) - (b[l.li] || 0)) + 1e-9); if (over) return bad(`${over.name}: only ${r2((+(so.lines || [])[over.li]?.qty || 0) - (b[over.li] || 0))} is left to deliver on this SO.`); } }
   const resend = o.status === 'Returned' && o.by === S.me;
   const nd = {...o, dlvDate:d.dlvDate, party:String(d.party).trim(), enq:String(d.enq || '').trim(), gstin:d.gstin || '', addr1:d.addr1 || '', addr2:d.addr2 || '', addr3:d.addr3 || '', billTo, ship:shipTo, shipSame:d.shipSame !== false,
     shipName:d.shipName || '', ship1:d.ship1 || '', ship2:d.ship2 || '', ship3:d.ship3 || '',
-    lines:L.map(l => ({li:l.li ?? null, name:l.name, enq:String(l.enq || '').trim(), unit:String(l.unit || '').toUpperCase(), qty:l.qty, rate:+l.rate || 0, item:l.item || ''})),
+    lines:L.map(l => ({li:l.li ?? null, name:l.name, hsn:String(l.hsn || '').trim(), enq:String(l.enq || '').trim(), unit:String(l.unit || '').toUpperCase(), qty:l.qty, rate:+l.rate || 0, item:l.item || ''})),
     rcvName:String(d.rcvName).trim(), rcvMob:[...new Set(mobs)].join(', '), invMail:[...new Set(mails.map(x => x.toLowerCase()))].join(', '), remarks:String(d.remarks || '').trim(),
     ...(resend ? {status:'Pending', retNote:''} : {}), log:[...(o.log || []), {at:nowISO(), by:S.me, what:resend ? 'Edited and sent again' : 'Edited'}]};
   await Store.set('dlv', o.id, nd);
@@ -3733,13 +3739,44 @@ async function dlvSaveEdit(d, L, mobs, mails, billTo, shipTo, bad){
 }
 async function dlvSetStatus(id, st){
   const d = D.dlv.get(id); if (!d || !dlvCanDispatch() || d.status === st) return;
-  const open = msg => { F.dlvI = id; F.dlvX = null; F.dlvMsg = msg; forceRender = true; render(); if (F.dlvX) F.dlvX.status = st; setTimeout(() => { const sel = document.querySelector('[data-dx=status]'); if (sel){ sel.value = st; if (F.dlvX) F.dlvX.status = st; } document.getElementById('dlxerr')?.scrollIntoView({block:'center'}); }, 30); };
-  if (st !== 'Pending' && !d.mode) return open('Fill the transporter or courier details first, then press Save delivery details.');
-  if (st === 'Delivered'){ let n = 0; try { n = (await dlvFiles(id)).length; } catch(e){} if (!n) return open('Upload the proof of delivery (LR copy or the customer\'s received copy) below, then choose Delivered and save.'); }
-  await Store.set('dlv', id, {...d, status:st, dispAt:d.dispAt || (st !== 'Pending' ? nowISO() : ''), ...(st === 'Delivered' && !d.deliveredAt ? {deliveredAt:nowISO()} : {}), log:[...(d.log || []), {at:nowISO(), by:S.me, what:'Status: ' + st}]});
-  if (d.by && d.by !== S.me) Store.set('chats', uid('c'), {from:S.me, to:d.by, text:`🚚 ${d.no} (${d.party}) is now ${st}.`, at:nowISO()}).catch(() => {});
-  toastOk(`${d.no}: ${st}`); forceRender = true; render();
+  if (st === 'Delivered' && !dlvHas(id)){ toast('Upload the proof of delivery (LR copy or the customer\'s received copy) first.'); forceRender = true; render(); return; }
+  await Store.set('dlv', id, {...d, status:st, dispAt:d.dispAt || (st !== 'Pending' ? nowISO() : ''), ...(st === 'Delivered' ? {deliveredAt:nowISO()} : {}), log:[...(d.log || []), {at:nowISO(), by:S.me, what:'Status: ' + st}]});
+  if (d.by && d.by !== S.me) Store.set('chats', uid('c'), {from:S.me, to:d.by, text:`🚚 ${d.no} (${d.party}) is now ${st}.` + (d.mode === 'Courier' ? `\nCourier: ${d.cName || ''}${d.docket ? ' · ' + d.docket : ''}` : d.mode === 'Transporter' ? `\nDriver: ${d.driver || ''}${d.vehicle ? ' · Vehicle ' + d.vehicle : ''}` : ''), at:nowISO()}).catch(() => {});
+  toastOk(st === 'Delivered' ? `${d.no} moved to Delivered.` : `${d.no}: ${st}`); forceRender = true; render();
 }
+// driver / courier details typed in the list row
+async function dlvSetDisp(id, k, v){
+  const d = D.dlv.get(id); if (!d || !dlvCanDispatch()) return; v = String(v || '').trim();
+  const nd = {...d};
+  if (k === 'mode') nd.mode = v;
+  else if (k === 'n1'){ if ((d.mode || 'Transporter') === 'Courier') nd.cName = v; else { nd.driver = v; nd.mode = d.mode || 'Transporter'; } }
+  else if (k === 'n2'){ if ((d.mode || 'Transporter') === 'Courier') nd.docket = v; else { nd.vehicle = v.toUpperCase(); nd.mode = d.mode || 'Transporter'; } }
+  if (JSON.stringify(nd) === JSON.stringify(d)) return;
+  nd.log = [...(d.log || []), {at:nowISO(), by:S.me, what:'Delivery details updated'}];
+  await Store.set('dlv', id, nd); if (k === 'mode'){ forceRender = true; render(); }
+}
+async function dlvUploadFiles(id, files, after){
+  if (!Store.sb){ toast('Uploading works only on the live site.'); return; }
+  let L = []; try { L = await dlvFiles(id); } catch(e){}
+  const pdf = n => /\.pdf$/i.test(n); let ni = L.filter(f => !pdf(f.name)).length, np = L.length - ni; const skip = []; let ok = 0;
+  for (const f of files){ const isP = /pdf/i.test(f.type) || pdf(f.name), isI = /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name);
+    if (!isP && !isI){ skip.push(f.name + ' (only photos and PDFs)'); continue; } if (isP ? np >= 5 : ni >= 5){ skip.push(f.name + ' (already 5 ' + (isP ? 'PDFs' : 'photos') + ')'); continue; } if (f.size > 10485760){ skip.push(f.name + ' (over 10 MB)'); continue; }
+    let n = Date.now().toString(36) + '_' + String(f.name).replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80); if (isP && !pdf(n)) n += '.pdf';
+    const q = await Store.sb.storage.from(DLV_BK).upload('dlv/' + id + '/' + n, f, {contentType:f.type || (isP ? 'application/pdf' : 'image/jpeg'), upsert:false});
+    if (q.error) skip.push(f.name + ' (' + q.error.message + ')'); else { ok++; if (isP) np++; else ni++; } }
+  if (ok){ DLV_HAS = {...(DLV_HAS || {}), [id]:1}; toastOk(`${ok} file${ok === 1 ? '' : 's'} uploaded. You can now mark it Delivered.`); }
+  if (skip.length) toast('Not added: ' + skip.join('; '));
+  if (after) after(); forceRender = true; render();
+}
+async function dlvFilesDlg(id){
+  const d = D.dlv.get(id); if (!d) return;
+  const o = document.createElement('div'); o.className = 'ovl'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true');
+  o.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:9999;padding:12px';
+  o.innerHTML = `<div class="card" style="max-width:560px;width:100%;max-height:85vh;overflow:auto"><h2 style="margin:0 0 4px">Proof of delivery – ${esc(d.no)}</h2><p class="mut" style="margin:0 0 10px">${esc(d.party)} · up to 5 photos + 5 PDFs</p><div id="dlvfiles">Loading…</div><div style="margin-top:12px;text-align:right"><button class="btn" id="dlvfx">Close</button></div></div>`;
+  document.body.appendChild(o); o.querySelector('#dlvfx').onclick = () => { o.remove(); forceRender = true; render(); }; o.addEventListener('click', e => { if (e.target === o){ o.remove(); forceRender = true; render(); } });
+  F.dlvFI = id; dlvFilesDraw(id);
+}
+
 const DLVACT = {
   dlvPrev:t => { const d = D.dlv.get(t.dataset.id); if (!d) return; const w = window.open('', '_blank'); if (!w){ toast('Allow pop-ups for this site to see the preview.'); return; } w.document.open(); w.document.write(dlvPrintHTML(d)); w.document.close(); w.focus(); },
   dlvEdit:t => { const o = D.dlv.get(t.dataset.id); if (!o || !dlvCanEdit(o)) return; const so = o.so ? D.mat_so.get(o.so) : null, b = so ? dlvBooked(so.id, o.id) : {};
@@ -3754,7 +3791,7 @@ const DLVACT = {
     toastOk(`${d.no} returned to ${uname(d.by) || 'the sales person'}.`); forceRender = true; render(); },
 
   dlvFromSO:t => { const so = D.mat_so.get(t.dataset.id); if (!so) return; const b = dlvBooked(so.id), ca = custAddr(so.party) || {}, tm = partyTeam(so.party);
-    const lines = (so.lines || []).map((l, i) => ({li:i, name:l.name, enq:l.enq || enqOf(l.name) || String(so.enq || '').split(/[,\s]+/)[0] || '', unit:l.unit || '', item:l.item || '', rate:+l.rate || 0, ord:+l.qty || 0, bal:r2((+l.qty || 0) - (b[i] || 0)), qty:r2(Math.max(0, (+l.qty || 0) - (b[i] || 0)))})).filter(l => l.bal > 0);
+    const lines = (so.lines || []).map((l, i) => ({li:i, name:l.name, hsn:l.hsn || D.inv_items.get(l.item)?.hsn || '', enq:l.enq || enqOf(l.name) || String(so.enq || '').split(/[,\s]+/)[0] || '', unit:l.unit || '', item:l.item || '', rate:+l.rate || 0, ord:+l.qty || 0, bal:r2((+l.qty || 0) - (b[i] || 0)), qty:r2(Math.max(0, (+l.qty || 0) - (b[i] || 0)))})).filter(l => l.bal > 0);
     const addr = {addr1:so.addr1 || ca.addr1 || '', addr2:so.addr2 || ca.addr2 || '', addr3:so.addr3 || ca.addr3 || '', gstin:so.gstin || ca.gstin || ''};
     const sh = so.ship && so.ship.same === false && (so.ship.name || so.ship.addr1) ? {shipSame:false, shipName:so.ship.name || so.party, ship1:so.ship.addr1 || '', ship2:so.ship.addr2 || '', ship3:so.ship.addr3 || ''} : {shipSame:false, shipName:so.party, ship1:addr.addr1, ship2:addr.addr2, ship3:addr.addr3};
     const last = [...D.dlv.values()].filter(d => normName(d.party) === normName(so.party)).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] || {};
@@ -3781,7 +3818,7 @@ const DLVACT = {
     const badE = mails.find(x => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)); if (badE) return bad(`"${badE}" is not a valid mail ID.`);
     if (d.editId) return dlvSaveEdit(d, L, mobs, mails, billTo, shipTo, bad);
     const id = uid('dr'), doc = {id, no:dlvNo(), date:TODAY, dlvDate:d.dlvDate, so:d.so || '', soNo:d.soNo || '', enq:String(d.enq || '').trim(), party:String(d.party).trim(), gstin:d.gstin || '',
-      addr1:d.addr1 || '', addr2:d.addr2 || '', addr3:d.addr3 || '', billTo, ship:shipTo, shipSame:d.shipSame !== false, lines:L.map(l => ({li:l.li ?? null, name:l.name, enq:String(l.enq || '').trim(), unit:String(l.unit || '').toUpperCase(), qty:l.qty, rate:+l.rate || 0, item:l.item || ''})),
+      addr1:d.addr1 || '', addr2:d.addr2 || '', addr3:d.addr3 || '', billTo, ship:shipTo, shipSame:d.shipSame !== false, lines:L.map(l => ({li:l.li ?? null, name:l.name, hsn:String(l.hsn || '').trim(), enq:String(l.enq || '').trim(), unit:String(l.unit || '').toUpperCase(), qty:l.qty, rate:+l.rate || 0, item:l.item || ''})),
       rcvName:String(d.rcvName).trim(), rcvMob:[...new Set(mobs)].join(', '), invMail:[...new Set(mails.map(x => x.toLowerCase()))].join(', '), remarks:String(d.remarks || '').trim(),
       status:'Pending', by:S.me, exec:d.exec || (role() === 'Executive' ? S.me : ''), mgr:d.mgr || me()?.managerId || '', at:nowISO(), log:[{at:nowISO(), by:S.me, what:'Requested'}]};
     // the server gives the DR number and re-checks the SO balance under a lock (two people saving at once never clash)
@@ -3793,7 +3830,7 @@ const DLVACT = {
     else { try { await Store.set('dlv', id, doc); } catch(err){ done(); return bad('Could not save: ' + err.message); } }
     logAct('Delivery request', `${doc.no} · ${doc.party} · ${L.length} product(s)`);
     DLV_TEAM.forEach(to => { if (to !== S.me) Store.set('chats', uid('c'), {from:S.me, to, text:`🚚 New delivery request ${doc.no}\nCustomer: ${doc.party}\nDelivery date: ${fmtD(doc.dlvDate)}\n${L.map(l => '• ' + l.name + ' – ' + l.qty + (l.unit ? ' ' + l.unit : '')).join('\n')}`, at:nowISO()}).catch(() => {}); });
-    F.dlv = null; F.dlvI = id; toastOk('Sent to the delivery team.'); ACT.nav({dataset:{k:role() === 'Executive' ? 'dlv_my' : 'dlv_all', keep:1}}); F.dlvI = id; forceRender = true; render(); },
+    F.dlv = null; F.dlvI = id; toastOk('Sent to the delivery team.'); ACT.nav({dataset:{k:dlvHome(), keep:1}}); F.dlvI = id; forceRender = true; render(); },
   dlvOpen:t => { F.dlvI = t.dataset.id; F.dlvX = null; F.dlvMsg = ''; forceRender = true; render(); window.scrollTo(0, 0); },
   dlvClose:() => { F.dlvI = null; F.dlvX = null; F.dlvMsg = ''; forceRender = true; render(); },
   dlvCancelReq:async t => { const d = D.dlv.get(F.dlvI); if (!d || d.status !== 'Pending') return; if (!confirmDel(t)) return;
@@ -3801,8 +3838,8 @@ const DLVACT = {
   dlvDisp:async () => { const d = D.dlv.get(F.dlvI), x = F.dlvX, e = document.getElementById('dlxerr'), bad = m => { e.style.display = ''; e.textContent = m; };
     if (!d || !x || !dlvCanDispatch()) return;
     if (x.status !== 'Pending' && !x.mode) return bad('Select the mode: Transporter or Courier.');
-    if (x.mode === 'Transporter' && (!x.tName.trim() || !x.vehicle.trim())) return bad('Enter the transporter and the vehicle number.');
-    if (x.mode === 'Courier' && (!x.cName.trim() || !x.docket.trim())) return bad('Enter the courier name and the docket / tracking number.');
+    if (x.mode === 'Transporter' && (!x.driver.trim() || !x.vehicle.trim())) return bad('Enter the driver name and the vehicle number.');
+    if (x.mode === 'Courier' && (!x.cName.trim() || !x.docket.trim())) return bad('Enter the courier name and the courier number.');
     if (x.driverMob && x.mode === 'Transporter' && !dlvMob(x.driverMob)) return bad('Driver mobile must be 10 digits.');
     if (x.status === 'Delivered'){ let n = 0; try { n = (await dlvFiles(d.id)).length; } catch(err){} if (!n) return bad('Upload the proof of delivery (LR copy or the customer\'s received copy) before marking Delivered.'); }
     const keep = x.mode === 'Courier' ? {cName:x.cName.trim(), docket:x.docket.trim(), cMob:x.cMob.trim(), tName:'', driver:'', driverMob:'', vehicle:'', lr:''} : x.mode === 'Transporter' ? {tName:x.tName.trim(), driver:x.driver.trim(), driverMob:x.driverMob.trim(), vehicle:x.vehicle.trim().toUpperCase(), lr:x.lr.trim(), cName:'', docket:'', cMob:''} : {};
@@ -3811,21 +3848,25 @@ const DLVACT = {
     try { await Store.set('dlv', d.id, nd); } catch(err){ return bad('Could not save: ' + err.message); }
     if (chg && d.by && d.by !== S.me) Store.set('chats', uid('c'), {from:S.me, to:d.by, text:`🚚 ${d.no} (${d.party}) is now ${x.status}.` + (x.mode === 'Courier' ? `\nCourier: ${keep.cName} · Docket ${keep.docket}` : x.mode === 'Transporter' ? `\nTransporter: ${keep.tName} · Vehicle ${keep.vehicle}${keep.driver ? ' · Driver ' + keep.driver : ''}${keep.driverMob ? ' ' + keep.driverMob : ''}` : ''), at:nowISO()}).catch(() => {});
     toastOk(x.status === 'Delivered' ? 'Marked Delivered.' : 'Delivery details saved.'); F.dlvX = null; F.dlvMsg = ''; if (x.status === 'Delivered'){ F.dlvI = null; } forceRender = true; render(); },
-  dlvFDel:async t => { if (!confirmDel(t)) return; const q = await SB.storage.from(DLV_BK).remove(['dlv/' + F.dlvI + '/' + t.dataset.n]); if (q.error || !(q.data || []).length) toast('Could not delete: ' + ((q.error && q.error.message) || 'not allowed')); dlvFilesDraw(F.dlvI); },
+  dlvFDel:async t => { if (!confirmDel(t)) return; const fid = document.querySelector('.ovl #dlvfiles') ? F.dlvFI : F.dlvI; const q = await Store.sb.storage.from(DLV_BK).remove(['dlv/' + fid + '/' + t.dataset.n]); if (q.error || !(q.data || []).length) toast('Could not delete: ' + ((q.error && q.error.message) || 'not allowed')); else { let L = []; try { L = await dlvFiles(fid); } catch(e){} if (!L.length && DLV_HAS) delete DLV_HAS[fid]; } dlvFilesDraw(fid); },
+  noop:() => {},
+  dlvFView:t => dlvFilesDlg(t.dataset.id),
+  dlvUndo:async t => { const d = D.dlv.get(t.dataset.id); if (!d || d.status !== 'Delivered' || !dlvCanDispatch()) return; if (!confirmDel(t)) return; await Store.set('dlv', d.id, {...d, status:'Out for Delivery', deliveredAt:'', log:[...(d.log || []), {at:nowISO(), by:S.me, what:'Revoked Delivered – back to Delivery Request'}]}); toastOk(`${d.no} is back in Delivery Request.`); forceRender = true; render(); },
 };
 document.addEventListener('input', ev => { const t = ev.target;
   if (t.dataset && t.dataset.dl != null && F.dlv){ if (t.type === 'checkbox') return; F.dlv[t.dataset.dl] = t.value; return; }
   if (t.dataset && t.dataset.dll != null && F.dlv){ const l = F.dlv.lines[+t.dataset.dll]; if (l) l[t.dataset.k] = t.value; const sm = document.getElementById('dlv_sum'); if (sm) sm.innerHTML = dlvSumHTML(F.dlv); return; }
   if (t.dataset && t.dataset.dx != null && F.dlvX){ F.dlvX[t.dataset.dx] = t.value; if (t.dataset.dx === 'mode'){ forceRender = true; render(); } } });
-document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.dst){ dlvSetStatus(t.dataset.dst, t.value); return; } if (t.dataset && t.dataset.dl === 'shipSame' && F.dlv){ F.dlv.shipSame = !t.checked; forceRender = true; render(); return; } if (t.dataset && t.dataset.dx === 'mode' && F.dlvX){ F.dlvX.mode = t.value; forceRender = true; render(); } });
+document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.dst){ dlvSetStatus(t.dataset.dst, t.value); return; }
+  if (t.dataset && t.dataset.dmode){ dlvSetDisp(t.dataset.dmode, 'mode', t.value); return; } if (t.dataset && t.dataset.dn1){ dlvSetDisp(t.dataset.dn1, 'n1', t.value); return; } if (t.dataset && t.dataset.dn2){ dlvSetDisp(t.dataset.dn2, 'n2', t.value); return; }
+  if (t.dataset && t.dataset.dup){ const fl = [...(t.files || [])]; t.value = ''; if (fl.length) dlvUploadFiles(t.dataset.dup, fl); return; } if (t.dataset && t.dataset.dl === 'shipSame' && F.dlv){ F.dlv.shipSame = !t.checked; forceRender = true; render(); return; } if (t.dataset && t.dataset.dx === 'mode' && F.dlvX){ F.dlvX.mode = t.value; forceRender = true; render(); } });
 
 const NAVIC = {"mail": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"m3 7 9 6 9-6\"/>", "contacts": "<rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/><path d=\"M7.5 17c.8-2 2.5-3 4.5-3s3.7 1 4.5 3\"/>", "billing": "<path d=\"M6 3h12v18l-3-2-3 2-3-2-3 2z\"/><path d=\"M9 8h6M9 12h6\"/>", "chat": "<path d=\"M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.6A8 8 0 1 1 21 12z\"/>", "collection": "<path d=\"M3 7a2 2 0 0 1 2-2h13v4\"/><path d=\"M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2z\"/><circle cx=\"16\" cy=\"14.5\" r=\"1.2\"/>", "wa": "<path d=\"M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.6A8 8 0 1 1 21 12z\"/><path d=\"M9 10.5c.3 1.6 1.9 3.2 3.5 3.5l1-1 1.5.6v1.4c-2.9.3-6.4-3.2-6.1-6.1H10l.6 1.5z\"/>", "dashboard": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"2\"/>", "create": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 8v8M8 12h8\"/>", "outstanding": "<path d=\"M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z\"/><path d=\"M14 3v5h5M9 13h6M9 17h6\"/>", "parties": "<circle cx=\"9\" cy=\"8\" r=\"3.5\"/><path d=\"M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .8 3.5 2.7 3.5 6\"/>", "followups": "<path d=\"M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0\"/>", "edits": "<path d=\"M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z\"/>", "activity": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>"};
 const ico = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAVIC[k] || ''}</svg>`;
 const NAV = [
   ['dashboard','Dashboard',viewDashboard,()=>!noSales()],['wa','Send WhatsApp Alert',viewWA,()=>canAlert() && waPeople().length > 0],['mail','Send Payment Mail',viewMail,canAlert],['create','Create',viewCreate,isAdm],['outstanding','Outstanding',viewOutstanding,()=>!noSales()],['billing','Billing',viewBilling,()=>!noSales()],['collection','Collection',viewCollection,()=>!noSales()],['contacts','Customer Contacts',viewContacts,isTop],['inv_stock','Stock List',viewStock,canStock],['inv_item','Create Stock Item',viewInvItems,canStock],['po_new','Create Purchase Order',viewPOnew,canStock],['mat_in_new','Create GRN',()=>viewMatIn('new'),canStock],['mat_in','GRN Register',()=>viewMatIn('list'),canStock],['mat_po','Purchase Order List',viewPOReg,canStock],['pi_new','Create Purchase Invoice',()=>viewAvNew('pi'),canStock],['mat_pi','Purchase Register',()=>viewAvReg('pi'),canStock],['so_new','Create Sales Order',()=>viewAvNew('so'),canStock],['mat_so','Sales Order Register',()=>viewAvReg('so'),canStock],['si_new','Create Sales Invoice',()=>viewAvNew('si'),canStock],['mat_si','Sales Invoice Register',()=>viewAvReg('si'),canStock],['po_rep','PO vs Received',viewPORep,canStock],['dc_new','Create Delivery Challan',()=>viewMatOut('dc','dc'),canStock],['rdc_new','Create Returnable DC',()=>viewMatOut('dc','rdc'),canStock],['mat_dc','Delivery Challan Register',()=>viewMatOut('dc'),canStock],['mat_rdc','Returnable DC Register',()=>viewMatOut('dc'),canStock],['rn_new','Create Receipt Note',()=>viewMatOut('rn','new'),canStock],['mat_rn','Receipt Note Register',()=>viewMatOut('rn'),canStock],['backup','Backup Download',viewBackup,isAdm],['ledgers','Ledgers',viewLedgers,canLedger],['cn_new','Create Credit Note',()=>viewAvNew('cn'),canStock],['mat_cn','Credit Note List',()=>viewAvReg('cn'),canStock],['dn_new','Create Debit Note',()=>viewAvNew('dn'),canStock],['mat_dn','Debit Note List',()=>viewAvReg('dn'),canStock],['pay_new','Create Payment',()=>viewAcNew('pay'),canAcc],['mat_pay','Payment List',()=>viewAcReg('pay'),canAcc],['rcpt_new','Create Receipt',()=>viewAcNew('rcpt'),canAcc],['mat_rcpt','Receipt List',()=>viewAcReg('rcpt'),canAcc],['jv_new','Create Journal',()=>viewAcNew('jv'),canAcc],['mat_jv','Journal List',()=>viewAcReg('jv'),canAcc],['cust_list','Customer List',viewCustList,()=>isTop() || (role() === 'Manager' && !noSales())],['ps_new','Create Physical Stock',()=>viewPS('new'),canStock],['cls_stock','Closing Stock Details',viewClosing,()=>true],['mat_ps','Physical Stock Register',()=>viewPS('list'),canStock],['smp_pend','Pending Samples',viewSamplesPending,()=>true],['inv_brand','Brand',()=>viewMaster('brand'),canStock],['inv_cat','Category',()=>viewMaster('cat'),canStock],['inv_sub','Sub Category',()=>viewMaster('sub'),canStock],['inv_unit','Units',()=>viewMaster('unit'),canStock],['inv_gst','GST Percentage',()=>viewMaster('gst'),canStock],['chat','Chat',viewChat,()=>true],
   ['dlv_so','Pending SO',viewDlvSO,()=>!isDlvTeam() && !noSales()],['dlv_new','Delivery Request',viewDlvNew,()=>!isDlvTeam() && !noSales()],
-  ['dlv_my','My Request',viewDlvMy,()=>!isDlvTeam() && role() === 'Executive' && !noSales()],['dlv_all','Delivery Request',viewDlvAll,()=>!isDlvTeam() && (isTop() || role() === 'Manager')],
-  ['dlv_pend','Pending Delivery',viewDlvPend,()=>isDlvTeam() || isTop()],['dlv_done','Delivered',viewDlvDone,()=>isDlvTeam() || isTop() || !noSales()],
+  ['dlv_my','Delivery Request',viewDlvMy,()=>!isDlvTeam() && role() === 'Executive' && !noSales()],['dlv_all','Delivery Request',viewDlvAll,()=>isDlvTeam() || isTop() || role() === 'Manager'],['dlv_done','Delivered',viewDlvDone,()=>isDlvTeam() || isTop() || !noSales()],
   ['edits','Edit History',viewEdits,()=>true],
   ['activity','Activity log',viewActivity,()=>true]
 ];

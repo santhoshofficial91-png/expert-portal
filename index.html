@@ -255,7 +255,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261130140403';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261130141421';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -419,7 +419,7 @@ function buildNav(){
   const sal = [vch('mat_so', 'so_new'), vch('mat_si', 'si_new'), vch('mat_cn', 'cn_new'), vch('mat_rcpt', 'rcpt_new'), vch('mat_jv', 'jv_new'), vch('mat_dc', 'dc_new'), vch('mat_rdc', 'rdc_new'), get('billing'), get('contacts'), get('cust_list')].filter(Boolean);
   if (sal.length) h += groupHTML('sales', 'Sales', sub(sal), anyOn(sal));
   // Delivery Request: pending SO, my / all requests, pending delivery (delivery team), delivered
-  const dlv = [vch('dlv_so', 'dlv_new'), get('dlv_my'), get('dlv_all'), get('dlv_pend'), get('dlv_done')].filter(Boolean);
+  const dlv = [vch('dlv_so', 'dlv_new'), get('dlv_my'), get('dlv_all'), get('dlv_done')].filter(Boolean);
   if (dlv.length) h += groupHTML('delivery', 'Delivery Request', sub(dlv), anyOn(dlv) || (current === 'outstanding' && /^dlv_/.test((MOD_NAV.outstanding || {}).view || '')));
   // Purchase: supplier list, PO Master, purchase order, purchase invoice, GRN, receipt note, PO vs received, PO details
   const purV = [vch('mat_po', 'po_new'), vch('mat_pi', 'pi_new'), vch('mat_dn', 'dn_new'), vch('mat_pay', 'pay_new'), vch('mat_in', 'mat_in_new'), vch('mat_rn', 'rn_new'), get('po_rep')].filter(Boolean), purVH = purV.map(it => subBtn('outstanding', it, false)).join(''), purVOn = anyOn(purV);
