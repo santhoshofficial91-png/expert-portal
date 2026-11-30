@@ -26,6 +26,17 @@ const getDoc = async (col: string, id: string) => (await admin.from('docs').sele
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
+    // self-test (server key only): Gmail login check + a test mail to accounts@ itself
+    const ck = req.headers.get('x-cron-key');
+    if (ck) {
+      const { data: s } = await admin.from('app_secrets').select('v').eq('k', 'mail_cron').maybeSingle();
+      if (!s || s.v !== ck) return json({ error: 'Bad key' }, 401);
+      if (!PASS) return json({ ready: false, error: 'ACCOUNTS_APP_PASSWORD not found' });
+      const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: FROM, pass: PASS } });
+      await tr.verify();
+      await tr.sendMail({ from: { name: 'Accounts Department - Expert Corporate Solutions', address: FROM }, to: [FROM], subject: 'ExpertOne – payment advice mail test', html: '<p>This is a test from ExpertOne. Payment advice mails are set up and will go from this ID.</p>' });
+      return json({ ready: true, from: FROM, test: 'sent to ' + FROM });
+    }
     const caller = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } } });
     const { data: { user } } = await caller.auth.getUser();
     if (!user) return json({ error: 'Not signed in' }, 401);
