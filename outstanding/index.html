@@ -706,14 +706,15 @@ function mailBody(party, rows, kind, remN, today){
   const total = rows.reduce((a, e) => a + (e.amount || 0), 0), over = rows.some(e => e.due && e.due < today);
   if (kind === 'out' && !over) kind = 'fu';
   if (kind === 'fu' && over) kind = 'rem';
+  if (kind === 'ack' && over) kind = 'rem';
   const td = 'border:1px solid #000;padding:5px 10px;';
   const th = (t, x) => `<th style="${td}font-weight:normal;text-align:center${x || ''}">${t}</th>`;
-  const lastCol = kind === 'inv' ? '' : (over ? 'Overdue' : 'Due');
-  const cell = e => kind === 'inv' ? '' : `<td style="${td}text-align:center">${!e.due ? '—' : over ? (od(e) > 0 ? od(e) : '—') : (left(e) === 0 ? 'Today' : left(e))}</td>`;
-  const cols = kind === 'inv' ? 4 : 5;
+  const lastCol = (kind === 'inv' || kind === 'ack') ? '' : (over ? 'Overdue' : 'Due');
+  const cell = e => (kind === 'inv' || kind === 'ack') ? '' : `<td style="${td}text-align:center">${!e.due ? '—' : over ? (od(e) > 0 ? od(e) : '—') : (left(e) === 0 ? 'Today' : left(e))}</td>`;
+  const cols = (kind === 'inv' || kind === 'ack') ? 4 : 5;
   const body = rows.map(e => `<tr><td style="${td}text-align:center">${DS(e.date)}</td><td style="${td}text-align:center">${E(e.ref || '—')}</td><td style="${td}text-align:right">${N2(e.amount)}</td><td style="${td}text-align:center">${DS(e.due)}</td>${cell(e)}</tr>`).join('');
   const tot = rows.length > 1 ? `<tr><td style="${td}font-weight:bold" colspan="2">Total</td><td style="${td}text-align:right;font-weight:bold">${N2(total)}</td><td style="${td}" colspan="${cols - 3}"></td></tr>` : '';
-  const table = `<table style="border-collapse:collapse;font-family:Verdana,Arial,sans-serif;font-size:13px;margin:10px 0"><tr><td colspan="${cols}" style="${td}text-align:center;font-weight:bold">${E(party)}</td></tr><tr>${th('Date')}${th('Inv Num')}${th(kind === 'inv' ? 'Amount' : 'Pending Amt')}${th('Due Date')}${lastCol ? th(lastCol, ';font-style:italic') : ''}</tr>${body}${tot}</table>`;
+  const table = `<table style="border-collapse:collapse;font-family:Verdana,Arial,sans-serif;font-size:13px;margin:10px 0"><tr><td colspan="${cols}" style="${td}text-align:center;font-weight:bold">${E(party)}</td></tr><tr>${th('Date')}${th('Inv Num')}${th((kind === 'inv' || kind === 'ack') ? 'Amount' : 'Pending Amt')}${th('Due Date')}${lastCol ? th(lastCol, ';font-style:italic') : ''}</tr>${body}${tot}</table>`;
   const p = t => `<p style="margin:0 0 12px">${t}</p>`;
   const sign = (kind === 'inv' ? p('Thank you for your business.') : p('Thank you for your cooperation.')) + `<p style="margin:0">Best Regards,<br>Accounts Department<br>Expert Corporate Solutions</p>`;
   const inv = rows.length > 1 ? 'invoices' : 'invoice', are = rows.length > 1 ? 'are' : 'is';
@@ -721,6 +722,11 @@ function mailBody(party, rows, kind, remN, today){
   const dd = rows.map(left).filter(x => x != null), dmin = dd.length ? Math.min(...dd) : null;
   if (kind === 'inv') return p('Dear Customer,') + p(`Please find attached our ${inv} for your reference. Kindly account the same in your books.`) + table +
     p('Kindly arrange the payment on or before the due date as per the agreed payment terms.') + sign;
+  if (kind === 'ack') return (remN ? `<div style="text-align:center;font-weight:bold;font-size:15px;margin:0 0 12px">${remN <= 5 ? 'Follow-up ' + remN : 'Reminder ' + (remN - 5)}</div>` : '') + p('Dear Customer,') +
+    p(`We have supplied the material against the ${inv} below and shared the invoice copy with you. Kindly confirm the following:`) + table +
+    `<ol style="margin:0 0 12px;padding-left:22px"><li style="margin:0 0 4px">Have you received the invoice copy?</li><li style="margin:0 0 4px">Has the ${inv} been accounted in your books?</li><li style="margin:0 0 4px">Will the payment of ${RS(total)} be released on the due date as per the agreed payment terms?</li></ol>` +
+    p('If you are not the right person for this, please share the mail ID of the person who handles invoices and payments, so that we can write to them.') +
+    p(`Kindly reply to this mail to acknowledge the ${inv}.`) + sign;
   if (kind === 'rem') return `<div style="text-align:center;font-weight:bold;font-size:15px;margin:0 0 12px">Reminder ${remN || 1}</div>` + p('Dear Customer,') +
     p(`We have not yet received any reply to our previous mail regarding the outstanding ${inv} below. The payment of ${RS(total)} is still pending.`) + table +
     p('Kindly reply to this mail and confirm the date on which the payment will be released, so that we can update our records accordingly.') + sign;
@@ -730,12 +736,19 @@ function mailBody(party, rows, kind, remN, today){
   return p('Dear Customer,') + p(`This is a gentle reminder that the payment of ${RS(total)} will become due ${dmin === 0 ? 'today' : dmin == null ? 'soon' : 'in ' + dmin + ' day' + (dmin === 1 ? '' : 's')}, as per the agreed payment terms.`) + table +
     p('We kindly request you to arrange the payment on or before the due date to ensure timely settlement.') + sign;
 }
-// What the next mail of a thread is: before the due date a follow-up, after it Reminder N.
+// What the next mail of a thread is. After the due date: Reminder N (payment). Invoice / acknowledgement threads, until the
+// customer acknowledges and while the due date is more than 7 days away: acknowledgement mail N (Follow-up 1–5, then Reminder 1, 2 …).
+// Otherwise a payment follow-up (the daily run sends it from 7 days before the due date).
 function nextKind(t, rows, today){
   if (!t) return null;
   const over = rows.some(e => e.due && e.due < today);
-  return over ? {kind:'rem', remN:(t.remCount != null ? t.remCount : Math.max(0, (t.count || 1) - 1)) + 1} : {kind:'fu', remN:0};
+  if (over) return {kind:'rem', remN:(t.remCount != null ? t.remCount : Math.max(0, (t.count || 1) - 1)) + 1};
+  const T = dnK(today), dd = rows.filter(e => e.due).map(e => dnK(e.due) - T), dmin = dd.length ? Math.min(...dd) : null;
+  if ((t.type === 'inv' || t.type === 'ack') && !t.ackAt && (dmin == null || dmin > 7)) return {kind:'ack', remN:(t.ackCount || 0) + 1};
+  return {kind:'fu', remN:0};
 }
+const dnK = s => { const [y, m, d] = String(s).slice(0, 10).split('-').map(Number); return Math.floor(Date.UTC(y, m - 1, d) / 864e5); };
+const ackLabel = n => n <= 5 ? 'Follow-up ' + n : 'Reminder ' + (n - 5);
 
 async function mailCall(body){
   if (!SB) return {error:'Mail works only on the live site.'};
@@ -774,20 +787,22 @@ const atTxt = iso => iso ? fmtD(new Date(new Date(iso).getTime() + 330 * 60000).
 const gmailLink = th => th.gmThread ? 'https://mail.google.com/mail/u/?authuser=' + encodeURIComponent(MAILFROM) + '#all/' + BigInt(th.gmThread).toString(16) : 'https://mail.google.com/mail/u/?authuser=' + encodeURIComponent(MAILFROM);
 let MAILCHK = 0;
 function mailAutoCheck(force){ if (!SB || (!force && Date.now() - MAILCHK < 5 * 60000)) return Promise.resolve(); MAILCHK = Date.now(); return mailCall({action:'check'}); }
+const atIST = iso => new Date(new Date(iso || Date.now()).getTime() + 330 * 60000).toISOString().slice(0, 10);
 function replyNote(th){
+  if (!th.repliedAt && th.ackAt) return `<div class="note" style="margin:0 0 10px;background:#e7f6ec;border:1px solid #25a244;color:#0b5d22"><b>✔ Invoice acknowledged</b> by the customer on <b>${atTxt(th.ackAt)}</b>${th.ackFrom ? ' from ' + esc(th.ackFrom) : ''}. Acknowledgement mails stopped; payment follow-ups and reminders go as usual. <a class="btn sm" target="_blank" rel="noopener" href="${gmailLink(th)}" style="margin-left:6px">Read the reply in Gmail</a></div>`;
   if (!th.repliedAt) return '';
   return `<div class="note" style="margin:0 0 10px;background:#e7f6ec;border:1px solid #25a244;color:#0b5d22"><b>✉ Customer replied</b> on <b>${atTxt(th.repliedAt)}</b> from ${esc(th.replyFrom || '')}. Automatic mails are stopped for this thread. <a class="btn sm" target="_blank" rel="noopener" href="${gmailLink(th)}" style="margin-left:6px">Read the reply in Gmail</a></div>`;
 }
 function mailPlan(th, rows){   // which mail goes next
-  if (th){ const k = nextKind(th, rows, TODAY); return {kind:k.kind, remN:k.remN, label:k.kind === 'rem' ? 'Send Reminder ' + k.remN : 'Send follow-up mail'}; }
+  if (th){ const k = nextKind(th, rows, TODAY); return {kind:k.kind, remN:k.remN, label:k.kind === 'rem' ? 'Send Reminder ' + k.remN : k.kind === 'ack' ? 'Send acknowledgement ' + ackLabel(k.remN).toLowerCase() : 'Send follow-up mail'}; }
   const t = F.mtype || 'inv';
-  return {kind:t, remN:0, label:t === 'inv' ? 'Send invoice mail' : 'Send outstanding mail'};
+  return {kind:t, remN:0, label:t === 'inv' ? 'Send invoice mail' : t === 'ack' ? 'Send acknowledgement mail' : 'Send outstanding mail'};
 }
 function mailStep3(P, th, rows, picked){
   const use = picked.length ? picked : rows, pl = mailPlan(th, use), t = F.mtype || 'inv';
-  const pickType = th ? `<p class="mut" style="margin:0 0 8px">Next mail in this thread: <b>${pl.kind === 'rem' ? 'Reminder ' + pl.remN + ' (due date crossed)' : 'Follow-up (before the due date)'}</b></p>`
-    : `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px" role="group" aria-label="Mail type"><button class="btn ${t === 'inv' ? 'pri' : ''}" data-act="mtype" data-k="inv" aria-pressed="${t === 'inv'}">Invoice mail</button><button class="btn ${t === 'out' ? 'pri' : ''}" data-act="mtype" data-k="out" aria-pressed="${t === 'out'}">Outstanding mail</button></div>
-      <p class="mut" style="margin:0 0 8px">${t === 'inv' ? 'Invoice mail: send the invoice copy so the customer accounts it. From 7 days before the due date a follow-up mail goes every day except Sunday; after the due date Reminder 1, 2, 3… every day.' : 'Outstanding mail: for invoices already overdue. After this, Reminder 1, 2, 3… go every day in the same thread.'}</p>`;
+  const pickType = th ? `<p class="mut" style="margin:0 0 8px">Next mail in this thread: <b>${pl.kind === 'rem' ? 'Reminder ' + pl.remN + ' (due date crossed)' : pl.kind === 'ack' ? 'Invoice acknowledgement – ' + ackLabel(pl.remN) : 'Follow-up (before the due date)'}</b></p>`
+    : `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px" role="group" aria-label="Mail type"><button class="btn ${t === 'inv' ? 'pri' : ''}" data-act="mtype" data-k="inv" aria-pressed="${t === 'inv'}">Invoice mail</button><button class="btn ${t === 'ack' ? 'pri' : ''}" data-act="mtype" data-k="ack" aria-pressed="${t === 'ack'}">Invoice acknowledgement mail</button><button class="btn ${t === 'out' ? 'pri' : ''}" data-act="mtype" data-k="out" aria-pressed="${t === 'out'}">Outstanding mail</button></div>
+      <p class="mut" style="margin:0 0 8px">${t === 'inv' ? 'Invoice mail: send the invoice copy so the customer accounts it. 2 days later an acknowledgement mail asks if the invoice is received and accounted; it repeats every 2 days (Follow-up 1–5, then Reminder 1, 2 …) until the customer replies. From 7 days before the due date payment follow-ups go every day; after the due date Reminder 1, 2, 3… every day. No mails on Sunday.' : t === 'ack' ? 'Invoice acknowledgement mail: asks the customer to confirm the invoice is received and accounted, that payment comes on the due date, or to give the right mail ID. It repeats every 2 days (Follow-up 1–5, then Reminder 1, 2 …) until the customer replies. Then payment follow-ups and reminders go as usual.' : 'Outstanding mail: for invoices already overdue. After this, Reminder 1, 2, 3… go every day in the same thread.'}</p>`;
   const prev = !use.length ? '<p class="mut">No open invoices for this customer.</p>'
     : (picked.length ? '' : `<div class="note" style="margin:0 0 8px;background:#fff7e0;border:1px solid #e0a800;color:#6b4e00">No invoice ticked yet. This preview shows all the invoices above — tick the ones you want to send.</div>`) +
       `<div class="mprev" style="${picked.length ? '' : 'opacity:.75'}">${mailBody(P, use, pl.kind, pl.remN, TODAY)}</div>`;
@@ -801,9 +816,10 @@ function autoCard(th, rows){
   else if (!on) st = 'Automatic mails are switched OFF for all customers (Send Payment Mail page).';
   else if (paused) st = 'Automatic mails are <b>paused for this customer</b>.';
   else if (th.repliedAt) st = 'Stopped because the customer replied.';
+  else if (!over && nextKind(th, rows, TODAY).kind === 'ack'){ const nx = new Date(Date.UTC(1970, 0, 1 + Math.max(TDN, dnK(atIST(th.lastAt)) + 2))).toISOString().slice(0, 10); st = `Waiting for the customer to acknowledge the invoice. Next automatic mail: <b>Invoice acknowledgement – ${ackLabel(nextKind(th, rows, TODAY).remN)}</b> on <b>${fmtD(nx)}</b> at <b>${tm12(time)}</b> (every 2 days, not on Sunday).`; }
   else if (over) st = `Next automatic mail: <b>Reminder ${nextKind(th, rows, TODAY).remN}</b> at <b>${tm12(time)}</b>, Monday to Saturday (no mails on Sunday).`;
   else if (dmin != null && dmin <= 7) st = `Next automatic mail: <b>Follow-up</b> (due in ${dmin} day${dmin === 1 ? '' : 's'}) at <b>${tm12(time)}</b>, Monday to Saturday (no mails on Sunday).`;
-  else st = dmin == null ? 'No due date on these invoices — no automatic mails.' : `Automatic follow-ups start on <b>${fmtD(new Date(Date.UTC(1970, 0, 1 + TDN + dmin - 7)).toISOString().slice(0, 10))}</b> (7 days before the due date) at <b>${tm12(time)}</b>.`;
+  else st = (th.ackAt ? `Customer acknowledged the invoice on <b>${atTxt(th.ackAt)}</b>. ` : '') + (dmin == null ? 'No due date on these invoices — no payment mails.' : '') + (dmin == null ? '' : `Automatic follow-ups start on <b>${fmtD(new Date(Date.UTC(1970, 0, 1 + TDN + dmin - 7)).toISOString().slice(0, 10))}</b> (7 days before the due date) at <b>${tm12(time)}</b>.`);
   const err = th.autoErr ? `<br><span style="color:#b42318">Last automatic mail failed: ${esc(th.autoErr)}</span>` : '';
   return `<div class="card" style="margin-top:12px"><h2 style="margin:0 0 8px">Automatic mails</h2><div class="note info" style="margin:0 0 10px">${st}${err}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${paused ? `<button class="btn pri" data-act="custPause" data-k="${esc(th.party)}" data-on="0">Resume automatic mails for this customer</button>` : `<button class="btn" data-act="custPause" data-k="${esc(th.party)}" data-on="1">Pause automatic mails for this customer</button>`}${th.repliedAt ? '<button class="btn" data-act="mailResume">Customer replied but not paid – continue automatic mails</button>' : ''}</div>
@@ -812,7 +828,7 @@ function autoCard(th, rows){
 const DN0 = s => dn(s);
 function autoGlobalHTML(){
   const A = D.meta.get('mailauto') || {}, on = A.on !== false, time = A.time || '10:00';
-  return `<div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 6px">Automatic mails (all customers)</h2><p class="mut" style="margin:0 0 8px">Every day at the time below, each open mail thread gets one mail: a follow-up from 7 days before the due date, then Reminder 1, 2, 3… after the due date. Stops when the customer replies or the invoices are Paid. Pause single customers in Customer Contacts.</p>
+  return `<div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 6px">Automatic mails (all customers)</h2><p class="mut" style="margin:0 0 8px">Every day at the time below, each open mail thread gets one mail: after an invoice mail, an invoice acknowledgement mail every 2 days until the customer replies; a payment follow-up from 7 days before the due date; then Reminder 1, 2, 3… after the due date. Stops when the customer replies or the invoices are Paid. Pause single customers in Customer Contacts.</p>
     <div class="frow" style="align-items:flex-end;flex-wrap:wrap"><label class="f" style="max-width:170px">Daily time<input type="time" id="agtime" value="${esc(time)}"></label><div style="display:flex;gap:8px;padding-bottom:2px"><button class="btn pri" data-act="autoGlobal" data-on="1">${on ? 'Save time' : 'Switch ON'}</button>${on ? '<button class="btn dng" data-act="autoGlobal" data-on="0">Switch OFF for all</button>' : ''}</div><span class="pill" style="margin-bottom:6px;${on ? 'background:#e7f6ec;color:#0b5d22' : 'background:#fde8e8;color:#b42318'}">${on ? 'ON · ' + tm12(time) + ' daily' : 'OFF'}</span></div>
     <div class="frow" style="align-items:flex-end;margin-top:10px"><label class="f">Default CC for every payment mail (separate with comma)<input id="defcc" value="${esc(defCc())}" placeholder="accounts@expertcorporatesolutions.com"></label><div style="padding-bottom:2px"><button class="btn pri" data-act="defCcSave">Save CC</button></div></div></div>`;
 }
@@ -4193,7 +4209,7 @@ const ACT = {
     t.disabled = true; t.textContent = 'Sending…'; err.textContent = '';
     const r = await mailCall({action:'send', party:P, threadId:tid || undefined, to, cc, n, kind:pl.kind, type:th ? undefined : pl.kind, html:mailBody(P, rows, pl.kind, pl.remN, TODAY), inv:rows.map(e => e.ref), ids:rows.map(e => e.id), contactId:th ? (th.contactId || '') : (F.mperson || ''), contactName:curContact(P, th).name, amount:sum(rows), files:att.map(f => ({filename:f.name, content:f.b64, contentType:f.type}))});
     if (r.error){ err.textContent = r.error; t.disabled = false; t.textContent = pl.label; return; }
-    await logAct('Payment mail', `${P} · ${pl.kind === 'rem' ? 'Reminder ' + pl.remN : pl.kind === 'fu' ? 'Follow-up' : pl.kind === 'inv' ? 'Invoice mail' : 'Outstanding mail'} · ${rows.length} invoice(s) ${money(sum(rows))} · to ${to}${att.length ? ' · ' + att.length + ' attachment(s)' : ''}`);
+    await logAct('Payment mail', `${P} · ${pl.kind === 'rem' ? 'Reminder ' + pl.remN : pl.kind === 'fu' ? 'Follow-up' : pl.kind === 'inv' ? 'Invoice mail' : pl.kind === 'ack' ? 'Invoice acknowledgement' + (pl.remN ? ' ' + ackLabel(pl.remN) : '') : 'Outstanding mail'} · ${rows.length} invoice(s) ${money(sum(rows))} · to ${to}${att.length ? ' · ' + att.length + ' attachment(s)' : ''}`);
     toastOk((pl.kind === 'rem' ? 'Reminder ' + pl.remN : 'Mail') + ' sent to ' + P);
     if (r.threadId) F.mthread = r.threadId; F.msel = null; F.matt = []; F.mperson = null; F.mto = F.mcc = undefined; forceRender = true; render();
   },

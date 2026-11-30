@@ -12,14 +12,15 @@ function mailBody(party, rows, kind, remN, today){
   const total = rows.reduce((a, e) => a + (e.amount || 0), 0), over = rows.some(e => e.due && e.due < today);
   if (kind === 'out' && !over) kind = 'fu';
   if (kind === 'fu' && over) kind = 'rem';
+  if (kind === 'ack' && over) kind = 'rem';
   const td = 'border:1px solid #000;padding:5px 10px;';
   const th = (t, x) => `<th style="${td}font-weight:normal;text-align:center${x || ''}">${t}</th>`;
-  const lastCol = kind === 'inv' ? '' : (over ? 'Overdue' : 'Due');
-  const cell = e => kind === 'inv' ? '' : `<td style="${td}text-align:center">${!e.due ? '—' : over ? (od(e) > 0 ? od(e) : '—') : (left(e) === 0 ? 'Today' : left(e))}</td>`;
-  const cols = kind === 'inv' ? 4 : 5;
+  const lastCol = (kind === 'inv' || kind === 'ack') ? '' : (over ? 'Overdue' : 'Due');
+  const cell = e => (kind === 'inv' || kind === 'ack') ? '' : `<td style="${td}text-align:center">${!e.due ? '—' : over ? (od(e) > 0 ? od(e) : '—') : (left(e) === 0 ? 'Today' : left(e))}</td>`;
+  const cols = (kind === 'inv' || kind === 'ack') ? 4 : 5;
   const body = rows.map(e => `<tr><td style="${td}text-align:center">${DS(e.date)}</td><td style="${td}text-align:center">${E(e.ref || '—')}</td><td style="${td}text-align:right">${N2(e.amount)}</td><td style="${td}text-align:center">${DS(e.due)}</td>${cell(e)}</tr>`).join('');
   const tot = rows.length > 1 ? `<tr><td style="${td}font-weight:bold" colspan="2">Total</td><td style="${td}text-align:right;font-weight:bold">${N2(total)}</td><td style="${td}" colspan="${cols - 3}"></td></tr>` : '';
-  const table = `<table style="border-collapse:collapse;font-family:Verdana,Arial,sans-serif;font-size:13px;margin:10px 0"><tr><td colspan="${cols}" style="${td}text-align:center;font-weight:bold">${E(party)}</td></tr><tr>${th('Date')}${th('Inv Num')}${th(kind === 'inv' ? 'Amount' : 'Pending Amt')}${th('Due Date')}${lastCol ? th(lastCol, ';font-style:italic') : ''}</tr>${body}${tot}</table>`;
+  const table = `<table style="border-collapse:collapse;font-family:Verdana,Arial,sans-serif;font-size:13px;margin:10px 0"><tr><td colspan="${cols}" style="${td}text-align:center;font-weight:bold">${E(party)}</td></tr><tr>${th('Date')}${th('Inv Num')}${th((kind === 'inv' || kind === 'ack') ? 'Amount' : 'Pending Amt')}${th('Due Date')}${lastCol ? th(lastCol, ';font-style:italic') : ''}</tr>${body}${tot}</table>`;
   const p = t => `<p style="margin:0 0 12px">${t}</p>`;
   const sign = (kind === 'inv' ? p('Thank you for your business.') : p('Thank you for your cooperation.')) + `<p style="margin:0">Best Regards,<br>Accounts Department<br>Expert Corporate Solutions</p>`;
   const inv = rows.length > 1 ? 'invoices' : 'invoice', are = rows.length > 1 ? 'are' : 'is';
@@ -27,6 +28,11 @@ function mailBody(party, rows, kind, remN, today){
   const dd = rows.map(left).filter(x => x != null), dmin = dd.length ? Math.min(...dd) : null;
   if (kind === 'inv') return p('Dear Customer,') + p(`Please find attached our ${inv} for your reference. Kindly account the same in your books.`) + table +
     p('Kindly arrange the payment on or before the due date as per the agreed payment terms.') + sign;
+  if (kind === 'ack') return (remN ? `<div style="text-align:center;font-weight:bold;font-size:15px;margin:0 0 12px">${remN <= 5 ? 'Follow-up ' + remN : 'Reminder ' + (remN - 5)}</div>` : '') + p('Dear Customer,') +
+    p(`We have supplied the material against the ${inv} below and shared the invoice copy with you. Kindly confirm the following:`) + table +
+    `<ol style="margin:0 0 12px;padding-left:22px"><li style="margin:0 0 4px">Have you received the invoice copy?</li><li style="margin:0 0 4px">Has the ${inv} been accounted in your books?</li><li style="margin:0 0 4px">Will the payment of ${RS(total)} be released on the due date as per the agreed payment terms?</li></ol>` +
+    p('If you are not the right person for this, please share the mail ID of the person who handles invoices and payments, so that we can write to them.') +
+    p(`Kindly reply to this mail to acknowledge the ${inv}.`) + sign;
   if (kind === 'rem') return `<div style="text-align:center;font-weight:bold;font-size:15px;margin:0 0 12px">Reminder ${remN || 1}</div>` + p('Dear Customer,') +
     p(`We have not yet received any reply to our previous mail regarding the outstanding ${inv} below. The payment of ${RS(total)} is still pending.`) + table +
     p('Kindly reply to this mail and confirm the date on which the payment will be released, so that we can update our records accordingly.') + sign;
@@ -36,9 +42,16 @@ function mailBody(party, rows, kind, remN, today){
   return p('Dear Customer,') + p(`This is a gentle reminder that the payment of ${RS(total)} will become due ${dmin === 0 ? 'today' : dmin == null ? 'soon' : 'in ' + dmin + ' day' + (dmin === 1 ? '' : 's')}, as per the agreed payment terms.`) + table +
     p('We kindly request you to arrange the payment on or before the due date to ensure timely settlement.') + sign;
 }
-// What the next mail of a thread is: before the due date a follow-up, after it Reminder N.
+// What the next mail of a thread is. After the due date: Reminder N (payment). Invoice / acknowledgement threads, until the
+// customer acknowledges and while the due date is more than 7 days away: acknowledgement mail N (Follow-up 1–5, then Reminder 1, 2 …).
+// Otherwise a payment follow-up (the daily run sends it from 7 days before the due date).
 function nextKind(t, rows, today){
   if (!t) return null;
   const over = rows.some(e => e.due && e.due < today);
-  return over ? {kind:'rem', remN:(t.remCount != null ? t.remCount : Math.max(0, (t.count || 1) - 1)) + 1} : {kind:'fu', remN:0};
+  if (over) return {kind:'rem', remN:(t.remCount != null ? t.remCount : Math.max(0, (t.count || 1) - 1)) + 1};
+  const T = dnK(today), dd = rows.filter(e => e.due).map(e => dnK(e.due) - T), dmin = dd.length ? Math.min(...dd) : null;
+  if ((t.type === 'inv' || t.type === 'ack') && !t.ackAt && (dmin == null || dmin > 7)) return {kind:'ack', remN:(t.ackCount || 0) + 1};
+  return {kind:'fu', remN:0};
 }
+const dnK = s => { const [y, m, d] = String(s).slice(0, 10).split('-').map(Number); return Math.floor(Date.UTC(y, m - 1, d) / 864e5); };
+const ackLabel = n => n <= 5 ? 'Follow-up ' + n : 'Reminder ' + (n - 5);
