@@ -3276,7 +3276,9 @@ function hbars(items, act, cls = ''){
 }
 /* payments collected: Admin / Sub Admin see every area; managers their team; executives their own areas */
 function collItems(f, t){
-  const base = isTop() ? [...D.entries.values()] : scoped(), E = new Map(base.map(e => [e.id, e])), out = [];
+  // executives: every payment of their own areas (and invoices assigned to them), whoever follows it up
+  const u = me(), subs = new Set(u?.subs || []);
+  const base = isTop() ? [...D.entries.values()] : role() === 'Executive' ? [...D.entries.values()].filter(e => subs.has(e.sub) || e.assignedTo === S.me) : scoped(), E = new Map(base.map(e => [e.id, e])), out = [];
   base.forEach(e => { if (e.status === 'Paid' && e.paidOn && e.paidOn >= f && e.paidOn <= t) out.push({date:e.paidOn, sub:e.sub, party:e.party, ref:e.ref || '', amount:+e.amount || 0, kind:'Full', exec:uname(ownerOf(e))}); });
   D.payments.forEach(p => { const e = E.get(p.entryId); if (e && p.date && p.date >= f && p.date <= t) out.push({date:p.date, sub:e.sub, party:e.party, ref:e.ref || '', amount:+p.amount || 0, kind:'Part' + (p.mode ? ' · ' + p.mode : ''), exec:uname(ownerOf(e))}); });
   return out.sort((a, b) => b.date.localeCompare(a.date) || b.amount - a.amount);
@@ -3287,7 +3289,7 @@ function collCard(){
   const tile = x => `<button type="button" class="ctile ${k === x ? 'on' : ''}" data-act="dcol" data-k="${x}" aria-pressed="${k === x}"><span>${L[x]}</span><b>${money(sum(R[x]))}</b><small>${R[x].length} payment${R[x].length === 1 ? '' : 's'}</small></button>`;
   const list = k ? R[k] : [], det = !k ? '' : `<div style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><b>${L[k]} · ${money(sum(list))}</b>${XB('xColl')}</div>
     <div class="tw" style="margin-top:8px"><table><thead><tr><th>Received on</th><th>Area</th><th>Party Name</th><th>Ref No</th><th>Executive</th><th>Type</th><th class="r">Amount</th></tr></thead><tbody>${list.map(r => `<tr><td>${fmtD(r.date)}</td><td>${esc(r.sub)}</td><td class="wrap">${esc(r.party)}</td><td class="mono">${esc(r.ref || '—')}</td><td>${esc(r.exec || '—')}</td><td>${esc(r.kind)}</td><td class="r num">${money(r.amount)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No payments collected in this period.</td></tr>'}</tbody></table></div></div>`;
-  return `<div class="card" style="margin-top:14px"><h2 style="margin:0 0 10px">Payment collection <span class="mut" style="font-weight:500;font-size:13px">${isTop() ? 'All areas' : role() === 'Manager' ? 'Your team' : 'Your areas'}</span></h2><div class="ctiles">${tile('y')}${tile('t')}${tile('m')}</div>${det}</div>`;
+  return `<div class="card" style="margin-top:14px"><h2 style="margin:0 0 10px">Payment collection <span class="mut" style="font-weight:500;font-size:13px">${isTop() ? 'All areas' : role() === 'Manager' ? 'Your team' : 'Your areas' + (me()?.subs?.length ? ' · ' + esc(me().subs.join(' / ')) : '')}</span></h2><div class="ctiles">${tile('y')}${tile('t')}${tile('m')}</div>${det}</div>`;
 }
 function viewDashboard(){
   const rows = active(dScoped()), total = sum(rows);
