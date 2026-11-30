@@ -307,7 +307,7 @@ function save(){if(ME&&ME.sub&&!ME.canEdit)return;PAY.forEach(function(r){var on
  snapAll();
  if(!t.length)return;
  BUSY++;
- Promise.all(t).then(function(rs){BUSY--;var er=rs.filter(function(x){return x&&x.error})[0];if(er)dbErr(er.error);else loadAll(true)}).catch(function(e){BUSY--;dbErr(e)});
+ return Promise.all(t).then(function(rs){BUSY--;var er=rs.filter(function(x){return x&&x.error})[0];if(er)dbErr(er.error);else loadAll(true)}).catch(function(e){BUSY--;dbErr(e)});
 }
 function typing(){var a=document.activeElement;return !!(a&&a.closest&&a.closest('#view')&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))||!!document.getElementById('errm')||!!document.querySelector('.dbox')}
 async function loadAll(force){
@@ -980,7 +980,7 @@ function fdate(d){var m=/(\d\d)\/(\d\d)\/(\d{4})/.exec(d||'');return m?m[1]+'-'+
 window.advText=function(a){return ['Amount: '+(+a.amt).toFixed(2),'Beneficiary Name: '+a.ben,"Sender's Name: "+a.snd,'Transaction Date: '+fdate(a.dt),'Transaction Reference No.: '+a.ref,'Remarks: '+a.rem,'Transaction Status: '+a.st].join('\n')};
 function parseTxt(t){t=t.replace(/\s+/g,' ');var g=function(re){var m=re.exec(t);return m?m[1].trim():''};
  var amt=g(/Amount:\s*INR\s*\|?\s*([\d,]+(?:\.\d+)?)/i).replace(/,/g,'');if(!amt)return null;
- return {amt:+amt,ben:g(/To Account Name:\s*(.*?)\s*From Account:/i),snd:g(/From Account:\s*(.*?)\s*Amount:/i),dt:g(/Payment Date\s*\(dd\/MM\/yyyy\):\s*(\d\d\/\d\d\/\d{4})/i),ref:g(/Reference ID:\s*([A-Za-z0-9]+)/i),rem:g(/Remarks:\s*(.*?)\s*Manual Release/i),st:g(/Transaction Status:\s*([A-Za-z]+)/i)}}
+ return {amt:+amt,ben:g(/To Account Name:\s*(.*?)\s*From Account:/i),snd:g(/From Account:\s*(.*?)\s*Amount:/i),dt:g(/Payment Date\s*\(dd\/MM\/yyyy\):\s*(\d\d\/\d\d\/\d{4})/i),ref:g(/Reference ID:\s*([A-Za-z0-9]+)/i),rem:g(/Remarks:\s*(.*?)\s*(?:Network:|Manual Release)/i),st:g(/Transaction Status:\s*([A-Za-z]+)/i)}}
 async function readPdf(buf){await lib(PDFJ);var P=window.pdfjsLib;P.GlobalWorkerOptions.workerSrc=PDFW;var doc=await P.getDocument({data:buf}).promise,t='';for(var i=1;i<=doc.numPages;i++){var pg=await doc.getPage(i),c=await pg.getTextContent();t+=' '+c.items.map(function(x){return x.str}).join(' ')}return parseTxt(t)}
 function norm(x){return String(x||'').toUpperCase().replace(/\b(PVT|PRIVATE|LTD|LIMITED|LLP|INC|CO)\b/g,' ').replace(/[^A-Z0-9]/g,'')}
 function nameScore(a,b){a=norm(a);b=norm(b);if(!a||!b)return 0;if(a.indexOf(b)>=0||b.indexOf(a)>=0)return 1;var n=Math.min(a.length,b.length),k=0;while(k<n&&a[k]===b[k])k++;return k>=5?Math.min(1,k/Math.min(a.length,b.length)+.2):0}
@@ -995,21 +995,25 @@ function match(a){
  var best=function(list){var b=null,bs=0;list.forEach(function(r){var s=test(r);if(s>bs){bs=s;b=r}});return b?{r:b,s:bs}:null};
  var open=best(cand(function(r){return r[16]==='Request Sent'&&r[13]!=='Paid'}));if(open)return {r:open.r,mode:'pay',name:open.s>=10?open.s-10:open.s-5};
  var done=best(cand(function(r){return r[13]==='Paid'&&!r[23]}));if(done)return {r:done.r,mode:'attach',name:done.s>=10?done.s-10:done.s-5};return null}
+function b64(buf){var u=new Uint8Array(buf),s='',k=0;for(;k<u.length;k+=32768)s+=String.fromCharCode.apply(null,u.subarray(k,k+32768));return btoa(s)}
+/* one payment advice mail per request that just became Paid (from accounts@, To requester, CC manager + Bala, Sam, Shanmugam) */
+async function advMail(L,P){var res={};for(var r of L){var x=P[r[0]];try{var q=await SB.functions.invoke('advice-mail',{body:{id:r[0],pdf:x?b64(x.buf):'',filename:x?x.f:''}});var d=q.data||{};if(q.error&&!d.error){try{d=await q.error.context.json()}catch(_){d={error:q.error.message}}}res[r[0]]=d.ok?(d.already?'mail already sent':'mail sent to '+(d.to||'requester')):'mail not sent: '+(d.error||'unknown error')}catch(e){res[r[0]]='mail not sent: '+e.message}}return res}
 window.advRun=async function(files,log){var out=[];var items=[];
  for(var f of files){var nm=f.name;try{var buf=await f.arrayBuffer();
   if(/\.zip$/i.test(nm)){await lib(JSZ);var z=await window.JSZip.loadAsync(buf);var ents=Object.keys(z.files).filter(function(k){return /\.pdf$/i.test(k)&&!z.files[k].dir});if(!ents.length)out.push({f:nm,ok:false,msg:'No PDF files found in this zip.'});for(var k of ents){items.push({f:k.split('/').pop(),buf:await z.files[k].async('arraybuffer')})}}
   else if(/\.pdf$/i.test(nm))items.push({f:nm,buf:buf});else out.push({f:nm,ok:false,msg:'Not a zip or PDF file.'})}catch(e){out.push({f:nm,ok:false,msg:'Could not open: '+e.message})}}
- var used={},paidNow=[];PAY.forEach(function(r){if(r[23])used[key(r[23])]=r[0]});
+ var used={},paidNow=[],PDFS={};PAY.forEach(function(r){if(r[23])used[key(r[23])]=r[0]});
  for(var it of items){if(log)log('Reading '+it.f+' ...');var a=null;try{a=await readPdf(it.buf)}catch(e){out.push({f:it.f,ok:false,msg:'Could not read the PDF: '+e.message});continue}
   if(!a){out.push({f:it.f,ok:false,msg:'This does not look like a payment advice.'});continue}
   var base={f:it.f,to:a.ben,amt:a.amt,rem:a.rem};
   if(!/success/i.test(a.st)){out.push(Object.assign(base,{ok:false,msg:'Transaction status is "'+a.st+'", not Success.'}));continue}
   var k=key(a);if(used[k]){out.push(Object.assign(base,{ok:false,msg:'Already imported for '+used[k]+'.'}));continue}
   var m=match(a);if(!m){out.push(Object.assign(base,{ok:false,msg:'No request matched (PO number "'+a.rem+'" and amount ₹'+n2(a.amt)+' must both match a request).'}));continue}
-  var r=m.r;if(m.mode==='pay'){r[13]='Paid';r[17]=Date.now();poApply(r,1);paidNow.push(r)}r[23]=a;used[k]=r[0];
+  var r=m.r;if(m.mode==='pay'){r[13]='Paid';r[17]=Date.now();poApply(r,1);paidNow.push(r);PDFS[r[0]]={buf:it.buf,f:it.f}}r[23]=a;used[k]=r[0];
   out.push(Object.assign(base,{ok:true,id:r[0],msg:(m.mode==='pay'?'Marked Paid':'Already Paid – advice attached')+(m.name<.5?' (supplier name differs: '+r[5]+')':'')}))}
- if(out.some(function(o){return o.ok}))save();
+ if(out.some(function(o){return o.ok}))await save();
  if(paidNow.length){var sent=await advChat(paidNow);out.forEach(function(o){var x=sent[o.id];if(x)o.msg+=' · '+x})}
+ if(paidNow.length){if(log)log('Sending payment advice mails ...');var ml=await advMail(paidNow,PDFS);out.forEach(function(o){var x=ml[o.id];if(x)o.msg+=' · '+x})}
  return out};
 /* each request that just became Paid: its payment advice goes to the requester's chat (the Chat box in the portal) */
 async function advChat(L){var res={};for(var r of L){var to=r[21];if(!to){res[r[0]]='no requester to send the advice to';continue}if(to===ME.id){res[r[0]]='advice not sent to chat (your own request)';continue}
@@ -1021,7 +1025,7 @@ window.advChat=advChat;
 function showRes(out){var ok=out.filter(function(o){return o.ok}).length;var rows=out.map(function(o){return '<tr><td>'+(o.ok?'✅':'❌')+'</td><td style="text-align:left">'+esc(o.f)+'</td><td>'+esc(o.to||'')+'</td><td>'+(o.amt!=null?'₹'+n2(o.amt):'')+'</td><td style="text-align:left">'+(o.ok?'<b>'+esc(o.id)+'</b> – ':'')+esc(o.msg)+'</td></tr>'}).join('');
  var d=dlg('<h2>Payment advice result</h2><p><b>'+ok+'</b> of '+out.length+' matched and updated.</p><div style="max-height:55vh;overflow:auto"><table class="t" style="width:100%;font-size:13px"><thead><tr><th></th><th>File</th><th>Paid to</th><th>Amount</th><th>Result</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="row"><button class="btn" type="submit">Close</button></div>');d.firstChild.onsubmit=function(e){e.preventDefault();d.remove()}}
 document.addEventListener('click',function(e){var t=e.target;
- if(t&&t.id==='advimp'){var d=dlg('<h2>Import Payment Advice</h2><p>Select one or more payment advice <b>zip</b> files (or PDFs). Each PDF is read and matched with a pending request by <b>PO number + amount</b> (supplier name is checked loosely). Matched requests become <b>Paid</b> automatically.</p><input type="file" id="advf" accept=".zip,.pdf" multiple style="width:100%;margin:8px 0"><div class="derr" id="derr" role="alert"></div><div class="row"><button class="btn" type="submit">Upload &amp; Match</button><button class="btn sec" type="button" id="dno">Cancel</button></div>'),f=d.firstChild;d.querySelector('#dno').onclick=function(){d.remove()};
+ if(t&&t.id==='advimp'){var d=dlg('<h2>Import Payment Advice</h2><p>Select one or more payment advice <b>zip</b> files (or PDFs). Each PDF is read and matched with a pending request by <b>PO number + amount</b> (supplier name is checked loosely). Matched requests become <b>Paid</b> automatically, and each one gets its own <b>payment advice mail</b> from accounts@ (To the requester, CC their manager, Bala, Sam and Shanmugam) with its advice PDF attached.</p><input type="file" id="advf" accept=".zip,.pdf" multiple style="width:100%;margin:8px 0"><div class="derr" id="derr" role="alert"></div><div class="row"><button class="btn" type="submit">Upload &amp; Match</button><button class="btn sec" type="button" id="dno">Cancel</button></div>'),f=d.firstChild;d.querySelector('#dno').onclick=function(){d.remove()};
   f.onsubmit=async function(ev){ev.preventDefault();var fl=d.querySelector('#advf').files,er=d.querySelector('#derr');if(!fl.length){er.textContent='Choose at least one zip file.';return}var b=f.querySelector('button[type=submit]');b.disabled=true;b.textContent='Working...';try{var out=await advRun(fl,function(m){er.textContent=m});d.remove();render(CUR);showRes(out)}catch(x){er.textContent='Failed: '+x.message;b.disabled=false;b.textContent='Upload & Match'}};return}
  var a=t&&t.closest&&t.closest('[data-adv]');if(a){var r=PAY[+a.dataset.adv];if(!r||!r[23])return;var tx=advText(r[23]);var d2=dlg('<h2>Payment Advice – '+esc(r[0])+'</h2><pre id="advtxt" style="text-align:left;white-space:pre-wrap;background:#f6f7fb;border-radius:10px;padding:14px;font-size:15px;line-height:1.7;margin:8px 0">'+esc(tx)+'</pre><div class="row"><button class="btn" type="button" id="advcp">Copy Text</button><button class="btn sec" type="submit">Close</button></div>');d2.firstChild.onsubmit=function(ev){ev.preventDefault();d2.remove()};
   d2.querySelector('#advcp').onclick=function(){var b=this,done=function(){b.textContent='Copied ✓';setTimeout(function(){b.textContent='Copy Text'},1800)};function fb(){var ta=document.createElement('textarea');ta.value=tx;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');done()}catch(x){}ta.remove()}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(tx).then(done,fb)}else fb()}}});

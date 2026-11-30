@@ -1,0 +1,72 @@
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import nodemailer from 'npm:nodemailer@6.9.14';
+
+// Payment advice mail: one mail per Paid payment request, sent from accounts@ when the admin imports the payment advice.
+// To = requester, CC = requester's manager + fixed CC list. The advice PDF goes as the attachment.
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json' } });
+const E = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+const ok = (x: unknown) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(x || '').trim());
+
+const FROM = Deno.env.get('ACCOUNTS_MAIL_USER') || 'accounts@expertcorporatesolutions.com';
+const PASS = (Deno.env.get('ACCOUNTS_APP_PASSWORD') || '').replace(/\s+/g, '');
+const FIXED_CC = ['bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com', 'shanmugam@expertcorporatesolutions.com'];
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const fdate = (d: string) => { const m = /(\d\d)\/(\d\d)\/(\d{4})/.exec(d || ''); return m ? m[1] + '-' + MON[+m[2] - 1] + '-' + m[3] : (d || ''); };
+const n2 = (n: number) => (+n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const url = Deno.env.get('SUPABASE_URL')!;
+const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+const getDoc = async (col: string, id: string) => (await admin.from('docs').select('data').eq('col', col).eq('id', id).maybeSingle()).data?.data ?? null;
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  try {
+    const caller = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } } });
+    const { data: { user } } = await caller.auth.getUser();
+    if (!user) return json({ error: 'Not signed in' }, 401);
+    const me = await getDoc('users', user.id);
+    if (!me || me.active === false || me.prRole !== 'admin') return json({ error: 'Only the payment admin can send payment advice mails' }, 403);
+    const body = await req.json();
+    if (body.action === 'status') return json({ ready: !!PASS, from: FROM });
+    if (!PASS) return json({ error: 'mail not set up (add ACCOUNTS_APP_PASSWORD in Supabase)' }, 400);
+
+    const id = String(body.id || '');
+    const { data: r } = await admin.from('pr_payments').select('*').eq('id', id).maybeSingle();
+    if (!r) return json({ error: 'request not found' }, 404);
+    if (r.status !== 'Paid' || !r.advice) return json({ error: 'request is not Paid with an advice' }, 400);
+    const sentKey = id + '_' + String(r.advice.ref || '');
+    if (await getDoc('advmail', sentKey)) return json({ ok: true, already: true });
+
+    const u = r.requester_id ? await getDoc('users', r.requester_id) : null;
+    const to = u && ok(u.email) ? String(u.email).trim() : '';
+    if (!to) return json({ error: 'requester has no mail ID' }, 400);
+    const m = u?.prManagerId ? await getDoc('users', u.prManagerId) : null;
+    const cc = [...new Map([...(m && ok(m.email) ? [String(m.email).trim()] : []), ...FIXED_CC]
+      .filter((x) => x.toLowerCase() !== to.toLowerCase()).map((x) => [x.toLowerCase(), x])).values()];
+
+    const a = r.advice, ben = a.ben || r.supplier || '';
+    const lines: [string, string][] = [['Amount', n2(a.amt)], ['Beneficiary Name', ben], ["Sender's Name", a.snd || ''], ['Transaction Date', fdate(a.dt)],
+      ['Transaction Reference No.', a.ref || ''], ['Remarks', a.rem || ''], ['Transaction Status', a.st || '']];
+    const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
+    const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p(`Dear ${E(u.name || r.req_name || 'Sir/Madam')},`) +
+      p(`The payment for your request <b>${E(id)}</b> has been released.`) +
+      p(lines.map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
+      (body.pdf ? p('The payment advice is attached.') : '') +
+      `<p style="margin:0">Regards,<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
+    const subject = `Payment Done – ${id} – ${ben} – ₹${n2(a.amt)}`;
+    const files = body.pdf ? [{ filename: String(body.filename || ('Payment Advice ' + id + '.pdf')).slice(0, 150), content: String(body.pdf), encoding: 'base64', contentType: 'application/pdf' }] : [];
+    if (files.length && files[0].content.length * 0.75 > 10 * 1024 * 1024) return json({ error: 'advice PDF too big' }, 400);
+
+    const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: FROM, pass: PASS } });
+    await tr.sendMail({ from: { name: 'Accounts Department - Expert Corporate Solutions', address: FROM }, to: [to], cc, subject, html, attachments: files });
+    await admin.from('docs').upsert({ col: 'advmail', id: sentKey, data: { id, at: new Date().toISOString(), by: user.id, to, cc, subject, pdf: !!files.length } });
+    return json({ ok: true, to, cc });
+  } catch (e) {
+    return json({ error: String((e as Error).message ?? e) }, 500);
+  }
+});
