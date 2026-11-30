@@ -2847,9 +2847,12 @@ document.addEventListener('keydown', ev => {
    Sundry Creditors → also added to the Supplier List, Sundry Debtors → also added to the Customer List.
    Amounts: Dr is +, Cr is − (Tally XML writes Dr as −). Statement: opening + Purchase Invoices (Cr) / Sales Invoices (Dr). */
 const LED_KIND = {sup:'Supplier', cust:'Customer', oth:'Other'};
-// Ledgers page (ledger list + statement with all vouchers): Admin, Bala, Anbu and the managers only
-const LEDGER_IDS = ['f52adf78-9847-404e-a5c6-49d91e6f886d', '1a526353-236f-4bfe-9312-4f6e7cfc015a'];
+// Ledgers page (ledger list + statement with all vouchers): Admin, Bala, Anbu, Sam and the managers only.
+// Changing ledgers (Tally ledger import, opening balances): Admin and Anbu only; the others only see them.
+const LED_ANBU = '1a526353-236f-4bfe-9312-4f6e7cfc015a';
+const LEDGER_IDS = ['f52adf78-9847-404e-a5c6-49d91e6f886d', LED_ANBU, '0f0d4950-b35c-4dea-8f00-4fd19535c57d'];
 const canLedger = () => isAdm() || role() === 'Manager' || LEDGER_IDS.includes(S.me);
+const canLedEdit = () => isAdm() || S.me === LED_ANBU;
 const pkc = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const ledId = (co, name) => 'L' + co + '_' + pkc(name).slice(0, 100);
 const drcr = v => { v = r2(+v || 0); return v ? `${inr(Math.abs(v))} ${v > 0 ? 'Dr' : 'Cr'}` : '—'; };
@@ -2878,6 +2881,7 @@ function tallyLedgers(text){
 }
 async function ledXmlFile(t){
   const file = t.files[0]; if (!file) return; t.value = '';
+  if (!canLedEdit()){ toast('Only the Admin and Anbu can import or change ledgers.'); return; }
   let R; try { R = tallyLedgers(await xmlText(file)); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
   if (!R.list.length){ toast('No ledger found in this XML. In Tally: Gateway → Display → List of Accounts → Alt+E → XML (Data Interchange).'); return; }
   const co = curCo(), cname = COS[co].name;
@@ -2920,10 +2924,10 @@ function viewLedgers(){
   const list = all.filter(x => (!kd || x.kind === kd) && (!q || [x.name, x.group, x.gstin, x.addr1, x.addr2, x.addr3].join(' ').toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name));
   const P = pg(list, 'ledlist', 50), tot = list.reduce((a, x) => a + (+x.opening || 0), 0);
   const R = F.ledRes, note = R ? `<div class="note ${R.bad ? '' : 'good'}" style="margin-bottom:10px">${esc(R.msg)}</div>` : '';
-  const imp = isTop() ? `<label class="btn pri" for="led_xml" style="cursor:pointer">📄 Import Tally ledgers (XML)</label><input id="led_xml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : '';
+  const imp = canLedEdit() ? `<label class="btn pri" for="led_xml" style="cursor:pointer">📄 Import Tally ledgers (XML)</label><input id="led_xml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : '';
   const body = P.items.map(x => `<tr class="clk" data-act="ledOpen" data-id="${esc(x.id)}" tabindex="0"><td class="wrap"><b>${esc(x.name)}</b>${x.gstin ? `<div class="mut mono" style="font-size:12px">${esc(x.gstin)}</div>` : ''}</td><td class="wrap">${esc(x.group || '')}</td><td>${LED_KIND[x.kind] || ''}</td><td class="r num">${drcr(x.opening)}</td><td class="r num">${drcr(ledClosing(x))}</td></tr>`).join('');
   return `<div class="head"><div><h1>Ledgers</h1><p class="sub">${COS[co].name} · ${all.length} ledgers · click one to see its statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${imp}${XB('xLedgers')}</div></div>
-  ${note}${isTop() && !all.length ? `<div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 6px">Import the ${COS[co].name} ledgers from Tally</h2><p class="mut" style="margin:0">Open the ${COS[co].name} company in Tally → Gateway → Display → List of Accounts → Alt+E (Export) → Format: XML (Data Interchange) → Export. Then press "Import Tally ledgers (XML)" here. Name, group, GST number, address and opening balance come in. Sundry Creditors are also added to the Supplier List, Sundry Debtors to the Customer List. Importing again updates the opening balances.</p></div>` : ''}
+  ${note}${canLedEdit() && !all.length ? `<div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 6px">Import the ${COS[co].name} ledgers from Tally</h2><p class="mut" style="margin:0">Open the ${COS[co].name} company in Tally → Gateway → Display → List of Accounts → Alt+E (Export) → Format: XML (Data Interchange) → Export. Then press "Import Tally ledgers (XML)" here. Name, group, GST number, address and opening balance come in. Sundry Creditors are also added to the Supplier List, Sundry Debtors to the Customer List. Importing again updates the opening balances.</p></div>` : ''}
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="ledq" data-f="ledq" type="search" placeholder="Ledger, group, GST, address" value="${esc(F.ledq || '')}" autocomplete="off"></label>
    <label class="sf"><span>Type</span><select data-f="ledk"><option value="">All</option>${Object.entries(LED_KIND).map(([k, v]) => `<option value="${k}" ${kd === k ? 'selected' : ''}>${v}s</option>`).join('')}</select></label></div>
   <div class="tw"><table><thead><tr><th>Ledger</th><th>Group</th><th>Type</th><th class="r">Opening (1-Apr)</th><th class="r">Closing</th></tr></thead><tbody>${body || `<tr><td colspan="5" class="empty">${all.length ? 'No ledger matches.' : 'No ledgers yet.'}</td></tr>`}</tbody>
