@@ -3595,19 +3595,19 @@ function viewDlvSO(){
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="dsq" data-f="dsq" type="search" placeholder="SO no, customer, ENQ, product" value="${esc(F.dsq || '')}" autocomplete="off"></label>${execsIn.length > 1 ? `<label class="sf"><span>Executive</span><select data-f="dsx"><option value="">All</option>${execsIn.map(id => `<option value="${esc(id)}" ${ex === id ? 'selected' : ''}>${esc(uname(id) || id)}</option>`).join('')}</select></label>` : ''}</div>
   <div class="tw"><table><thead><tr><th>SO Date</th><th>SO No</th><th>Customer</th><th>ENQ</th><th>Executive</th><th class="r">Products</th><th class="r">SO Value</th><th class="r">Balance to deliver</th><th></th></tr></thead><tbody>${body || `<tr><td colspan="9" class="empty">No pending sales orders. ${D.mat_so.size ? '' : 'Sales orders made in Sales → Sales Order show here.'}</td></tr>`}</tbody></table></div>${P.html}`;
 }
-function dlvBlankDoc(){ return {no:dlvNo(), date:TODAY, dlvDate:'', so:'', soNo:'', enq:'', party:'', addr1:'', addr2:'', addr3:'', gstin:'', shipSame:true, shipName:'', ship1:'', ship2:'', ship3:'', lines:[{name:'', enq:'', qty:'', unit:'', rate:''}], rcvName:'', rcvMob:'', invMail:'', remarks:''}; }
+function dlvBlankDoc(){ return {no:dlvNo(), date:TODAY, dlvDate:'', so:'', soNo:'', enq:'', party:'', addr1:'', addr2:'', addr3:'', gstin:'', shipSame:false, shipName:'', ship1:'', ship2:'', ship3:'', lines:[{name:'', enq:'', qty:'', unit:'', rate:''}], rcvName:'', rcvMob:'', invMail:'', remarks:''}; }
 function dlvSumHTML(d){ const L = (d.lines || []).filter(l => String(l.name || '').trim()), q = L.reduce((a, l) => a + (+l.qty || 0), 0), v = L.reduce((a, l) => a + (+l.qty || 0) * (+l.rate || 0), 0);
   return `<table class="msum"><tbody><tr><td>Products</td><td class="r num">${L.filter(l => +l.qty > 0).length}</td></tr><tr><td>Total quantity</td><td class="r num">${r2(q)}</td></tr><tr class="mtot"><td>Value to deliver</td><td class="r num">${inr(r2(v))}</td></tr></tbody></table><p class="mut" style="margin:4px 0 0">Value = quantity × SO rate. Stock does not change here; the DC is made separately.</p>`; }
 function viewDlvNew(){
   const d = F.dlv; if (!d) { F.dlv = dlvBlankDoc(); return viewDlvNew(); }
   const so = d.so ? D.mat_so.get(d.so) : null, fx = !!so;
-  const inp = (k, ph, o = {}) => `<input class="mdi" id="dl_${k}" data-dl="${k}" value="${esc(d[k] ?? '')}" ${o.type ? `type="${o.type}"` : ''} ${o.ro ? 'disabled' : ''} ${o.tel ? 'inputmode="numeric" maxlength="10"' : ''} ${ph ? `placeholder="${esc(ph)}"` : ''} autocomplete="off">`;
+  const inp = (k, ph, o = {}) => `<input class="mdi" id="dl_${k}" data-dl="${k}" value="${esc(d[k] ?? '')}" ${o.type ? `type="${o.type}"` : ''} ${o.ro ? 'disabled' : ''} ${o.tel ? 'inputmode="numeric" maxlength="10"' : ''} ${o.mob ? 'inputmode="tel"' : ''} ${ph ? `placeholder="${esc(ph)}"` : ''} autocomplete="off">`;
   const ro = v => `<input class="mdi" value="${esc(v || '')}" disabled>`;
   const rows = (d.lines || []).map((l, i) => { const li = (k, o = {}) => `<input class="mdi" data-dll="${i}" data-k="${k}" value="${esc(l[k] ?? '')}" ${o.num ? 'inputmode="decimal"' : ''} aria-label="${esc(o.al || k)}" autocomplete="off" ${o.ro ? 'disabled' : ''}>`;
     return `<tr><td>${fx ? `<b>${esc(l.name)}</b>` : li('name', {al:'Product'})}</td><td>${fx ? esc(l.enq || '—') : li('enq', {al:'ENQ'})}</td><td>${fx ? esc(l.unit || '') : li('unit', {al:'Unit'})}</td>
       ${fx ? `<td class="num">${l.ord}</td><td class="num">${l.bal}</td>` : ''}<td>${li('qty', {num:1, al:'Qty to deliver for ' + (l.name || 'line ' + (i + 1))})}</td><td class="num">${fx ? inr(l.rate || 0) : li('rate', {num:1, al:'Rate'})}</td>
       <td>${fx ? '' : `<button class="btn sm" data-act="dlvDelLine" data-i="${i}" aria-label="Remove line">✕</button>`}</td></tr>`; }).join('');
-  const shipBoxH = d.shipSame !== false ? '' : `<div class="igrid" style="margin-top:6px"><label class="f">Ship to name *${inp('shipName', 'Company / site name')}</label><label class="f">Address line 1 *${inp('ship1')}</label><label class="f">Address line 2${inp('ship2')}</label><label class="f">Address line 3${inp('ship3')}</label></div>`;
+  const shipBoxH = d.shipSame !== false ? '<p class="mut" style="margin:4px 0 0;font-size:12px">Delivered to the bill-to address above. Tick Delivery address to type a different one.</p>' : `<div class="igrid" style="margin-top:6px"><label class="f">Name *${inp('shipName', 'Company / site name')}</label><label class="f">Address line 1 *${inp('ship1')}</label><label class="f">Address line 2${inp('ship2')}</label><label class="f">Address line 3${inp('ship3')}</label></div>`;
   return `<div class="head"><div><h1>Delivery Request</h1><p class="sub">${fx ? 'Against ' + esc(so.no) + ' · check the details and the quantity, then send' : 'Without SO · type the customer and the products'}</p></div></div>
   <div class="card" id="mform"><h2 style="margin:0 0 8px">New Delivery Request <span class="mut" style="font-weight:500;font-size:14px">${esc(d.no)}</span></h2>
     <div class="igrid">
@@ -3620,10 +3620,11 @@ function viewDlvNew(){
     </div>
     <div class="nibox" style="margin-top:10px;background:#f8fafc;border-color:#cbd5e1"><b>${esc(d.party || 'Customer')}</b> <span class="mut">· bill to${d.gstin ? ' · ' + esc(d.gstin) : ''}</span>
       <div class="igrid" style="margin-top:6px"><label class="f">Address line 1${inp('addr1')}</label><label class="f">Address line 2${inp('addr2')}</label><label class="f">Address line 3${inp('addr3')}</label><label class="f">GST number${inp('gstin', '33ABCDE1234F1Z5')}</label></div>
-      <label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-weight:700"><input type="checkbox" data-dl="shipSame" ${d.shipSame !== false ? 'checked' : ''}> Deliver to the same address</label>${shipBoxH}
+      <label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-weight:700"><input type="checkbox" data-dl="shipSame" ${d.shipSame === false ? 'checked' : ''}> Delivery address</label>${shipBoxH}
     </div>
     <div class="nibox" style="margin-top:10px"><b>Receiver and invoice contact</b>
-      <div class="igrid" style="margin-top:6px"><label class="f">Receiver name *${inp('rcvName')}</label><label class="f">Receiver mobile *${inp('rcvMob', '10 digits', {tel:1})}</label><label class="f">Invoice mail ID *${inp('invMail', 'name@company.com', {type:'email'})}</label><label class="f">Remarks${inp('remarks', 'Anything the delivery team should know')}</label></div>
+      <div class="igrid" style="margin-top:6px"><label class="f">Receiver name *${inp('rcvName')}</label><label class="f">Receiver mobile *${inp('rcvMob', '9876543210, 9123456780', {mob:1})}</label><label class="f">Invoice mail ID *${inp('invMail', 'a@company.com, b@company.com')}</label><label class="f">Remarks${inp('remarks', 'Anything the delivery team should know')}</label></div>
+      <p class="mut" style="margin:4px 0 0;font-size:12px">More than one mobile number or mail ID: put a comma between them (up to 5 each).</p>
     </div>
     <div class="tw" style="margin-top:10px"><table class="mtab"><thead><tr><th>Product *</th><th>ENQ</th><th>Unit</th>${fx ? '<th>SO qty</th><th>Balance</th>' : ''}<th>Qty to deliver *</th><th>Rate</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
     <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;margin-top:8px">${fx ? '<span class="mut">Put 0 for a product you do not want to send now.</span>' : '<button class="btn" data-act="dlvAddLine">+ Add product</button>'}<div id="dlv_sum" style="margin-left:auto;min-width:280px">${dlvSumHTML(d)}</div></div>
@@ -3660,7 +3661,7 @@ function viewDlvOne(d){
   setTimeout(() => dlvFilesDraw(d.id), 0);
   return `<div class="head"><div><h1>${esc(d.no)} ${dlvPill(d.status)}</h1><p class="sub">${esc(d.party)}${d.soNo ? ' · ' + esc(d.soNo) : ''} · requested by ${esc(uname(d.by) || '—')} on ${fmtD(d.date)}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${canCancel ? '<button class="btn dng" data-act="dlvCancelReq" data-id="dlvc">Cancel request</button>' : ''}<button class="btn" data-act="dlvClose">← Back</button></div></div>
   <div class="grid g2">
-    <div class="card"><h2 style="margin:0 0 8px">Request</h2><div class="grid g2" style="gap:8px">${rw('Delivery date', `<b${dlvLate(d) ? ' style="color:#c0392b"' : ''}>${fmtD(d.dlvDate)}</b>`)}${rw('ENQ', esc(d.enq || '—'))}${rw('Receiver', esc(d.rcvName))}${rw('Receiver mobile', `<a href="tel:${esc(d.rcvMob)}">${esc(d.rcvMob)}</a>`)}${rw('Invoice mail ID', `<a href="mailto:${esc(d.invMail)}">${esc(d.invMail)}</a>`)}${rw('Remarks', esc(d.remarks))}</div>
+    <div class="card"><h2 style="margin:0 0 8px">Request</h2><div class="grid g2" style="gap:8px">${rw('Delivery date', `<b${dlvLate(d) ? ' style="color:#c0392b"' : ''}>${fmtD(d.dlvDate)}</b>`)}${rw('ENQ', esc(d.enq || '—'))}${rw('Receiver', esc(d.rcvName))}${rw('Receiver mobile', dlvSplit(d.rcvMob).map(x => `<a href="tel:${esc(x)}">${esc(x)}</a>`).join(', '))}${rw('Invoice mail ID', dlvSplit(d.invMail).map(x => `<a href="mailto:${esc(x)}">${esc(x)}</a>`).join(', '))}${rw('Remarks', esc(d.remarks))}</div>
       <div class="grid g2" style="gap:8px;margin-top:8px">${rw('Bill to', esc(d.billTo || '').replace(/\n/g, '<br>'))}${rw('Ship to / location', esc(d.ship || '').replace(/\n/g, '<br>'))}</div>
       <div class="tw" style="margin-top:10px"><table><thead><tr><th>Product</th><th>ENQ</th><th class="r">Qty</th><th>Unit</th></tr></thead><tbody>${(d.lines || []).map(l => `<tr><td class="wrap">${esc(l.name)}</td><td>${esc(l.enq || '—')}</td><td class="r num">${l.qty}</td><td>${esc(l.unit || '')}</td></tr>`).join('')}</tbody></table></div></div>
     <div class="card"><h2 style="margin:0 0 8px">Dispatch</h2>${disp}
@@ -3690,12 +3691,13 @@ async function dlvFilesDraw(id){
       if (q.error) skip.push(f.name + ' (' + q.error.message + ')'); else if (isP) p2++; else i2++; }
     if (skip.length) toast('Not added: ' + skip.join('; ')); dlvFilesDraw(id); };
 }
+const dlvSplit = v => String(v || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
 const dlvMob = v => /^[6-9]\d{9}$/.test(String(v || '').replace(/\D/g, '').slice(-10)) && String(v || '').replace(/\D/g, '').length >= 10;
 const DLVACT = {
   dlvFromSO:t => { const so = D.mat_so.get(t.dataset.id); if (!so) return; const b = dlvBooked(so.id), ca = custAddr(so.party) || {}, tm = partyTeam(so.party);
     const lines = (so.lines || []).map((l, i) => ({li:i, name:l.name, enq:l.enq || enqOf(l.name) || String(so.enq || '').split(/[,\s]+/)[0] || '', unit:l.unit || '', item:l.item || '', rate:+l.rate || 0, ord:+l.qty || 0, bal:r2((+l.qty || 0) - (b[i] || 0)), qty:r2(Math.max(0, (+l.qty || 0) - (b[i] || 0)))})).filter(l => l.bal > 0);
     const addr = {addr1:so.addr1 || ca.addr1 || '', addr2:so.addr2 || ca.addr2 || '', addr3:so.addr3 || ca.addr3 || '', gstin:so.gstin || ca.gstin || ''};
-    const sh = so.ship && so.ship.same === false ? {shipSame:false, shipName:so.ship.name || '', ship1:so.ship.addr1 || '', ship2:so.ship.addr2 || '', ship3:so.ship.addr3 || ''} : {shipSame:true};
+    const sh = so.ship && so.ship.same === false && (so.ship.name || so.ship.addr1) ? {shipSame:false, shipName:so.ship.name || so.party, ship1:so.ship.addr1 || '', ship2:so.ship.addr2 || '', ship3:so.ship.addr3 || ''} : {shipSame:false, shipName:so.party, ship1:addr.addr1, ship2:addr.addr2, ship3:addr.addr3};
     const last = [...D.dlv.values()].filter(d => normName(d.party) === normName(so.party)).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] || {};
     F.dlv = {...dlvBlankDoc(), so:so.id, soNo:so.no, enq:so.enq || '', party:so.party, ...addr, ...sh, exec:soOwner(so) || tm.exec || '', mgr:tm.mgr || '', lines, rcvName:last.rcvName || '', rcvMob:last.rcvMob || '', invMail:last.invMail || ''};
     ACT.nav({dataset:{k:'dlv_new', keep:1}}); },
@@ -3707,17 +3709,20 @@ const DLVACT = {
   dlvSave:async () => { const d = F.dlv, e = document.getElementById('dlverr'), bad = m => { e.textContent = m; e.scrollIntoView({block:'center'}); };
     if (!d.dlvDate) return bad('Enter the delivery date.');
     if (!String(d.party || '').trim()) return bad('Enter the customer.');
-    if (d.shipSame === false && (!String(d.shipName || '').trim() || !String(d.ship1 || '').trim())) return bad('Fill the ship to name and address, or tick "Deliver to the same address".');
+    if (d.shipSame === false && (!String(d.shipName || '').trim() || !String(d.ship1 || '').trim())) return bad('Fill the delivery address name and address line 1, or untick Delivery address to use the bill-to address.');
     const billTo = [String(d.party).trim(), d.addr1, d.addr2, d.addr3, d.gstin ? 'GSTIN ' + d.gstin : ''].filter(x => String(x || '').trim()).join('\n'), shipTo = d.shipSame === false ? [d.shipName, d.ship1, d.ship2, d.ship3].filter(x => String(x || '').trim()).join('\n') : [String(d.party).trim(), d.addr1, d.addr2, d.addr3].filter(x => String(x || '').trim()).join('\n');
     const L = (d.lines || []).map(l => ({...l, name:String(l.name || '').trim(), qty:r2(+l.qty || 0)})).filter(l => l.name && l.qty > 0);
     if (!L.length) return bad('Enter the quantity to deliver for at least one product.');
     const over = L.find(l => l.bal != null && l.qty > l.bal + 1e-9); if (over) return bad(`${over.name}: only ${over.bal} is left to deliver on this SO.`);
     if (!String(d.rcvName || '').trim()) return bad('Enter the receiver name.');
-    if (!dlvMob(d.rcvMob)) return bad('Enter the receiver\'s 10-digit mobile number.');
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(d.invMail || '').trim())) return bad('Enter a valid invoice mail ID.');
+    const mobs = dlvSplit(d.rcvMob).map(x => x.replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '')), mails = dlvSplit(d.invMail);
+    if (!mobs.length) return bad('Enter the receiver mobile number.'); if (mobs.length > 5) return bad('Up to 5 mobile numbers only.');
+    const badM = dlvSplit(d.rcvMob).find((x, i) => !/^[6-9]\d{9}$/.test(mobs[i])); if (badM) return bad(`"${badM}" is not a 10-digit mobile number.`);
+    if (!mails.length) return bad('Enter the invoice mail ID.'); if (mails.length > 5) return bad('Up to 5 mail IDs only.');
+    const badE = mails.find(x => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)); if (badE) return bad(`"${badE}" is not a valid mail ID.`);
     const id = uid('dr'), doc = {id, no:dlvNo(), date:TODAY, dlvDate:d.dlvDate, so:d.so || '', soNo:d.soNo || '', enq:String(d.enq || '').trim(), party:String(d.party).trim(), gstin:d.gstin || '',
       addr1:d.addr1 || '', addr2:d.addr2 || '', addr3:d.addr3 || '', billTo, ship:shipTo, shipSame:d.shipSame !== false, lines:L.map(l => ({li:l.li ?? null, name:l.name, enq:String(l.enq || '').trim(), unit:String(l.unit || '').toUpperCase(), qty:l.qty, rate:+l.rate || 0, item:l.item || ''})),
-      rcvName:String(d.rcvName).trim(), rcvMob:String(d.rcvMob).replace(/\D/g, '').slice(-10), invMail:String(d.invMail).trim(), remarks:String(d.remarks || '').trim(),
+      rcvName:String(d.rcvName).trim(), rcvMob:[...new Set(mobs)].join(', '), invMail:[...new Set(mails.map(x => x.toLowerCase()))].join(', '), remarks:String(d.remarks || '').trim(),
       status:'Pending', by:S.me, exec:d.exec || (role() === 'Executive' ? S.me : ''), mgr:d.mgr || me()?.managerId || '', at:nowISO(), log:[{at:nowISO(), by:S.me, what:'Requested'}]};
     // the server gives the DR number and re-checks the SO balance under a lock (two people saving at once never clash)
     const btn = document.querySelector('[data-act=dlvSave]'); if (btn){ if (btn.disabled) return; btn.disabled = true; btn.textContent = 'Sending…'; }
@@ -3752,7 +3757,7 @@ document.addEventListener('input', ev => { const t = ev.target;
   if (t.dataset && t.dataset.dl != null && F.dlv){ if (t.type === 'checkbox') return; F.dlv[t.dataset.dl] = t.value; return; }
   if (t.dataset && t.dataset.dll != null && F.dlv){ const l = F.dlv.lines[+t.dataset.dll]; if (l) l[t.dataset.k] = t.value; const sm = document.getElementById('dlv_sum'); if (sm) sm.innerHTML = dlvSumHTML(F.dlv); return; }
   if (t.dataset && t.dataset.dx != null && F.dlvX){ F.dlvX[t.dataset.dx] = t.value; if (t.dataset.dx === 'mode'){ forceRender = true; render(); } } });
-document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.dl === 'shipSame' && F.dlv){ F.dlv.shipSame = t.checked; forceRender = true; render(); return; } if (t.dataset && t.dataset.dx === 'mode' && F.dlvX){ F.dlvX.mode = t.value; forceRender = true; render(); } });
+document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.dl === 'shipSame' && F.dlv){ F.dlv.shipSame = !t.checked; forceRender = true; render(); return; } if (t.dataset && t.dataset.dx === 'mode' && F.dlvX){ F.dlvX.mode = t.value; forceRender = true; render(); } });
 
 const NAVIC = {"mail": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"m3 7 9 6 9-6\"/>", "contacts": "<rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/><path d=\"M7.5 17c.8-2 2.5-3 4.5-3s3.7 1 4.5 3\"/>", "billing": "<path d=\"M6 3h12v18l-3-2-3 2-3-2-3 2z\"/><path d=\"M9 8h6M9 12h6\"/>", "chat": "<path d=\"M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.6A8 8 0 1 1 21 12z\"/>", "collection": "<path d=\"M3 7a2 2 0 0 1 2-2h13v4\"/><path d=\"M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2z\"/><circle cx=\"16\" cy=\"14.5\" r=\"1.2\"/>", "wa": "<path d=\"M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.6A8 8 0 1 1 21 12z\"/><path d=\"M9 10.5c.3 1.6 1.9 3.2 3.5 3.5l1-1 1.5.6v1.4c-2.9.3-6.4-3.2-6.1-6.1H10l.6 1.5z\"/>", "dashboard": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"2\"/>", "create": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 8v8M8 12h8\"/>", "outstanding": "<path d=\"M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z\"/><path d=\"M14 3v5h5M9 13h6M9 17h6\"/>", "parties": "<circle cx=\"9\" cy=\"8\" r=\"3.5\"/><path d=\"M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .8 3.5 2.7 3.5 6\"/>", "followups": "<path d=\"M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0\"/>", "edits": "<path d=\"M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z\"/>", "activity": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>"};
 const ico = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAVIC[k] || ''}</svg>`;
