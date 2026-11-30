@@ -3962,7 +3962,7 @@ function importPreview(){
   const pl = p.plan;
   return `<div class="note info"><b>${p.rows.length}</b> rows read from <b>${p.sheets.length}</b> sheets${p.skipped.length ? ' (skipped: ' + esc(p.skipped.join(', ')) + ')' : ''}.</div>
   <p style="margin:10px 0"><b>${pl.add.length}</b> new · <b>${pl.upd.length}</b> pending amount changed · <b>${pl.same}</b> unchanged · <b>${pl.missing.length}</b> open in the app but not in this file</p>
-  <label style="display:block;margin-bottom:10px"><input type="checkbox" id="clrmiss"> Mark the ${pl.missing.length} missing invoices as paid (cleared)</label>
+  ${pl.missing.length ? `<label style="display:block;margin-bottom:10px"><input type="checkbox" id="clrmiss" checked> Clear the ${pl.missing.length} invoice${pl.missing.length === 1 ? '' : 's'} not in this file (payment received): they leave the outstanding and show as Paid</label>` : ''}
   <button class="btn pri" data-act="applyImport">Apply import</button> <button class="btn" data-act="cancelImport">Cancel</button><div id="impmsg" class="mut" style="margin-top:8px"></div>`;
 }
 async function pool(tasks, n, prog){ let i = 0, done = 0; await Promise.all(Array.from({length:n}, async () => { while (i < tasks.length){ const t = tasks[i++]; await t(); prog && prog(++done, tasks.length); } })); }
