@@ -4002,12 +4002,14 @@ async function sampleX(){
 }
 let modalImport = null;
 async function applyModalImport(){
-  const p = modalImport; if (!p) return; const msg = $('#smsg'); const tasks = [];
+  const p = modalImport; if (!p) return; const msg = $('#smsg'), clr = $('#mclr')?.checked, tasks = [];
   p.plan.add.forEach(r => tasks.push(() => Store.set('entries', uid('e'), {...r, status:'Open'})));
+  p.plan.upd.forEach(({o, r}) => tasks.push(() => Store.set('entries', o.id, {...o, amount:r.amount})));
+  if (clr) p.plan.missing.forEach(o => tasks.push(async () => { await Store.set('entries', o.id, {...o, status:'Paid', amount:0, paidOn:TODAY, nextFu:'', promiseDate:''}); await Store.set('followups', uid('f'), {entryId:o.id, party:o.party, sub:o.sub, by:S.me, at:nowISO(), mode:'System', outcome:'Paid', outcomeLabel:'Cleared by import', remark:'Not in latest outstanding file', next:''}); }));
   const subs = new Set(allSubs()); p.plan.add.forEach(r => subs.add(r.sub));
   tasks.push(() => Store.set('meta', 'settings', {subgroups:[...subs]}));
   await pool(tasks, 4, (d, n) => { if (msg) msg.textContent = `Saving ${d} of ${n}…`; });
-  await logAct('Import', `${p.plan.add.length} new invoices from Excel`);
+  await logAct('Import', `Excel: ${p.plan.add.length} new, ${p.plan.upd.length} amount changed${clr ? ', ' + p.plan.missing.length + ' cleared' : ''}`);
   modalImport = null; closeModal(); forceRender = true; render();
 }
 const xd = s => s ? {t:'n', v:dn(s) - dn('1899-12-30'), z:'dd-mmm-yyyy'} : '';
@@ -4341,7 +4343,8 @@ document.addEventListener('change', async ev => {
       const r = await parseWorkbook(t.files[0]); const plan = planImport(r.rows, r.sheets);
       if (!r.rows.length){ box.innerHTML = '<div class="note bad">No invoices found. Use the sample format: Area, Date, Ref No, Party Name, Due on, Pending Amount.</div>'; modalImport = null; return; }
       modalImport = {rows:r.rows, plan}; const known = new Set(allSubs()); const newAreas = [...new Set(plan.add.map(x => x.sub))].filter(s => !known.has(s));
-      box.innerHTML = `<div class="note info"><b>${plan.add.length}</b> new invoice(s) will be added${plan.add.length ? ' to ' + [...new Set(plan.add.map(x => x.sub))].length + ' area(s)' : ''}. <b>${r.rows.length - plan.add.length}</b> already exist and are skipped.${newAreas.length ? '<br>New area(s) to create: <b>' + esc(newAreas.join(', ')) + '</b>' : ''}</div>${plan.add.length ? '<div style="margin-top:8px"><button type="button" class="btn pri" data-act="applyModalImport">Import ' + plan.add.length + ' invoice(s)</button></div>' : ''}`;
+      const nUp = plan.upd.length, nMiss = plan.missing.length, nAll = plan.add.length + nUp + nMiss;
+      box.innerHTML = `<div class="note info"><b>${plan.add.length}</b> new invoice(s) will be added${plan.add.length ? ' to ' + [...new Set(plan.add.map(x => x.sub))].length + ' area(s)' : ''}. <b>${nUp}</b> pending amount(s) change. <b>${plan.same}</b> unchanged. Invoices already in the app keep their due date, expected date, executive and follow-ups.${newAreas.length ? '<br>New area(s) to create: <b>' + esc(newAreas.join(', ')) + '</b>' : ''}</div>${nMiss ? `<label style="display:block;margin:8px 0"><input type="checkbox" id="mclr" checked> Clear the <b>${nMiss}</b> invoice(s) of these areas that are not in this file (payment received): they leave the outstanding and show as Paid</label>` : ''}${nAll ? '<div style="margin-top:8px"><button type="button" class="btn pri" data-act="applyModalImport">Apply import</button></div>' : '<div class="mut" style="margin-top:8px">Nothing to change.</div>'}`;
     } catch(e){ box.innerHTML = '<div class="note bad">Could not read this file.</div>'; }
   }
   else if (t.id === 'file' && t.files[0]){
