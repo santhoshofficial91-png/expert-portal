@@ -26,20 +26,20 @@ function mailBody(party, rows, kind, remN, today){
   const inv = rows.length > 1 ? 'invoices' : 'invoice', are = rows.length > 1 ? 'are' : 'is';
   const odDays = rows.map(od).filter(x => x > 0), maxOd = odDays.length ? Math.max(...odDays) : 0;
   const dd = rows.map(left).filter(x => x != null), dmin = dd.length ? Math.min(...dd) : null;
-  if (kind === 'inv') return p('Dear Customer,') + p(`Please find attached our ${inv} for your reference. Kindly account the same in your books.`) + table +
+  if (kind === 'inv') return p('Dear Sir/Madam,') + p(`Please find attached our ${inv} for your reference. Kindly account the same in your books.`) + table +
     p('Kindly arrange the payment on or before the due date as per the agreed payment terms.') + sign;
-  if (kind === 'ack') return (remN ? `<div style="text-align:center;font-weight:bold;font-size:15px;margin:0 0 12px">${remN <= 5 ? 'Follow-up ' + remN : 'Reminder ' + (remN - 5)}</div>` : '') + p('Dear Customer,') +
+  if (kind === 'ack') return (remN ? `<div style="text-align:center;font-weight:bold;font-size:15px;margin:0 0 12px">${remN <= 5 ? 'Follow-up ' + remN : 'Reminder ' + (remN - 5)}</div>` : '') + p('Dear Sir/Madam,') +
     p(`We have supplied the material against the ${inv} below and shared the invoice copy with you. Kindly confirm the following:`) + table +
     `<ol style="margin:0 0 12px;padding-left:22px"><li style="margin:0 0 4px">Have you received the invoice copy?</li><li style="margin:0 0 4px">Has the ${inv} been accounted in your books?</li><li style="margin:0 0 4px">Will the payment of ${RS(total)} be released on the due date as per the agreed payment terms?</li></ol>` +
     p('If you are not the right person for this, please share the mail ID of the person who handles invoices and payments, so that we can write to them.') +
     p(`Kindly reply to this mail to acknowledge the ${inv}.`) + sign;
-  if (kind === 'rem') return `<div style="text-align:center;font-weight:bold;font-size:15px;margin:0 0 12px">Reminder ${remN || 1}</div>` + p('Dear Customer,') +
+  if (kind === 'rem') return `<div style="text-align:center;font-weight:bold;font-size:15px;margin:0 0 12px">Reminder ${remN || 1}</div>` + p('Dear Sir/Madam,') +
     p(`We have not yet received any reply to our previous mail regarding the outstanding ${inv} below. The payment of ${RS(total)} is still pending.`) + table +
     p('Kindly reply to this mail and confirm the date on which the payment will be released, so that we can update our records accordingly.') + sign;
-  if (kind === 'out') return p('Dear Customer,') + p(`This is a gentle reminder regarding the outstanding ${inv} below, which ${are} still pending for payment.`) + table +
+  if (kind === 'out') return p('Dear Sir/Madam,') + p(`This is a gentle reminder regarding the outstanding ${inv} below, which ${are} still pending for payment.`) + table +
     p(`The payment of ${RS(total)} is currently overdue by ${odDays.length > 1 && new Set(odDays).size > 1 ? 'up to ' : ''}${maxOd} days against the agreed payment terms.`) +
     p('We kindly request you to check the status and arrange for the payment release at the earliest. Also, please share the confirmed payment release date so that we can update our records accordingly.') + sign;
-  return p('Dear Customer,') + p(`This is a gentle reminder that the payment of ${RS(total)} will become due ${dmin === 0 ? 'today' : dmin == null ? 'soon' : 'in ' + dmin + ' day' + (dmin === 1 ? '' : 's')}, as per the agreed payment terms.`) + table +
+  return p('Dear Sir/Madam,') + p(`This is a gentle reminder that the payment of ${RS(total)} will become due ${dmin === 0 ? 'today' : dmin == null ? 'soon' : 'in ' + dmin + ' day' + (dmin === 1 ? '' : 's')}, as per the agreed payment terms.`) + table +
     p('We kindly request you to arrange the payment on or before the due date to ensure timely settlement.') + sign;
 }
 // What the next mail of a thread is. After the due date: Reminder N (payment). Invoice / acknowledgement threads, until the
