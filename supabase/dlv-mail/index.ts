@@ -1,0 +1,103 @@
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import nodemailer from 'npm:nodemailer@6.9.14';
+
+// Delivery Request → invoice:
+//  kind 'req': the delivery team asks Accounts (finance@) to raise the invoice. Sent from delivery@ with the SO (PDF made in the app).
+//  kind 'inv': Accounts attaches the Tally invoice and replies to that same mail (reply all) from finance@ with the invoice attached.
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-cron-key',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json' } });
+const E = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+const ok = (x: unknown) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(x || '').trim());
+const low = (x: string) => String(x || '').trim().toLowerCase();
+
+const DLV_FROM = 'delivery@expertcorporatesolutions.com', DLV_PASS = (Deno.env.get('DELIVERY_APP_PASSWORD') || '').replace(/\s+/g, '');
+const FIN_FROM = 'finance@expertcorporatesolutions.com', FIN_PASS = (Deno.env.get('FINANCE_APP_PASSWORD') || '').replace(/\s+/g, '');
+const DLV_TEAM = ['74d4815e-c232-48cd-9cea-dfaa56a21e48', 'db4498a1-51a1-460a-b24a-e58cfc0aa615'];
+const FIN_ID = '1a526353-236f-4bfe-9312-4f6e7cfc015a';
+const DOMAIN = 'expertcorporatesolutions.com';
+
+const url = Deno.env.get('SUPABASE_URL')!;
+const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+const getDoc = async (col: string, id: string) => (await admin.from('docs').select('data').eq('col', col).eq('id', id).maybeSingle()).data?.data ?? null;
+const smtp = (user: string, pass: string) => nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user, pass } });
+const fdate = (d: string) => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(d || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : (d || ''); };
+const b64 = async (blob: Blob) => { const u8 = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < u8.length; i += 32768) bin += String.fromCharCode(...u8.subarray(i, i + 32768)); return btoa(bin); };
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  try {
+    // self-test (server key only): check both Gmail logins, send nothing
+    const ck = req.headers.get('x-cron-key');
+    if (ck) {
+      const { data: s } = await admin.from('app_secrets').select('v').eq('k', 'mail_cron').maybeSingle();
+      if (!s || s.v !== ck) return json({ error: 'Bad key' }, 401);
+      const res: Record<string, string> = {};
+      for (const [u, p] of [[DLV_FROM, DLV_PASS], [FIN_FROM, FIN_PASS]]) { if (!p) { res[u] = 'password not set'; continue; } try { await smtp(u, p).verify(); res[u] = 'ok'; } catch (e) { res[u] = String((e as Error).message); } }
+      return json({ ready: Object.values(res).every((x) => x === 'ok'), res });
+    }
+    const caller = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } } });
+    const { data: { user } } = await caller.auth.getUser();
+    if (!user) return json({ error: 'Not signed in' }, 401);
+    const me = await getDoc('users', user.id);
+    if (!me || me.active === false) return json({ error: 'Not allowed' }, 403);
+    const body = await req.json().catch(() => ({}));
+    const id = String(body.id || ''), d = await getDoc('dlv', id);
+    if (!d) return json({ error: 'Delivery request not found' }, 404);
+    const save = async (inv: Record<string, unknown>) => { const cur = await getDoc('dlv', id); await admin.from('docs').update({ data: { ...cur, inv: { ...(cur?.inv || {}), ...inv } } }).eq('col', 'dlv').eq('id', id); };
+    const lines = (d.lines || []) as any[];
+    const tbl = lines.length ? `<table style="border-collapse:collapse;font-size:12px;margin:0 0 12px">` + `<tr>${['Sl', 'Product', 'Qty'].map((h) => `<th style="border:1px solid #ccc;padding:4px 6px">${h}</th>`).join('')}</tr>` +
+      lines.map((l, i) => `<tr><td style="border:1px solid #ccc;padding:4px 6px">${i + 1}</td><td style="border:1px solid #ccc;padding:4px 6px">${E(l.name)}</td><td style="border:1px solid #ccc;padding:4px 6px" align="right">${E(l.qty)} ${E(l.unit || '')}</td></tr>`).join('') + '</table>' : '';
+    const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
+
+    if (body.kind === 'req') {
+      if (!(me.role === 'Admin' || DLV_TEAM.includes(user.id))) return json({ error: 'Only the delivery team can ask for the invoice' }, 403);
+      if (!DLV_PASS) return json({ error: 'Delivery mail not set up: add DELIVERY_APP_PASSWORD (Gmail app password of delivery@) in Supabase' }, 400);
+      if (d.inv && d.inv.st === 'Invoiced') return json({ error: 'The invoice is already done for this request' }, 400);
+      const reqU = d.by ? await getDoc('users', d.by) : null;
+      const cc = [...new Map([...(reqU && ok(reqU.email) ? [String(reqU.email).trim()] : []), ...(ok(me.email) ? [String(me.email).trim()] : []), ...String(body.cc || '').split(/[,;\s]+/).filter(ok)]
+        .filter((x) => ![low(DLV_FROM), low(FIN_FROM)].includes(low(x))).map((x) => [low(x), x])).values()];
+      const subject = `Invoice Request – ${d.no} – ${d.soNo || 'Without SO'} – ${d.party}`;
+      const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p('Dear Accounts Team,') +
+        p(`Please raise the invoice for delivery request <b>${E(d.no)}</b>.`) +
+        p([['Customer', d.party], ['SO No', d.soNo || 'Without SO'], ['Delivery date', fdate(d.dlvDate)], ['Requested by', reqU?.name || ''], ['Invoice mail ID', d.invMail || ''], ['Delivery address', String(d.ship || '').replace(/\n/g, ', ')], ['Remarks', String(body.remarks || '').trim()]].filter(([, v]) => v).map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
+        tbl + (body.pdf ? p('The SO is attached for your reference.') : '') + `<p style="margin:0">Regards,<br>${E(me.name || 'Delivery Team')}<br>Delivery Team<br>Expert Corporate Solutions</p></div>`;
+      const pdf = String(body.pdf || '');
+      if (pdf && pdf.length * 0.75 > 10 * 1024 * 1024) return json({ error: 'SO PDF too big' }, 400);
+      const msgId = `<dlv-${id}-${Date.now().toString(36)}@${DOMAIN}>`;
+      await smtp(DLV_FROM, DLV_PASS).sendMail({ from: { name: 'Delivery Team - Expert Corporate Solutions', address: DLV_FROM }, to: [FIN_FROM], cc, subject, html, messageId: msgId,
+        attachments: pdf ? [{ filename: String(body.filename || `SO ${d.soNo || d.no}.pdf`).replace(/[\\/:*?"<>|]+/g, '-').slice(0, 150), content: pdf, encoding: 'base64', contentType: 'application/pdf' }] : [] });
+      await save({ st: 'Requested', at: new Date().toISOString(), by: user.id, msgId, subject, to: [FIN_FROM], cc, remarks: String(body.remarks || '').trim() });
+      return json({ ok: true, to: FIN_FROM, cc });
+    }
+
+    if (body.kind === 'inv') {
+      if (!(me.role === 'Admin' || user.id === FIN_ID)) return json({ error: 'Only Accounts can send the invoice' }, 403);
+      if (!FIN_PASS) return json({ error: 'Finance mail not set up: add FINANCE_APP_PASSWORD (Gmail app password of finance@) in Supabase' }, 400);
+      const iv = d.inv || {};
+      if (!iv.msgId) return json({ error: 'No invoice request mail for this delivery request' }, 400);
+      const dir = 'dlvinv/' + id, { data: FL } = await admin.storage.from('pr-files').list(dir, { limit: 100 });
+      const f = (FL || []).filter((x: any) => x.name && x.id).sort((a: any, b: any) => String(b.name).localeCompare(String(a.name)))[0];
+      if (!f) return json({ error: 'Attach the invoice first' }, 400);
+      const { data: blob } = await admin.storage.from('pr-files').download(dir + '/' + f.name);
+      if (!blob) return json({ error: 'Could not open the invoice file' }, 500);
+      const pdfx = /\.pdf$/i.test(f.name), invNo = String(body.invNo || iv.invNo || '').trim();
+      // reply all: back to delivery@ and everyone who was on the request (finance@ itself left out)
+      const to = [DLV_FROM], cc = [...new Map([...(iv.cc || [])].filter((x: string) => ok(x) && ![low(DLV_FROM), low(FIN_FROM)].includes(low(x))).map((x: string) => [low(x), x])).values()];
+      const subject = /^re:/i.test(iv.subject || '') ? iv.subject : 'Re: ' + (iv.subject || `Invoice Request – ${d.no}`);
+      const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p('Dear Delivery Team,') +
+        p(`The invoice${invNo ? ' <b>' + E(invNo) + '</b>' : ''} for delivery request <b>${E(d.no)}</b> (${E(d.party)}) is ready.`) +
+        p('The invoice is attached for your reference.') + `<p style="margin:0">Regards,<br>${E(me.name || 'Accounts')}<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
+      await smtp(FIN_FROM, FIN_PASS).sendMail({ from: { name: 'Accounts - Expert Corporate Solutions', address: FIN_FROM }, to, cc, subject, html, inReplyTo: iv.msgId, references: [iv.msgId],
+        attachments: [{ filename: `Invoice ${invNo || d.no}`.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 140) + (pdfx ? '.pdf' : (f.name.match(/\.[a-z0-9]+$/i)?.[0] || '')), content: await b64(blob), encoding: 'base64', contentType: blob.type || (pdfx ? 'application/pdf' : 'image/jpeg') }] });
+      await save({ st: 'Invoiced', invNo, siId: String(body.siId || ''), invAt: new Date().toISOString(), invBy: user.id, mailAt: new Date().toISOString() });
+      return json({ ok: true, to, cc });
+    }
+    return json({ error: 'Unknown request' }, 400);
+  } catch (e) {
+    return json({ error: String((e as Error).message ?? e) }, 500);
+  }
+});
