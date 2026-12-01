@@ -70,7 +70,8 @@ Deno.serve(async (req) => {
       p(lines.map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
       (body.pdf ? p('The payment advice is attached.') : '') +
       `<p style="margin:0">Regards,<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
-    const subject = `Payment Done – ${id} – ${ben} – ₹${n2(a.amt)}`;
+    // subject: the PO number for supplier requests (the request number only when there is no PO, e.g. expenses)
+    const subject = `Payment Done – ${(!exp && String(r.po || '').trim()) || id} – ${ben} – ₹${n2(a.amt)}`;
     const files = body.pdf ? [{ filename: String(body.filename || ('Payment Advice ' + id + '.pdf')).slice(0, 150), content: String(body.pdf), encoding: 'base64', contentType: 'application/pdf' }] : [];
     if (files.length && files[0].content.length * 0.75 > 10 * 1024 * 1024) return json({ error: 'advice PDF too big' }, 400);
 
