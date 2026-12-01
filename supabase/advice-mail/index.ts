@@ -15,7 +15,7 @@ const ok = (x: unknown) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(x || '').tri
 const FROM = Deno.env.get('ACCOUNTS_MAIL_USER') || 'accounts@expertcorporatesolutions.com';
 const PASS = (Deno.env.get('ACCOUNTS_APP_PASSWORD') || '').replace(/\s+/g, '');
 const FIXED_CC = ['bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com', 'shanmugam@expertcorporatesolutions.com'];
-// supplier payment advices also go to Hariharan (accounts3@), who handles suppliers in accounts
+// Hariharan (accounts3@) gets every advice; management (Bala, Sam, Shanmugam) only the supplier ones, not expenses
 const SUP_CC = ['accounts3@expertcorporatesolutions.com'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const fdate = (d: string) => { const m = /(\d\d)\/(\d\d)\/(\d{4})/.exec(d || ''); return m ? m[1] + '-' + MON[+m[2] - 1] + '-' + m[3] : (d || ''); };
@@ -60,7 +60,7 @@ Deno.serve(async (req) => {
     const to = u && ok(u.email) ? String(u.email).trim() : '';
     if (!to) return json({ error: 'requester has no mail ID' }, 400);
     const m = u?.prManagerId ? await getDoc('users', u.prManagerId) : null;
-    const cc = [...new Map([...(m && ok(m.email) ? [String(m.email).trim()] : []), ...FIXED_CC, ...(exp ? [] : SUP_CC)]
+    const cc = [...new Map([...(m && ok(m.email) ? [String(m.email).trim()] : []), ...(exp ? [] : FIXED_CC), ...SUP_CC]
       .filter((x) => x.toLowerCase() !== to.toLowerCase()).map((x) => [x.toLowerCase(), x])).values()];
 
     const a = r.advice, ben = a.ben || (exp ? r.paid_to : r.supplier) || '';
