@@ -3833,13 +3833,13 @@ async function dlvSetDisp(id, k, v){
   if (nd.mode === 'Courier' && nd.docket && (k === 'n2' || k === 'n1' || k === 'mode')) setTimeout(() => dlvTrack([id], true, true), 300);
 }
 /* ---------- Courier tracking (TrackingMore, through the courier-track function) ----------
-   Courier requests with a docket number are tracked when the delivery list opens (at most every 3 hours, also by a server job),
+   Courier requests with a docket number are tracked when the delivery list opens (at most every 30 minutes, also by a server job every 30 minutes),
    and right away when the docket number is typed. The status moves forward by itself (In Transit / Out for Delivery);
    Delivered still needs the invoice and the proof of delivery. */
 const TRK_ASK = {}, trkNo = d => String(d.docket || '').replace(/\s+/g, '');
 const trkTime = t => { const m = /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)/.exec(t || ''); if (!m) return ''; const h = +m[4]; return `${m[3]}-${m[2]}-${m[1]} ${(h % 12) || 12}:${m[5]} ${h < 12 ? 'AM' : 'PM'}`; };
 const trkCls = k => k === 'delivered' ? 'good' : ['exception', 'undelivered', 'expired', 'notfound'].includes(k) ? 'bad' : k === 'pickup' || k === 'transit' ? 'info' : 'warn';
-const trkOld = d => !d.trk || d.trk.no !== trkNo(d) || !d.trk.at || Date.now() - Date.parse(d.trk.at) > 3 * 3600e3;
+const trkOld = d => !d.trk || d.trk.no !== trkNo(d) || !d.trk.at || Date.now() - Date.parse(d.trk.at) > 30 * 60e3;
 function dlvTrkLine(d){
   if (d.mode !== 'Courier' || !trkNo(d)) return '';
   const t = d.trk && d.trk.no === trkNo(d) ? d.trk : null, busy = TRK_ASK[d.id] === 1;
@@ -3866,7 +3866,7 @@ const TRK_ICO = {done:TRK_SVG('<rect x="4" y="4" width="16" height="16" rx="3"/>
 function dlvTrkCard(d, pop){
   if (d.mode !== 'Courier' || !trkNo(d)) return '';
   const t = d.trk && d.trk.no === trkNo(d) ? d.trk : null;
-  const ev = t && t.ev && t.ev.length ? `<h3 style="margin:14px 0 4px;font-size:17px;font-weight:500">Status of AWB No. ${esc(trkNo(d))}</h3><ol class="trkl">${t.ev.map(e => { const p = trkParts(e), k = trkKind(e, p.st);
+  const ev = t && t.ev && t.ev.length ? `<h3 style="margin:14px 0 4px;font-size:17px;font-weight:500">Status of AWB No. ${esc(trkNo(d))}</h3><ol class="trkl">${t.ev.filter((e, i, A) => A.findIndex(x => x.at === e.at && x.what === e.what) === i).map(e => { const p = trkParts(e), k = trkKind(e, p.st);
       return `<li class="trk-${k}"><div class="trkd">${esc(p.d)}<br>${esc(p.t)}</div><div class="trki" aria-hidden="true">${TRK_ICO[k]}</div><div class="trkx"><div class="trks">${esc(p.st)}</div>${p.loc ? `<div class="trkp">${esc(p.loc)}</div>` : ''}</div></li>`; }).join('')}</ol>` : '';
   return `<div class="card" style="margin-top:${pop ? 0 : 12}px${pop ? ';max-width:640px;width:100%;max-height:90vh;overflow:auto' : ''}"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"><h2 style="margin:0">Courier tracking <span class="mut" style="font-weight:500;font-size:13px">${esc(d.cName || '')} · ${esc(trkNo(d))}</span></h2><div style="display:flex;gap:6px">${dlvCanDispatch() ? `<button class="btn sm" data-act="dlvTrk" data-id="${esc(d.id)}">🔄 Check now</button>` : ''}${pop ? '<button class="btn sm" data-act="dlvTrkX" aria-label="Close">✕</button>' : ''}</div></div>
     ${t ? (t.st ? `<p style="margin:8px 0 0"><span class="pill ${trkCls(t.st)}">${esc(t.txt || t.st)}</span> <span class="mut" style="font-size:12px">checked ${esc(new Date(t.at).toLocaleString('en-IN', {timeZone:'Asia/Kolkata', day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit', hour12:true}))}</span></p>` : '') + (t.err ? `<p style="margin:6px 0 0;color:#b45309;font-size:13px">${esc(t.err)}</p>` : '') + ev : '<p class="mut" style="margin:8px 0 0">Not checked yet.</p>'}

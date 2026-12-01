@@ -2,7 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 
 // Courier tracking for Delivery Requests (mode Courier + docket number) through TrackingMore (API v4).
 //  - Delivery team / Admin: POST {ids:[...], force?} → tracks those requests now.
-//  - Cron (x-cron-key = app_secrets 'mail_cron'): tracks every open courier request not checked in the last 3 hours.
+//  - Cron (x-cron-key = app_secrets 'mail_cron'): tracks every open courier request not checked in the last 30 minutes (job every 30 minutes).
 //  - Cron + {test:{no, courier}}: tracks one number without saving anything (setup check).
 // The result is saved on the request (trk) and the app status moves forward by itself:
 //   courier "in transit" → In Transit, "out for delivery" → Out for Delivery, "delivered" → Delivered (shown in yellow).
@@ -48,7 +48,10 @@ const TXT: Record<string, string> = { pending: 'Waiting for the courier update',
 function shape(t: any, code: string) {
   const ev = ((t?.origin_info?.trackinfo || []) as any[]).concat((t?.destination_info?.trackinfo || []) as any[])
     .map((e) => ({ at: String(e.checkpoint_date || e.Date || ''), what: String(e.tracking_detail || e.StatusDescription || e.Details || ''), loc: String(e.location || e.Details || ''), st: String(e.checkpoint_delivery_status || '') }))
-    .filter((e) => e.what || e.at).sort((a, b) => b.at.localeCompare(a.at));
+    .filter((e) => e.what || e.at)
+    // domestic shipments come in both origin_info and destination_info: keep each scan once
+    .filter((e, i, A) => A.findIndex((x) => x.at === e.at && x.what === e.what) === i)
+    .sort((a, b) => b.at.localeCompare(a.at));
   const st = String(t?.delivery_status || 'pending').toLowerCase();
   const last = ev[0];
   return { code, st, txt: TXT[st] || st, sub: String(t?.substatus || ''), last: String(t?.latest_event || last?.what || ''), loc: last?.loc || '', time: String(t?.latest_checkpoint_time || last?.at || ''), ev: ev.slice(0, 12), at: nowISO() };
@@ -78,7 +81,7 @@ async function trackDoc(id: string, force: boolean) {
   if ((d.closed === true || ['Cancelled', 'Returned'].includes(d.status) || (d.status === 'Delivered' && d.trk?.st === 'delivered')) && !force) return { id, skip: 'closed' };
   const no = String(d.docket).replace(/\s+/g, '');
   const sameNo = d.trk && d.trk.no === no;
-  if (!force && sameNo && d.trk.at && Date.now() - Date.parse(d.trk.at) < 3 * 3600e3) return { id, skip: 'recent', trk: d.trk };
+  if (!force && sameNo && d.trk.at && Date.now() - Date.parse(d.trk.at) < 25 * 60e3) return { id, skip: 'recent', trk: d.trk };
   const r: any = await trackOne(no, String(d.cName || ''), sameNo ? String(d.trk.code || '') : '');
   const cur = (await getDoc('dlv', id)) || d;
   if (r.err) { await admin.from('docs').update({ data: { ...cur, trk: { ...(sameNo ? cur.trk : {}), no, err: r.err, at: nowISO() } } }).eq('col', 'dlv').eq('id', id); return { id, err: r.err }; }
