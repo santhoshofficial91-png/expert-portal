@@ -3962,8 +3962,11 @@ const NAV = [
 /* ---------- shell ---------- */
 function render(){
   const app = $('#app'); if (!app) return;
-  const ae = document.activeElement, aid = ae && ae.id && ae.closest('#app') ? ae.id : null, sel = aid && ae.selectionStart != null ? [ae.selectionStart, ae.selectionEnd] : null;
-  const mainEl = $('#main'), st = mainEl ? mainEl.scrollTop : 0;
+  const ae = document.activeElement, aid = ae && ae.id && ae.closest('#app') ? ae.id : null;
+  // a field without an id (e.g. a Delivery Request line) is found again by its data attributes
+  const akey = !aid && ae && ae.closest && ae.closest('#app') && ae.matches('input,textarea,select') ? [...ae.attributes].filter(a => /^data-(dl|dll|k|i|f|pl|po|grl|gl)$/.test(a.name)).map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('') : '';
+  const sel = (aid || akey) && ae.selectionStart != null ? [ae.selectionStart, ae.selectionEnd] : null;
+  const mainEl = $('#main'), st = mainEl ? mainEl.scrollTop : 0, se = document.scrollingElement || document.documentElement, wst = se ? se.scrollTop : 0, v0 = render.lastView; render.lastView = S.view;   // the page itself scrolls on phones and inside the portal
   if (loadFailed && !loaded.users){ app.innerHTML = `<div class="center"><div class="card auth"><h1>Cannot load data</h1><p class="sub">The shared storage did not respond. Check your connection and open the page again.</p></div></div>`; return; }
   if (!loaded.users){ app.innerHTML = `<div class="center"><div class="mut">Loading…</div></div>`; return; }
   if (D.users.size === 0 && !SB){ app.innerHTML = `<div class="lg"><div class="lcard"><div class="brand">CUSTOMER OUTSTANDING</div><h1>Setting up…</h1><p>Preparing your workspace for the first time.</p></div></div>`; autoSeed(); return; }
@@ -3971,6 +3974,8 @@ function render(){
   if (!forceRender && S.view === 'create' && document.querySelector('#main form[data-form]') && [...document.querySelectorAll('#main form[data-form] input')].some(i => i.type !== 'checkbox' && i.value)) return;
   if (!forceRender && S.editRow && document.querySelector('#main tr.editing')) return;
   if (!forceRender && S.view === 'mail' && document.activeElement && document.activeElement.matches && document.activeElement.matches('#agtime,#defcc,#mto,#mcc')) return;
+  // typing in the Delivery Request form: a background update (someone else saving) must not redraw the form under the cursor
+  if (!forceRender && /^dlv_/.test(S.view) && document.activeElement && document.activeElement.matches && document.activeElement.matches('#main input:not([type=checkbox]):not([type=file]), #main textarea, #main select')) return;
   if (!forceRender && /^inv_/.test(S.view) && document.activeElement && document.activeElement.matches && document.activeElement.matches('#main .card input, #main .card select')) return;
   if (!forceRender && S.view === 'contacts' && document.activeElement && document.activeElement.matches && document.activeElement.matches('.ctto,.ctcc,.ctpn,.ctpto,.ctpcc')) return;
   if (S.view !== 'chat'){ S.chatWith = null; S.chatTab = 'all'; S.chatImg = null; }
@@ -3987,7 +3992,10 @@ function render(){
   <div class="prof"><button class="av" data-act="myProfile" aria-label="Open my profile" title="My profile">${esc(me().name.trim().slice(0,1).toUpperCase())}</button><div class="pn"><b>${esc(me().name)}</b><small>${esc(me().role)}</small></div><button class="btn sm lo" data-act="logout">Log out</button></div></div>${me().mustChange && isAdm() ? '<div class="note bad" style="margin-bottom:14px">You are using a default password. <button class="btn sm" data-act="profile">Change password now</button></div>' : ''}${Store.mode === 'local' ? '<div class="note info" style="margin-bottom:14px">Local mode: data is saved only in this browser. Open the published link to share data with your team.</div>' : ''}${F.stkRet && /_new$/.test(S.view) ? `<div style="margin-bottom:10px"><button class="btn sm" data-act="stkRet">← Back to stock ${esc(D.inv_items.get(F.stkRet.i)?.name || '')}</button></div>` : ''}${coWrap(S.view, cur[2]())}</main></div>`;
   const m2 = $('#main'); if (m2) m2.scrollTop = st;
   navTrack();
-  if (aid){ const el = document.getElementById(aid); if (el){ el.focus(); if (sel && el.setSelectionRange) try { el.setSelectionRange(sel[0], sel[1]); } catch(e){} } }
+  if (aid || akey){ const el = aid ? document.getElementById(aid) : document.querySelector('#app ' + ae.tagName.toLowerCase() + akey); if (el){ try { el.focus({preventScroll:true}); } catch(e){ el.focus(); } if (sel && el.setSelectionRange) try { el.setSelectionRange(sel[0], sel[1]); } catch(e){} } }
+  if (se && wst && v0 === S.view && se.scrollTop !== wst) se.scrollTop = wst;   // same page redrawn: stay where you were
+  // on phones the tables turn into cards a moment later (rcLabel), which changes the height: put the scroll back once more
+  if (v0 === S.view && (st || wst)){ const m3 = $('#main'), a1 = m3 ? m3.scrollTop : 0, b1 = se ? se.scrollTop : 0; requestAnimationFrame(() => requestAnimationFrame(() => { const m4 = $('#main'); if (m4 && st && m4.scrollTop === a1 && a1 !== st) m4.scrollTop = st; if (se && wst && se.scrollTop === b1 && b1 !== wst) se.scrollTop = wst; })); }
   if (S.drawer) renderDrawer(true);
 }
 function loginHTML(){
