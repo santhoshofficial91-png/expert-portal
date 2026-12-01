@@ -591,9 +591,10 @@ function visibleFor(u, e){
 }
 const scoped = () => [...D.entries.values()].filter(visible);
 // managers marked "dashAll" (all managers except Jayaraj) see the Admin dashboard: every area, billing and outstanding (view only)
-// Outstanding, Collection and Billing: Admin, Sub Admin, every Manager, and the executives under Divakar (sales team)
-const SALES_MGR = '27681d1e-259a-4565-98e2-330366248281';
-const salesOut = () => isTop() || role() === 'Manager' || (role() === 'Executive' && me()?.managerId === SALES_MGR);
+// Outstanding, Collection and Billing: Admin, Sub Admin, every Manager, and the sales team = executives under Divakar or Shankar
+// (purchase teams: Karthik, Vignesh, Excoso Sundar)
+const SALES_MGRS = ['27681d1e-259a-4565-98e2-330366248281', '8b9c8c31-564b-4fe4-b04a-b68974262e6a'];
+const salesOut = () => isTop() || role() === 'Manager' || (role() === 'Executive' && SALES_MGRS.includes(me()?.managerId));
 // executives outside the sales team get the purchase dashboard instead of outstanding / collection / billing
 const purDash = () => role() === 'Executive' && !salesOut();
 const dashTop = () => isTop() || !!(me() && me().role === 'Manager' && me().dashAll === true);
