@@ -1,0 +1,1 @@
+-- 2026-12-01 po_desk_purchase_access: po_master_* functions allow is_po_desk(); docs_select lets the PO desk see all mat_pi, mat_dn, mat_pay and supplier ledgers
