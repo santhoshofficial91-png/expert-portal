@@ -3658,7 +3658,7 @@ function dlvFilesCell(d){
   const has = dlvHas(d.id), up = d.status !== 'Cancelled' && d.status !== 'Returned';
   return `<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">${up ? `<button class="btn sm" data-act="dlvUp" data-id="${esc(d.id)}">⬆ Upload</button>` : ''}${has ? `<button class="btn sm" data-act="dlvFView" data-id="${esc(d.id)}">👁 Preview</button>` : ''}</div>`;
 }
-function dlvActs(d){ return `<div style="display:flex;flex-direction:column;gap:4px;align-items:stretch"><button class="btn sm" data-act="dlvPrev" data-id="${esc(d.id)}">Preview</button>${dlvCanEdit(d) ? `<button class="btn sm" data-act="dlvEdit" data-id="${esc(d.id)}">Edit</button>` : ''}${dlvCanRevoke(d) ? `<button class="btn sm dng" data-act="dlvRevoke" data-id="${esc(d.id)}">Revoke</button>` : ''}${d.status === 'Delivered' && dlvCanDispatch() ? `<button class="btn sm dng" data-act="dlvUndo" data-id="${esc(d.id)}" title="Send back to Delivery Request (marked Delivered by mistake)">Revoke</button>` : ''}</div>`; }
+function dlvActs(d){ return `<div style="display:flex;flex-direction:column;gap:4px;align-items:stretch"><button class="btn sm" data-act="dlvPrev" data-id="${esc(d.id)}">Preview</button>${dlvCanEdit(d) ? `<button class="btn sm" data-act="dlvEdit" data-id="${esc(d.id)}">Edit</button>` : ''}${dlvCanRevoke(d) ? `<button class="btn sm dng" data-act="dlvRevoke" data-id="${esc(d.id)}">Revoke</button>` : ''}${isAdm() ? `<button class="btn sm dng" data-act="dlvDel" data-id="${esc(d.id)}">Delete</button>` : ''}${d.status === 'Delivered' && dlvCanDispatch() ? `<button class="btn sm dng" data-act="dlvUndo" data-id="${esc(d.id)}" title="Send back to Delivery Request (marked Delivered by mistake)">Revoke</button>` : ''}</div>`; }
 function dlvTable(list, empty){
   const P = pg(list, 'dlv_' + S.view, 20);
   const body = P.items.map(d => `<tr><td><b class="mono">${esc(d.no)}</b><div class="mut" style="font-size:11px">${fmtD(d.date)}</div></td><td><b${dlvLate(d) ? ' style="color:#c0392b" title="Delivery date passed"' : ''}>${fmtD(d.dlvDate)}</b></td><td class="wrap">${esc(d.party)}<div class="mut" style="font-size:11px">by ${esc(uname(d.by) || '—')}</div></td><td>${dlvEnqs(d).map(esc).join('<br>') || '—'}</td><td class="mono">${esc(d.soNo || '—')}</td>
@@ -3782,6 +3782,13 @@ async function dlvFilesDlg(id){
   F.dlvFI = id; dlvFilesDraw(id);
 }
 
+// a real confirm box (Cancel / OK) for deletes and resets
+function dlvAsk(title, text, ok){ return new Promise(res => {
+  const o = document.createElement('div'); o.className = 'ovl'; o.setAttribute('role', 'alertdialog'); o.setAttribute('aria-modal', 'true');
+  o.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:10000;padding:12px';
+  o.innerHTML = `<div class="card" style="max-width:420px;width:100%"><h2 style="margin:0 0 8px">${esc(title)}</h2><p style="margin:0 0 14px">${esc(text)}</p><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="dka_no">Cancel</button><button class="btn dng" id="dka_ok" style="background:#c0392b;color:#fff;border-color:#c0392b">${esc(ok || 'Delete')}</button></div></div>`;
+  const done = v => { o.remove(); document.removeEventListener('keydown', kd); res(v); }, kd = e => { if (e.key === 'Escape') done(false); };
+  document.body.appendChild(o); o.querySelector('#dka_no').onclick = () => done(false); o.querySelector('#dka_ok').onclick = () => done(true); o.addEventListener('click', e => { if (e.target === o) done(false); }); document.addEventListener('keydown', kd); o.querySelector('#dka_no').focus(); }); }
 const DLVACT = {
   dlvPrev:t => { const d = D.dlv.get(t.dataset.id); if (!d) return; const w = window.open('', '_blank'); if (!w){ toast('Allow pop-ups for this site to see the preview.'); return; } w.document.open(); w.document.write(dlvPrintHTML(d)); w.document.close(); w.focus(); },
   dlvEdit:t => { const o = D.dlv.get(t.dataset.id); if (!o || !dlvCanEdit(o)) return; const so = o.so ? D.mat_so.get(o.so) : null, b = so ? dlvBooked(so.id, o.id) : {};
@@ -3789,7 +3796,7 @@ const DLVACT = {
     F.dlv = {...o, editId:o.id, shipSame:o.shipSame === true && !o.shipName ? true : false, shipName:o.shipName || sp[0] || '', ship1:o.ship1 || sp[1] || '', ship2:o.ship2 || sp[2] || '', ship3:o.ship3 || sp[3] || '',
       lines:(o.lines || []).map(l => ({...l, ord:so && l.li != null ? +(so.lines || [])[l.li]?.qty || 0 : null, bal:so && l.li != null ? r2((+(so.lines || [])[l.li]?.qty || 0) - (b[l.li] || 0)) : null}))};
     ACT.nav({dataset:{k:'dlv_new', keep:1}}); },
-  dlvRevoke:async t => { const d = D.dlv.get(t.dataset.id); if (!d || !dlvCanRevoke(d)) return; if (!confirmDel(t)) return;
+  dlvRevoke:async t => { const d = D.dlv.get(t.dataset.id); if (!d || !dlvCanRevoke(d)) return; if (!await dlvAsk('Revoke this request?', `Send ${d.no} (${d.party}) back to ${uname(d.by) || 'the sales person'}? It leaves the delivery list until they send it again.`, 'Revoke')) return;
     const why = (document.getElementById('dlv_rv') || {}).value || '';
     await Store.set('dlv', d.id, {...d, status:'Returned', retNote:why.trim() || 'Revoked by Admin', log:[...(d.log || []), {at:nowISO(), by:S.me, what:'Revoked – returned to the sales person' + (why.trim() ? ': ' + why.trim() : '')}]});
     if (d.by && d.by !== S.me) Store.set('chats', uid('c'), {from:S.me, to:d.by, text:`↩️ ${d.no} (${d.party}) was returned to you by the Admin${why.trim() ? ': ' + why.trim() : ''}. Open My Request, edit it and send it again.`, at:nowISO()}).catch(() => {});
@@ -3856,10 +3863,17 @@ const DLVACT = {
   dlvFDel:async t => { if (!confirmDel(t)) return; const fid = document.querySelector('.ovl #dlvfiles') ? F.dlvFI : F.dlvI; const q = await Store.sb.storage.from(DLV_BK).remove(['dlv/' + fid + '/' + t.dataset.n]); if (q.error || !(q.data || []).length) toast('Could not delete: ' + ((q.error && q.error.message) || 'not allowed')); else { let L = []; try { L = await dlvFiles(fid); } catch(e){} if (!L.length && DLV_HAS) delete DLV_HAS[fid]; } dlvFilesDraw(fid); },
   noop:() => {},
   dlvFView:t => dlvFilesDlg(t.dataset.id),
+  dlvDel:async t => { if (!isAdm()) return; const d = D.dlv.get(t.dataset.id); if (!d) return;
+    if (!await dlvAsk('Delete delivery request?', `Delete ${d.no} (${d.party}, ${d.status})? This cannot be undone.${d.so ? ' Its quantity goes back to Pending SO.' : ''}`, 'Delete')) return;
+    try { const L = await dlvFiles(d.id); if (L.length && Store.sb) await Store.sb.storage.from(DLV_BK).remove(L.map(f => 'dlv/' + d.id + '/' + f.name)); } catch(e){}
+    await Store.del('dlv', d.id); if (DLV_HAS) delete DLV_HAS[d.id];
+    await logAct('Inventory', `Delivery request deleted: ${d.no} · ${d.party} · was ${d.status}`);
+    if (d.by && d.by !== S.me) Store.set('chats', uid('c'), {from:S.me, to:d.by, text:`🗑️ ${d.no} (${d.party}) was deleted by the Admin.`, at:nowISO()}).catch(() => {});
+    toastOk(`${d.no} deleted.`); forceRender = true; render(); },
   // Admin: Reset – cancel every delivery request of this SO so the full SO quantity is pending again
   dlvSoReset:async t => { if (!isAdm()) return; const so = D.mat_so.get(t.dataset.id); if (!so) return;
     const L = [...D.dlv.values()].filter(d => d.so === so.id && d.status !== 'Cancelled'); if (!L.length) return;
-    if (!t.dataset.sure){ t.dataset.sure = 1; t.textContent = `Cancel ${L.length} request${L.length > 1 ? 's' : ''}?`; setTimeout(() => { if (t.isConnected){ delete t.dataset.sure; t.textContent = 'Reset'; } }, 4000); return; }
+    if (!await dlvAsk('Reset this SO?', `${so.no}: cancel ${L.length} delivery request${L.length > 1 ? 's' : ''} (${L.map(d => d.no).join(', ')}) and bring back the full pending quantity?`, 'Reset')) return;
     for (const d of L){ await Store.set('dlv', d.id, {...d, status:'Cancelled', log:[...(d.log || []), {at:nowISO(), by:S.me, what:`Reset by Admin (was ${d.status})`}]});
       if (d.by && d.by !== S.me) Store.set('chats', uid('c'), {from:S.me, to:d.by, text:`↩️ ${d.no} (${d.party}) was cancelled by the Admin – ${so.no} was reset to its full pending quantity.`, at:nowISO()}).catch(() => {}); }
     await logAct('Inventory', `Pending SO reset: ${so.no} · ${L.length} delivery request(s) cancelled (${L.map(d => d.no).join(', ')})`);
@@ -3868,12 +3882,12 @@ const DLVACT = {
   dlvSoDel:async t => { if (!isAdm()) return; const so = D.mat_so.get(t.dataset.id); if (!so) return;
     const open = [...D.dlv.values()].filter(d => d.so === so.id && !['Cancelled'].includes(d.status));
     if (open.length){ toast(`${so.no} has delivery request${open.length > 1 ? 's' : ''} ${open.map(d => d.no).join(', ')}. Press Reset first, then delete the SO.`); return; }
-    if (!confirmDel(t)) return;
+    if (!await dlvAsk('Delete sales order?', `Delete ${so.no} (${so.party})? This cannot be undone. You can enter it again in Sales → Sales Order.`, 'Delete')) return;
     await Store.del('mat_so', so.id); await logAct('Inventory', `Sales Order deleted from Pending SO: ${so.no} · ${so.party}`);
     if (F.dsoX) delete F.dsoX[so.id]; toastOk(`${so.no} deleted. You can enter it again in Sales → Sales Order.`); forceRender = true; render(); },
   dlvUp:t => { const id = t.dataset.id, inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.accept = 'image/*,application/pdf,.pdf'; inp.style.display = 'none'; document.body.appendChild(inp);
     inp.onchange = () => { const fl = [...(inp.files || [])]; inp.remove(); if (fl.length){ t.disabled = true; t.textContent = 'Uploading…'; dlvUploadFiles(id, fl); } }; inp.click(); },
-  dlvUndo:async t => { const d = D.dlv.get(t.dataset.id); if (!d || d.status !== 'Delivered' || !dlvCanDispatch()) return; if (!confirmDel(t)) return; await Store.set('dlv', d.id, {...d, status:'Out for Delivery', deliveredAt:'', log:[...(d.log || []), {at:nowISO(), by:S.me, what:'Revoked Delivered – back to Delivery Request'}]}); toastOk(`${d.no} is back in Delivery Request.`); forceRender = true; render(); },
+  dlvUndo:async t => { const d = D.dlv.get(t.dataset.id); if (!d || d.status !== 'Delivered' || !dlvCanDispatch()) return; if (!await dlvAsk('Revoke Delivered?', `${d.no} (${d.party}) goes back to Delivery Request as Out for Delivery.`, 'Revoke')) return; await Store.set('dlv', d.id, {...d, status:'Out for Delivery', deliveredAt:'', log:[...(d.log || []), {at:nowISO(), by:S.me, what:'Revoked Delivered – back to Delivery Request'}]}); toastOk(`${d.no} is back in Delivery Request.`); forceRender = true; render(); },
 };
 document.addEventListener('input', ev => { const t = ev.target;
   if (t.dataset && t.dataset.dl != null && F.dlv){ if (t.type === 'checkbox') return; F.dlv[t.dataset.dl] = t.value; return; }
