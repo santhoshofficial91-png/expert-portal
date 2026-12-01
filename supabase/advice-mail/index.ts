@@ -15,6 +15,8 @@ const ok = (x: unknown) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(x || '').tri
 const FROM = Deno.env.get('ACCOUNTS_MAIL_USER') || 'accounts@expertcorporatesolutions.com';
 const PASS = (Deno.env.get('ACCOUNTS_APP_PASSWORD') || '').replace(/\s+/g, '');
 const FIXED_CC = ['bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com', 'shanmugam@expertcorporatesolutions.com'];
+// supplier payment advices also go to Hariharan (accounts3@), who handles suppliers in accounts
+const SUP_CC = ['accounts3@expertcorporatesolutions.com'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const fdate = (d: string) => { const m = /(\d\d)\/(\d\d)\/(\d{4})/.exec(d || ''); return m ? m[1] + '-' + MON[+m[2] - 1] + '-' + m[3] : (d || ''); };
 const n2 = (n: number) => (+n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -58,20 +60,22 @@ Deno.serve(async (req) => {
     const to = u && ok(u.email) ? String(u.email).trim() : '';
     if (!to) return json({ error: 'requester has no mail ID' }, 400);
     const m = u?.prManagerId ? await getDoc('users', u.prManagerId) : null;
-    const cc = [...new Map([...(m && ok(m.email) ? [String(m.email).trim()] : []), ...FIXED_CC]
+    const cc = [...new Map([...(m && ok(m.email) ? [String(m.email).trim()] : []), ...FIXED_CC, ...(exp ? [] : SUP_CC)]
       .filter((x) => x.toLowerCase() !== to.toLowerCase()).map((x) => [x.toLowerCase(), x])).values()];
 
     const a = r.advice, ben = a.ben || (exp ? r.paid_to : r.supplier) || '';
     const lines: [string, string][] = [['Amount', n2(a.amt)], ['Beneficiary Name', ben], ["Sender's Name", a.snd || ''], ['Transaction Date', fdate(a.dt)],
       ['Transaction Reference No.', a.ref || ''], ['Remarks', a.rem || ''], ['Transaction Status', a.st || '']];
+    // what the payment is for: the full PO number when the request has a real one, else the purpose and the request number
+    const po = String(r.po || '').trim(), realPo = /\d/.test(po) ? po : '', what = realPo || `${exp ? 'Expense' : (r.purpose || 'Payment')} (${id})`;
     const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
     const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p(`Dear ${E(u.name || r.req_name || 'Sir/Madam')},`) +
-      p(`The payment for your request <b>${E(id)}</b> has been released.`) +
+      p(`The payment for your request <b>${E(what)}</b> has been released.`) +
       p(lines.map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
       (body.pdf ? p('The payment advice is attached.') : '') +
       `<p style="margin:0">Regards,<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
-    // subject: the PO number for supplier requests (the request number only when there is no PO, e.g. expenses)
-    const subject = `Payment Done – ${(!exp && String(r.po || '').trim()) || id} – ${ben} – ₹${n2(a.amt)}`;
+    // subject: the same PO number / purpose as the body
+    const subject = `Payment Done – ${what} – ${ben} – ₹${n2(a.amt)}`;
     const files = body.pdf ? [{ filename: String(body.filename || ('Payment Advice ' + id + '.pdf')).slice(0, 150), content: String(body.pdf), encoding: 'base64', contentType: 'application/pdf' }] : [];
     if (files.length && files[0].content.length * 0.75 > 10 * 1024 * 1024) return json({ error: 'advice PDF too big' }, 400);
 
