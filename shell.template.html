@@ -493,14 +493,15 @@ window.addEventListener('message', ev => {
 // "Refresh now": the site cache can still give the old version for a few minutes after an update. Ask for the page
 // past the cache; if it is still the old version, wait and try again, then open the new version past the cache.
 async function freshReload(btn, note){
-  const t0 = Date.now(), say = x => { if (note) note.textContent = x; };
+  // checks for at most 5 seconds; then the page reloads by itself anyway (it may already be the newest version)
+  const t0 = Date.now(), go = v => location.replace(location.pathname + '?v=' + (v || Date.now()) + location.hash);
+  if (note) note.textContent = 'Getting the new version…'; if (btn) btn.textContent = 'Refreshing…';
   for (;;){
     let nb = '';
     try { const r = await fetch(location.pathname + '?nocache=' + Date.now(), {cache: 'no-store'}); const m = /const BUILD = '(\d+)'/.exec(await r.text()); nb = m ? m[1] : ''; } catch(e){}
-    if (nb && nb !== BUILD){ location.replace(location.pathname + '?v=' + nb + location.hash); return; }
-    if (Date.now() - t0 > 180000){ say('The new version is taking longer than usual. Refresh the page in a few minutes.'); if (btn){ btn.disabled = false; btn.textContent = 'Try again'; } return; }
-    say('The update is still reaching the site. Wait a minute; the page will refresh by itself.'); if (btn) btn.textContent = 'Waiting for the update…';
-    await new Promise(r => setTimeout(r, 8000));
+    if (nb && nb !== BUILD) return go(nb);
+    if (Date.now() - t0 >= 5000) return go();
+    await new Promise(r => setTimeout(r, 1000));
   }
 }
 window.addEventListener('message', ev => {
