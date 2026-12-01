@@ -17,7 +17,7 @@ const PASS = (Deno.env.get('ACCOUNTS_APP_PASSWORD') || '').replace(/\s+/g, '');
 const FIXED_CC = ['bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com', 'shanmugam@expertcorporatesolutions.com'];
 // Hariharan (accounts3@) gets every advice; management (Bala, Sam, Shanmugam) only the supplier ones, not expenses
 const SUP_CC = ['accounts3@expertcorporatesolutions.com'];
-// PO mails go from Hariharan's ID (accounts3@)
+// purchase mails (purchase orders, purchase invoices) go from Hariharan's ID accounts3@; where accounts3@ would be in CC, accounts@ goes instead
 const PO_FROM = 'accounts3@expertcorporatesolutions.com';
 const PO_PASS = (Deno.env.get('ACCOUNTS3_APP_PASSWORD') || '').replace(/\s+/g, '');
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -60,7 +60,8 @@ Deno.serve(async (req) => {
       const u = uid ? await getDoc('users', uid) : null, to = u && ok(u.email) ? String(u.email).trim() : '';
       if (!to) return json({ error: (u ? u.name + ' has no mail ID' : 'no executive on this PO') }, 400);
       const mid = (por && por.mgr) || u?.managerId || u?.prManagerId, m = mid ? await getDoc('users', mid) : null;
-      const cc = [...new Map([...(m && ok(m.email) ? [String(m.email).trim()] : []), ...FIXED_CC]
+      // accounts3@ is the sender, so accounts@ takes its place in CC
+      const cc = [...new Map([...(m && ok(m.email) ? [String(m.email).trim()] : []), ...FIXED_CC, FROM]
         .filter((x) => x.toLowerCase() !== to.toLowerCase() && x.toLowerCase() !== PO_FROM.toLowerCase()).map((x) => [x.toLowerCase(), x])).values()];
       const poNo = (po && po.no) || (por && por.poNo) || '', sup = (po && po.supName) || (por && por.supName) || '';
       const L = ((po && po.lines) || []) as any[];
