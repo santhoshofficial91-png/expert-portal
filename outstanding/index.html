@@ -3847,7 +3847,7 @@ function dlvTrkLine(d){
   if (!t) return `<div style="margin-top:4px;font-size:11px" class="mut">📦 ${busy ? 'Checking the courier…' : 'Courier status not checked yet'} ${btn}</div>`;
   if (t.err && !t.st) return `<div style="margin-top:4px;font-size:11px;color:#b45309">📦 ${esc(t.err)} ${btn}</div>`;
   const last = String(t.last || '').replace(/,\s*\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?$/, '');
-  return `<div style="margin-top:4px;font-size:11px;line-height:1.35;max-width:190px"><span class="pill ${trkCls(t.st)}" style="font-size:11px">📦 ${esc(t.txt || t.st)}</span> ${btn}${last ? `<div>${esc(last.length > 70 ? last.slice(0, 68) + '…' : last)}</div>` : ''}<div class="mut">${esc(trkTime(t.time))}${t.st === 'delivered' && !dlvClosed(d) ? ' · press ✔ Completed' : ''}</div><button class="btn sm" data-act="dlvOpen" data-id="${esc(d.id)}" style="min-height:24px;padding:1px 8px;margin-top:2px">Courier details</button></div>`;
+  return `<div style="margin-top:4px;font-size:11px;line-height:1.35;max-width:190px"><span class="pill ${trkCls(t.st)}" style="font-size:11px">📦 ${esc(t.txt || t.st)}</span> ${btn}${last ? `<div>${esc(last.length > 70 ? last.slice(0, 68) + '…' : last)}</div>` : ''}<div class="mut">${esc(trkTime(t.time))}${t.st === 'delivered' && !dlvClosed(d) ? ' · press ✔ Completed' : ''}</div><button class="btn sm" data-act="dlvTrkV" data-id="${esc(d.id)}" style="min-height:24px;padding:1px 8px;margin-top:2px">Courier details</button></div>`;
 }
 // timeline like the courier's own page: date / time · icon · status and place
 const TRK_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -3863,15 +3863,27 @@ const trkKind = (e, st) => { const x = (String(e.st || '') + ' ' + st).toLowerCa
 const TRK_SVG = p => `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
 const TRK_ICO = {done:TRK_SVG('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.5l2.5 2.5 5-5.5"/>'), out:TRK_SVG('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>'),
   move:TRK_SVG('<path d="M2 7h11v9H2zM13 10h4l4 3v3h-8"/><circle cx="6" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>'), book:TRK_SVG('<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>'), bad:TRK_SVG('<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>')};
-function dlvTrkCard(d){
+function dlvTrkCard(d, pop){
   if (d.mode !== 'Courier' || !trkNo(d)) return '';
   const t = d.trk && d.trk.no === trkNo(d) ? d.trk : null;
   const ev = t && t.ev && t.ev.length ? `<h3 style="margin:14px 0 4px;font-size:17px;font-weight:500">Status of AWB No. ${esc(trkNo(d))}</h3><ol class="trkl">${t.ev.map(e => { const p = trkParts(e), k = trkKind(e, p.st);
       return `<li class="trk-${k}"><div class="trkd">${esc(p.d)}<br>${esc(p.t)}</div><div class="trki" aria-hidden="true">${TRK_ICO[k]}</div><div class="trkx"><div class="trks">${esc(p.st)}</div>${p.loc ? `<div class="trkp">${esc(p.loc)}</div>` : ''}</div></li>`; }).join('')}</ol>` : '';
-  return `<div class="card" style="margin-top:12px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"><h2 style="margin:0">Courier tracking <span class="mut" style="font-weight:500;font-size:13px">${esc(d.cName || '')} · ${esc(trkNo(d))}</span></h2>${dlvCanDispatch() ? `<button class="btn sm" data-act="dlvTrk" data-id="${esc(d.id)}">🔄 Check now</button>` : ''}</div>
+  return `<div class="card" style="margin-top:${pop ? 0 : 12}px${pop ? ';max-width:640px;width:100%;max-height:90vh;overflow:auto' : ''}"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"><h2 style="margin:0">Courier tracking <span class="mut" style="font-weight:500;font-size:13px">${esc(d.cName || '')} · ${esc(trkNo(d))}</span></h2><div style="display:flex;gap:6px">${dlvCanDispatch() ? `<button class="btn sm" data-act="dlvTrk" data-id="${esc(d.id)}">🔄 Check now</button>` : ''}${pop ? '<button class="btn sm" data-act="dlvTrkX" aria-label="Close">✕</button>' : ''}</div></div>
     ${t ? (t.st ? `<p style="margin:8px 0 0"><span class="pill ${trkCls(t.st)}">${esc(t.txt || t.st)}</span> <span class="mut" style="font-size:12px">checked ${esc(new Date(t.at).toLocaleString('en-IN', {timeZone:'Asia/Kolkata', day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit', hour12:true}))}</span></p>` : '') + (t.err ? `<p style="margin:6px 0 0;color:#b45309;font-size:13px">${esc(t.err)}</p>` : '') + ev : '<p class="mut" style="margin:8px 0 0">Not checked yet.</p>'}
-    <p class="mut" style="font-size:12px;margin:8px 0 0">The status moves to In Transit, Out for Delivery and Delivered by itself. Then press ✔ Completed (after the invoice) to move it to Delivered.</p></div>`;
+    ${pop ? '' : '<p class="mut" style="font-size:12px;margin:8px 0 0">The status moves to In Transit, Out for Delivery and Delivered by itself. Then press ✔ Completed (after the invoice) to move it to Delivered.</p>'}</div>`;
 }
+// "Courier details" in the list: only the courier tracking, in a pop-up
+let TRK_DLG = null;
+function dlvTrkDlg(id){
+  const d = D.dlv.get(id); if (!d) return; TRK_DLG = id;
+  let o = document.getElementById('trkdlg');
+  if (!o){ o = document.createElement('div'); o.id = 'trkdlg'; o.className = 'ovl'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-label', 'Courier tracking');
+    o.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:10000;padding:12px';
+    o.addEventListener('click', e => { if (e.target === o) dlvTrkClose(); }); document.body.appendChild(o); }
+  o.innerHTML = dlvTrkCard(d, true);
+}
+function dlvTrkClose(){ TRK_DLG = null; document.getElementById('trkdlg')?.remove(); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && TRK_DLG) dlvTrkClose(); });
 async function dlvTrack(ids, force, quiet){
   if (!Store.sb || !dlvCanDispatch()) return; ids = ids.filter(id => force || !TRK_ASK[id]); if (!ids.length) return;
   ids.forEach(id => TRK_ASK[id] = 1); forceRender = true; render();
@@ -3881,7 +3893,7 @@ async function dlvTrack(ids, force, quiet){
     (j.out || []).forEach(o => { const d = D.dlv.get(o.id); if (d && o.trk) D.dlv.set(o.id, {...d, trk:o.trk, ...(o.status ? {status:o.status} : {}), ...(o.closed === false ? {closed:false, deliveredAt:o.deliveredAt || d.deliveredAt} : {})}); });
     if (force && !quiet){ const o = (j.out || [])[0]; if (o && o.err) toast('Courier: ' + o.err); else if (o && o.trk) toastOk('Courier: ' + (o.trk.txt || o.trk.st)); }
   } catch(e){ if (force && !quiet) toast('Could not check the courier: ' + e.message); }
-  finally { ids.forEach(id => TRK_ASK[id] = 2); forceRender = true; render(); }
+  finally { ids.forEach(id => TRK_ASK[id] = 2); forceRender = true; render(); if (TRK_DLG && ids.includes(TRK_DLG)) dlvTrkDlg(TRK_DLG); }
 }
 function dlvTrkAuto(list){ if (!dlvCanDispatch() || !Store.sb) return; const due = list.filter(d => d.mode === 'Courier' && trkNo(d) && !dlvClosed(d) && !['Cancelled', 'Returned'].includes(d.status) && !(d.status === 'Delivered' && d.trk && d.trk.st === 'delivered') && trkOld(d) && !TRK_ASK[d.id]).map(d => d.id).slice(0, 20); if (due.length) setTimeout(() => dlvTrack(due), 50); }
 async function dlvUploadFiles(id, files, after){
@@ -4008,6 +4020,8 @@ const DLVACT = {
     F.dlv = null; F.dlvI = null; toastOk('Sent to the delivery team.'); ACT.nav({dataset:{k:dlvHome()}}); },
   dlvOpen:t => { F.dlvI = t.dataset.id; F.dlvX = null; F.dlvMsg = ''; forceRender = true; render(); window.scrollTo(0, 0); },
   dlvTrk:t => dlvTrack([t.dataset.id], true),
+  dlvTrkV:t => dlvTrkDlg(t.dataset.id),
+  dlvTrkX:() => dlvTrkClose(),
   dlvClose:() => { F.dlvI = null; F.dlvX = null; F.dlvMsg = ''; forceRender = true; render(); },
   dlvCancelReq:async t => { const d = D.dlv.get(F.dlvI); if (!d || d.status !== 'Pending') return; if (!confirmDel(t)) return;
     await Store.set('dlv', d.id, {...d, status:'Cancelled', log:[...(d.log || []), {at:nowISO(), by:S.me, what:'Cancelled'}]}); forceRender = true; render(); },
