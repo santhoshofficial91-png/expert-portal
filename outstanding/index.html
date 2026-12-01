@@ -3700,9 +3700,9 @@ const dlvCanRevoke = d => isAdm() && !['Returned', 'Cancelled', 'Delivered'].inc
 function dlvDispCells(d){
   const cr = d.mode === 'Courier', n1v = cr ? d.cName || '' : d.driver || d.tName || '', n2v = cr ? d.docket || '' : d.vehicle || d.lr || '';
   const ed = dlvCanDispatch() && !['Returned', 'Cancelled', 'Delivered'].includes(d.status);
-  if (!ed) return `<td>${dlvPill(d.status)}${d.status === 'Returned' && d.retNote ? `<div class="mut" style="font-size:11px">${esc(d.retNote)}</div>` : ''}</td><td>${esc(d.mode || '—')}</td><td>${esc(n1v || '—')}</td><td class="mono">${esc(n2v || '—')}</td>`;
+  if (!ed) return `<td>${dlvPill(d.status)}${d.status === 'Returned' && d.retNote ? `<div class="mut" style="font-size:11px">${esc(d.retNote)}</div>` : ''}${dlvTrkLine(d)}</td><td>${esc(d.mode || '—')}</td><td>${esc(n1v || '—')}</td><td class="mono">${esc(n2v || '—')}</td>`;
   const has = dlvHas(d.id);
-  return `<td><select class="mdi" data-dst="${esc(d.id)}" aria-label="Status of ${esc(d.no)}" style="min-width:110px;max-width:150px">${DLV_ST.filter(o => o !== 'Delivered' || (has && dlvInvDone(d))).map(o => `<option ${d.status === o ? 'selected' : ''}>${o}</option>`).join('')}</select>${!dlvInvDone(d) ? '<div class="mut" style="font-size:11px;margin-top:2px">Delivered after the invoice is done</div>' : has ? '' : '<div class="mut" style="font-size:11px;margin-top:2px">Upload the proof to mark Delivered</div>'}</td>
+  return `<td><select class="mdi" data-dst="${esc(d.id)}" aria-label="Status of ${esc(d.no)}" style="min-width:110px;max-width:150px">${DLV_ST.filter(o => o !== 'Delivered' || (has && dlvInvDone(d))).map(o => `<option ${d.status === o ? 'selected' : ''}>${o}</option>`).join('')}</select>${!dlvInvDone(d) ? '<div class="mut" style="font-size:11px;margin-top:2px">Delivered after the invoice is done</div>' : has ? '' : '<div class="mut" style="font-size:11px;margin-top:2px">Upload the proof to mark Delivered</div>'}${dlvTrkLine(d)}</td>
     <td><select class="mdi" data-dmode="${esc(d.id)}" aria-label="Transporter or courier" style="min-width:105px;max-width:130px"><option value="">Select</option>${['Transporter', 'Courier'].map(o => `<option ${d.mode === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
     <td><input class="mdi" data-dn1="${esc(d.id)}" value="${esc(n1v)}" placeholder="${d.mode ? (cr ? 'Courier name' : 'Driver name') : 'Driver / courier name'}" aria-label="Driver name or courier name" style="min-width:110px;max-width:150px"></td>
     <td><input class="mdi" data-dn2="${esc(d.id)}" value="${esc(n2v)}" placeholder="${d.mode ? (cr ? 'LR / docket no' : 'Vehicle no') : 'Vehicle no / LR no'}" aria-label="Vehicle number or LR number" style="min-width:105px;max-width:140px"></td>`;
@@ -3734,6 +3734,7 @@ function dlvPrintHTML(d){
 
 function dlvListView(title, sub, list, empty){
   if (F.dlvI && D.dlv.get(F.dlvI)) return viewDlvOne(D.dlv.get(F.dlvI));
+  dlvTrkAuto(list);
   const q = (F.dlq || '').trim().toLowerCase(), L = list.filter(d => !q || [d.no, d.party, d.enq, d.soNo, uname(d.by), d.status, d.vehicle, d.docket].join(' ').toLowerCase().includes(q));
   return `<div class="head"><div><h1>${title}</h1><p class="sub">${sub}</p></div><div class="mut">${L.length} request${L.length === 1 ? '' : 's'}</div></div>
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="dlq" data-f="dlq" type="search" placeholder="DR no, customer, ENQ, vehicle, docket" value="${esc(F.dlq || '')}" autocomplete="off"></label></div>${dlvTable(L, empty)}`;
@@ -3761,7 +3762,7 @@ function viewDlvOne(d){
       <div class="tw" style="margin-top:10px"><table><thead><tr><th>Product</th><th>ENQ</th><th class="r">Qty</th><th>Unit</th></tr></thead><tbody>${(d.lines || []).map(l => `<tr><td class="wrap">${esc(l.name)}</td><td>${esc(l.enq || '—')}</td><td class="r num">${l.qty}</td><td>${esc(l.unit || '')}</td></tr>`).join('')}</tbody></table></div></div>
     <div class="card"><h2 style="margin:0 0 8px">Dispatch</h2>${disp}
       <h2 style="margin:14px 0 6px">Files <span class="mut" style="font-weight:500;font-size:12px">LR copy, proof of delivery · up to 5 photos + 5 PDFs</span></h2><div id="dlvfiles" class="mut">Loading…</div></div>
-  </div>
+  </div>${dlvTrkCard(d)}
   ${(d.log || []).length ? `<div class="card" style="margin-top:12px"><h2 style="margin:0 0 6px">History</h2>${d.log.slice().reverse().map(h => `<div style="font-size:13px;padding:3px 0">${esc(new Date(h.at).toLocaleString('en-IN', {timeZone:'Asia/Kolkata', day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit', hour12:true}))} · <b>${esc(h.what)}</b> · ${esc(uname(h.by) || '')}</div>`).join('')}</div>` : ''}`;
 }
 /* files: storage bucket pr-files, folder dlv/<request id>/ */
@@ -3814,7 +3815,45 @@ async function dlvSetDisp(id, k, v){
   if (JSON.stringify(nd) === JSON.stringify(d)) return;
   nd.log = [...(d.log || []), {at:nowISO(), by:S.me, what:'Delivery details updated'}];
   await Store.set('dlv', id, nd); if (k === 'mode'){ forceRender = true; render(); }
+  if (nd.mode === 'Courier' && nd.docket && (k === 'n2' || k === 'n1' || k === 'mode')) setTimeout(() => dlvTrack([id], true, true), 300);
 }
+/* ---------- Courier tracking (TrackingMore, through the courier-track function) ----------
+   Courier requests with a docket number are tracked when the delivery list opens (at most every 3 hours, also by a server job),
+   and right away when the docket number is typed. The status moves forward by itself (In Transit / Out for Delivery);
+   Delivered still needs the invoice and the proof of delivery. */
+const TRK_ASK = {}, trkNo = d => String(d.docket || '').replace(/\s+/g, '');
+const trkTime = t => { const m = /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)/.exec(t || ''); if (!m) return ''; const h = +m[4]; return `${m[3]}-${m[2]}-${m[1]} ${(h % 12) || 12}:${m[5]} ${h < 12 ? 'AM' : 'PM'}`; };
+const trkCls = k => k === 'delivered' ? 'good' : ['exception', 'undelivered', 'expired', 'notfound'].includes(k) ? 'bad' : k === 'pickup' || k === 'transit' ? 'info' : 'warn';
+const trkOld = d => !d.trk || d.trk.no !== trkNo(d) || !d.trk.at || Date.now() - Date.parse(d.trk.at) > 3 * 3600e3;
+function dlvTrkLine(d){
+  if (d.mode !== 'Courier' || !trkNo(d)) return '';
+  const t = d.trk && d.trk.no === trkNo(d) ? d.trk : null, busy = TRK_ASK[d.id] === 1;
+  const btn = dlvCanDispatch() ? `<button class="btn sm" data-act="dlvTrk" data-id="${esc(d.id)}" title="Check the courier status now" aria-label="Check the courier status of ${esc(d.no)} now" style="min-height:26px;padding:2px 8px">${busy ? '…' : '🔄'}</button>` : '';
+  if (!t) return `<div style="margin-top:4px;font-size:11px" class="mut">📦 ${busy ? 'Checking the courier…' : 'Courier status not checked yet'} ${btn}</div>`;
+  if (t.err && !t.st) return `<div style="margin-top:4px;font-size:11px;color:#b45309">📦 ${esc(t.err)} ${btn}</div>`;
+  const last = String(t.last || '').replace(/,\s*\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?$/, '');
+  return `<div style="margin-top:4px;font-size:11px;line-height:1.35;max-width:190px"><span class="pill ${trkCls(t.st)}" style="font-size:11px">📦 ${esc(t.txt || t.st)}</span> ${btn}${last ? `<div>${esc(last.length > 70 ? last.slice(0, 68) + '…' : last)}</div>` : ''}<div class="mut">${esc(trkTime(t.time))}${t.st === 'delivered' && d.status !== 'Delivered' ? ' · upload the proof to close' : ''}</div><button class="btn sm" data-act="dlvOpen" data-id="${esc(d.id)}" style="min-height:24px;padding:1px 8px;margin-top:2px">Courier details</button></div>`;
+}
+function dlvTrkCard(d){
+  if (d.mode !== 'Courier' || !trkNo(d)) return '';
+  const t = d.trk && d.trk.no === trkNo(d) ? d.trk : null;
+  const ev = t && t.ev && t.ev.length ? `<div style="margin-top:8px">${t.ev.map((e, i) => `<div style="display:flex;gap:10px;padding:6px 0;border-top:${i ? '1px solid #e5e7eb' : '0'};font-size:13px"><div class="mut" style="min-width:118px">${esc(trkTime(e.at))}</div><div${i ? '' : ' style="font-weight:700"'}>${esc(String(e.what || '').replace(/,\s*$/, ''))}</div></div>`).join('')}</div>` : '';
+  return `<div class="card" style="margin-top:12px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"><h2 style="margin:0">Courier tracking <span class="mut" style="font-weight:500;font-size:13px">${esc(d.cName || '')} · ${esc(trkNo(d))}</span></h2>${dlvCanDispatch() ? `<button class="btn sm" data-act="dlvTrk" data-id="${esc(d.id)}">🔄 Check now</button>` : ''}</div>
+    ${t ? (t.st ? `<p style="margin:8px 0 0"><span class="pill ${trkCls(t.st)}">${esc(t.txt || t.st)}</span> <span class="mut" style="font-size:12px">checked ${esc(new Date(t.at).toLocaleString('en-IN', {timeZone:'Asia/Kolkata', day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit', hour12:true}))}</span></p>` : '') + (t.err ? `<p style="margin:6px 0 0;color:#b45309;font-size:13px">${esc(t.err)}</p>` : '') + ev : '<p class="mut" style="margin:8px 0 0">Not checked yet.</p>'}
+    <p class="mut" style="font-size:12px;margin:8px 0 0">The status moves to In Transit / Out for Delivery by itself. Delivered still needs the invoice and the proof of delivery.</p></div>`;
+}
+async function dlvTrack(ids, force, quiet){
+  if (!Store.sb || !dlvCanDispatch()) return; ids = ids.filter(id => force || !TRK_ASK[id]); if (!ids.length) return;
+  ids.forEach(id => TRK_ASK[id] = 1); forceRender = true; render();
+  try { const ss = (await Store.sb.auth.getSession()).data.session; if (!ss) throw new Error('Please sign in again.');
+    const r = await fetch(SB.url + '/functions/v1/courier-track', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + ss.access_token, apikey:SB.key}, body:JSON.stringify({ids, force:!!force})});
+    const j = await r.json().catch(() => ({})); if (j.error) throw new Error(j.error);
+    (j.out || []).forEach(o => { const d = D.dlv.get(o.id); if (d && o.trk) D.dlv.set(o.id, {...d, trk:o.trk, ...(o.status ? {status:o.status} : {})}); });
+    if (force && !quiet){ const o = (j.out || [])[0]; if (o && o.err) toast('Courier: ' + o.err); else if (o && o.trk) toastOk('Courier: ' + (o.trk.txt || o.trk.st)); }
+  } catch(e){ if (force && !quiet) toast('Could not check the courier: ' + e.message); }
+  finally { ids.forEach(id => TRK_ASK[id] = 2); forceRender = true; render(); }
+}
+function dlvTrkAuto(list){ if (!dlvCanDispatch() || !Store.sb) return; const due = list.filter(d => d.mode === 'Courier' && trkNo(d) && !['Delivered', 'Cancelled', 'Returned'].includes(d.status) && trkOld(d) && !TRK_ASK[d.id]).map(d => d.id).slice(0, 20); if (due.length) setTimeout(() => dlvTrack(due), 50); }
 async function dlvUploadFiles(id, files, after){
   if (!Store.sb){ toast('Uploading works only on the live site.'); return; }
   let L = []; try { L = await dlvFiles(id); } catch(e){}
@@ -3899,6 +3938,7 @@ const DLVACT = {
     DLV_TEAM.forEach(to => { if (to !== S.me) Store.set('chats', uid('c'), {from:S.me, to, text:`🚚 New delivery request ${doc.no}\nCustomer: ${doc.party}\nDelivery date: ${fmtD(doc.dlvDate)}\n${L.map(l => '• ' + l.name + ' – ' + l.qty + (l.unit ? ' ' + l.unit : '')).join('\n')}`, at:nowISO()}).catch(() => {}); });
     F.dlv = null; F.dlvI = null; toastOk('Sent to the delivery team.'); ACT.nav({dataset:{k:dlvHome()}}); },
   dlvOpen:t => { F.dlvI = t.dataset.id; F.dlvX = null; F.dlvMsg = ''; forceRender = true; render(); window.scrollTo(0, 0); },
+  dlvTrk:t => dlvTrack([t.dataset.id], true),
   dlvClose:() => { F.dlvI = null; F.dlvX = null; F.dlvMsg = ''; forceRender = true; render(); },
   dlvCancelReq:async t => { const d = D.dlv.get(F.dlvI); if (!d || d.status !== 'Pending') return; if (!confirmDel(t)) return;
     await Store.set('dlv', d.id, {...d, status:'Cancelled', log:[...(d.log || []), {at:nowISO(), by:S.me, what:'Cancelled'}]}); forceRender = true; render(); },
@@ -3915,6 +3955,7 @@ const DLVACT = {
       log:[...(d.log || []), {at:nowISO(), by:S.me, what:chg ? 'Status: ' + x.status : 'Delivery details updated'}]};
     try { await Store.set('dlv', d.id, nd); } catch(err){ return bad('Could not save: ' + err.message); }
     if (chg && d.by && d.by !== S.me) Store.set('chats', uid('c'), {from:S.me, to:d.by, text:`🚚 ${d.no} (${d.party}) is now ${x.status}.` + (x.mode === 'Courier' ? `\nCourier: ${keep.cName} · Docket ${keep.docket}` : x.mode === 'Transporter' ? `\nTransporter: ${keep.tName} · Vehicle ${keep.vehicle}${keep.driver ? ' · Driver ' + keep.driver : ''}${keep.driverMob ? ' ' + keep.driverMob : ''}` : ''), at:nowISO()}).catch(() => {});
+    if (nd.mode === 'Courier' && nd.docket && nd.status !== 'Delivered') setTimeout(() => dlvTrack([d.id], true, true), 300);
     toastOk(x.status === 'Delivered' ? 'Marked Delivered.' : 'Delivery details saved.'); F.dlvX = null; F.dlvMsg = ''; if (x.status === 'Delivered'){ F.dlvI = null; } forceRender = true; render(); },
   dlvFDel:async t => { if (!confirmDel(t)) return; const fid = document.querySelector('.ovl #dlvfiles') ? F.dlvFI : F.dlvI; const q = await Store.sb.storage.from(DLV_BK).remove(['dlv/' + fid + '/' + t.dataset.n]); if (q.error || !(q.data || []).length) toast('Could not delete: ' + ((q.error && q.error.message) || 'not allowed')); else { let L = []; try { L = await dlvFiles(fid); } catch(e){} if (!L.length && DLV_HAS) delete DLV_HAS[fid]; } dlvFilesDraw(fid); },
   noop:() => {},
