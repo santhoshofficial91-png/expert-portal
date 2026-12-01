@@ -4792,7 +4792,7 @@ const PORACT = {
     try { if (Store.sb){ const {data:row, error} = await Store.sb.from('docs').insert({col:'por', id, data:doc}).select('data').single(); if (error) throw error; Object.assign(doc, row.data, {id}); D.por.set(id, doc); } else await Store.set('por', id, doc);
       if (Store.sb){ const r = await porUpload(id, d.files, 'int'); if (r.bad.length) toast('Not attached: ' + r.bad.join('; ')); }
     } catch(err){ t.disabled = false; t.textContent = 'Send Request to Hariharan'; e.textContent = 'Could not send: ' + (err.message || err); return; }
-    if (PO_DESK !== S.me) Store.set('chats', uid('c'), {from:S.me, to:PO_DESK, text:`🧾 New PO request ${doc.no} from ${me()?.name || ''}${doc.remarks ? '\nRemarks: ' + doc.remarks : ''}\nOpen Raise Request → Request Received.`, at:nowISO()}).catch(() => {});
+    if (PO_DESK !== S.me) Store.set('chats', uid('c'), {from:S.me, to:PO_DESK, text:`🧾 New PO request ${doc.no} from ${me()?.name || ''}${doc.remarks ? '\nRemarks: ' + doc.remarks : ''}\nOpen Raise PO Request → Request Received.`, at:nowISO()}).catch(() => {});
     await logAct('Inventory', `PO request sent: ${doc.no}`); F.porN = null; toastOk(`${doc.no} sent to Hariharan.`); ACT.nav({dataset:{k:'por_mine'}}); },
   porView:t => porFilesDlg(t.dataset.id),
   porTally:t => { const id = t.dataset.id; porPick(false, async fl => { t.disabled = true; t.textContent = 'Uploading…'; const r = await porUpload(id, fl, 'tally'); if (r.bad.length) toast('Not attached: ' + r.bad.join('; ')); if (r.n){ porTally[id] = true; F.porTF = F.porTF || {}; F.porTF[id] = fl[0]; toastOk('Tally PO attached. Now choose PO Raised.'); } forceRender = true; render(); }); },
@@ -5023,6 +5023,7 @@ render(); Store.init();
       const it = {k:n[0], label:n[1]};
       if (n[0] === 'create') it.children = (isAdm() ? ['Area','Sub Admin','Manager','Executive'] : ['Area','Manager','Executive']).map(r => ({k:'create', role:r, label:r}));
       if (n[0] === 'chat') it.badge = chatUnread();
+      if (n[0] === 'por_recv') it.badge = porAll().filter(d => d.status !== 'PO Raised').length;
       if (n[0] === 'outstanding' && isTop()) it.badge = missedN;
       return it;
     });
