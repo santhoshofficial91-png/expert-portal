@@ -1028,7 +1028,7 @@ window.advRun=async function(files,log,kind){var ex=kind==='exp',out=[];var item
   if(/\.zip$/i.test(nm)){await lib(JSZ);var z=await window.JSZip.loadAsync(buf);var ents=Object.keys(z.files).filter(function(k){return /\.pdf$/i.test(k)&&!z.files[k].dir});if(!ents.length)out.push({f:nm,ok:false,msg:'No PDF files found in this zip.'});for(var k of ents){items.push({f:k.split('/').pop(),buf:await z.files[k].async('arraybuffer')})}}
   else if(/\.pdf$/i.test(nm))items.push({f:nm,buf:buf});else out.push({f:nm,ok:false,msg:'Not a zip or PDF file.'})}catch(e){out.push({f:nm,ok:false,msg:'Could not open: '+e.message})}}
  var used={},paidNow=[],PDFS={};PAY.forEach(function(r){if(r[23])used[key(r[23])]=r[0]});EXP.forEach(function(r){if(r[19])used[key(r[19])]=r[0]});
- for(var it of items){if(log)log('Reading '+it.f+' ...');var a=null;try{a=await readPdf(it.buf)}catch(e){out.push({f:it.f,ok:false,msg:'Could not read the PDF: '+e.message});continue}
+ for(var it of items){if(log)log('Reading '+it.f+' ...');var a=null;try{a=await readPdf(it.buf.slice(0))}catch(e){out.push({f:it.f,ok:false,msg:'Could not read the PDF: '+e.message});continue}
   if(!a){out.push({f:it.f,ok:false,msg:'This does not look like a payment advice.'});continue}
   var base={f:it.f,to:a.ben,amt:a.amt,rem:a.rem};
   if(!/success/i.test(a.st)){out.push(Object.assign(base,{ok:false,msg:'Transaction status is "'+a.st+'", not Success.'}));continue}

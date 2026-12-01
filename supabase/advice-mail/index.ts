@@ -89,7 +89,8 @@ Deno.serve(async (req) => {
       const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`, td = 'style="border:1px solid #ccc;padding:4px 6px"';
       const tbl = L.length ? `<table style="border-collapse:collapse;font-size:12px;margin:0 0 12px"><tr><th ${td}>Sl</th><th ${td}>Product</th><th ${td}>Qty</th><th ${td}>Rate</th><th ${td}>Amount</th><th ${td}>GST %</th></tr>` +
         L.map((l, i) => `<tr><td ${td}>${i + 1}</td><td ${td}>${E(l.name)}</td><td ${td} align="right">${E(l.qty)} ${E(l.unit || '')}</td><td ${td} align="right">${n2(l.rate)}</td><td ${td} align="right">${n2(l.value)}</td><td ${td} align="right">${E(l.gst || 0)}</td></tr>`).join('') + '</table>' : '';
-      const EQ = enqOf([po?.enq, ...L.map((l) => l.enq)], L.map((l) => l.name));
+      const pm = poNo ? (await admin.from('pr_po').select('enq').ilike('po_num', poNo).limit(1).maybeSingle()).data : null;
+      const EQ = enqOf([po?.enq, ...L.map((l) => l.enq), pm?.enq], L.map((l) => l.name));
       const subject = `Purchase Order – ${poNo} – ${sup}${val ? ' – ₹' + n2(val) : ''}${por ? ' (' + por.no + ')' : ''} – ${enqTxt(EQ)}`;
       const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p(`Dear ${E(u.name || 'Sir/Madam')},`) +
         p(por ? `Your PO request <b>${E(por.no)}</b> has been raised.` : `Please find the purchase order <b>${E(poNo)}</b> below.`) +
@@ -134,14 +135,15 @@ Deno.serve(async (req) => {
       (HASPDF ? p('The payment advice is attached.') : '') +
       `<p style="margin:0">Regards,<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
     // subject: the same PO number / purpose as the body
-    const EQ = enqOf([r.enq], []);
+    const pm2 = realPo ? (await admin.from('pr_po').select('enq').ilike('po_num', realPo).limit(1).maybeSingle()).data : null;
+    const EQ = enqOf([r.enq, pm2?.enq], []);
     const subject = `Payment Done – ${what} – ${ben} – ₹${n2(a.amt)} – ${enqTxt(EQ)}`;
     let pdf = String(body.pdf || ''), fname = String(body.filename || '');
     // no PDF sent with the call (a resend): use the advice PDF saved with the request in storage (pr-files/<kind>/<id>/…_advice_….pdf)
     if (!pdf) {
       const dir = (exp ? 'exp' : 'pay') + '/' + id;
       const { data: L } = await admin.storage.from('pr-files').list(dir, { limit: 100 });
-      const f = (L || []).filter((x: any) => /_advice_/i.test(x.name)).sort((a: any, b: any) => String(b.name).localeCompare(String(a.name)))[0];
+      const f = (L || []).filter((x: any) => /_advice_/i.test(x.name) && +(x.metadata?.size || 0) > 0).sort((a: any, b: any) => String(b.name).localeCompare(String(a.name)))[0];
       if (f) { const { data: blob } = await admin.storage.from('pr-files').download(dir + '/' + f.name);
         if (blob) { const u = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < u.length; i += 32768) bin += String.fromCharCode(...u.subarray(i, i + 32768)); pdf = btoa(bin); fname = 'Payment Advice ' + id + '.pdf'; } }
     }
