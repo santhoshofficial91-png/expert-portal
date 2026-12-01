@@ -456,8 +456,8 @@ function buildNav(){
   oi.filter(it => !used.has(it.k)).forEach(it => { h += it.children ? itemHTML('outstanding', it) : topBtn('outstanding', it); });
   $('#nav').innerHTML = h;
 }
-function sendGo(){ if (!pendingGo || !frameReady) return; try { $('#frame').contentWindow.postMessage({type:'portal-go', k: pendingGo.k, role: pendingGo.role || ''}, location.origin); } catch(e){} pendingGo = null; }
-function goSub(m, k, role){ pendingGo = {k, role}; if (current !== m) openView(m); sendGo(); }
+function sendGo(){ if (!pendingGo || !frameReady) return; try { $('#frame').contentWindow.postMessage({type:'portal-go', k: pendingGo.k, role: pendingGo.role || '', ...(pendingGo.sup ? {sup: pendingGo.sup} : {})}, location.origin); } catch(e){} pendingGo = null; }
+function goSub(m, k, role, sup){ pendingGo = {k, role, ...(sup ? {sup} : {})}; if (current !== m) openView(m); sendGo(); }
 $('#nav').addEventListener('click', ev => {
   const g = ev.target.closest('.gh[data-g]');
   if (g){
@@ -510,7 +510,7 @@ window.addEventListener('message', ev => {
   if (d && d.type === 'portal-bell'){ if (P) togglePanel(); return; }
   if (d && d.type === 'portal-ready'){ updateBadge(); return; }
   // a module asks to open another module's page (e.g. Supplier List in Payment Request)
-  if (d && d.type === 'portal-go-sub' && d.mod && d.k && Object.values(MODULES).some(m => m.key === d.mod) && viewAllowed(d.mod)){ goSub(d.mod, d.k, ''); return; }
+  if (d && d.type === 'portal-go-sub' && d.mod && d.k && Object.values(MODULES).some(m => m.key === d.mod) && viewAllowed(d.mod)){ goSub(d.mod, d.k, '', d.sup && typeof d.sup === 'object' ? {name: String(d.sup.name || '').slice(0, 200), gst: String(d.sup.gst || '').slice(0, 20)} : null); return; }
   // the frame changed module by itself (browser Back / Forward between modules): follow it
   if (d && d.type === 'portal-nav' && P && d.mod && d.mod !== current && Object.values(MODULES).some(m => m.key === d.mod) && viewAllowed(d.mod)){
     current = frameMod = d.mod; frameReady = true; pendingGo = null; try { localStorage.setItem('portal_last', current); } catch(e){}

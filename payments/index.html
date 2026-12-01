@@ -1076,7 +1076,11 @@ function noAccess(){var l=$('login');if(l)l.innerHTML='<div style="padding:40px;
  addEventListener('message',function(ev){if(ev.origin!==location.origin||ev.source!==parent)return;var d=ev.data;if(d&&d.type==='portal-badge'){BELLN=+d.n||0;ensureBell()}});
  try{parent.postMessage({type:'portal-ready'},location.origin)}catch(x){}
  var _r=render;render=function(){var x=_r.apply(this,arguments);emit();ensureBell();return x};
- addEventListener('message',function(ev){if(ev.origin!==location.origin||ev.source!==parent)return;var d=ev.data;if(!d||d.type!=='portal-go'||!ME)return;var k=String(d.k||'');if(!menu().some(function(x){return x[0]===k}))return;EDIT=null;UNL=null;POEDIT=null;PEDIT=null;EEDIT=null;EUNL=null;render(k)});
+ addEventListener('message',function(ev){if(ev.origin!==location.origin||ev.source!==parent)return;var d=ev.data;if(!d||d.type!=='portal-go'||!ME)return;var k=String(d.k||'');if(!menu().some(function(x){return x[0]===k}))return;EDIT=null;UNL=null;POEDIT=null;PEDIT=null;EEDIT=null;EUNL=null;render(k);if(k==='csup'&&d.sup)supOpenFor(d.sup)});
+ // "Map executive" from a Purchase Order / Invoice list: open that supplier's Edit form at the Executive box
+ async function supOpenFor(o){var g=String(o.gst||'').toUpperCase().replace(/\s/g,''),nk=supKey(o.name);if(!SUP.length)await loadSup();var x=(g&&SUP.filter(function(y){return String(y.gstin||'').toUpperCase()===g})[0])||SUP.filter(function(y){return supKey(y.name)===nk})[0];
+  if(!x){SUPQ=String(o.name||'');SUPPG=1;render('csup');return}if(!supCanEdit()){SUPQ=x.name;SUPPG=1;render('csup');return}
+  SUPED=x.id;SUPDR=null;render('csup');setTimeout(function(){var el=document.getElementById('supexe');if(el){el.scrollIntoView({block:'center'});try{el.focus({preventScroll:true})}catch(_){el.focus()}el.style.outline='3px solid #f5a524';setTimeout(function(){el.style.outline=''},2500)}},60)}
  setInterval(emit,1500);emit();
 })();
 boot();
