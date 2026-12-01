@@ -255,7 +255,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261201090559';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261201090941';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -427,9 +427,9 @@ function buildNav(){
   // Outstanding: customer outstanding + collection (after Purchase)
   const ost = ['outstanding', 'collection'].map(get).filter(Boolean), acc = ['ledgers'].map(get).filter(Boolean),
     ostH = (ost.length ? groupHTML('outst', 'Outstanding', sub(ost), anyOn(ost)) : '') + (acc.length ? groupHTML('accounts', 'Accounts', sub(acc), anyOn(acc)) : '');
-  // Raise Request (after Purchase): PO request (raise / pending / received / raised) + the Payment Request items
+  // Raise PO Request (after Purchase): raise / pending / received / raised
   const por = ['por_new', 'por_mine', 'por_recv', 'por_done'].map(get).filter(Boolean), porH = sub(por), porOn = anyOn(por) || (current === 'outstanding' && /^por_/.test((MOD_NAV.outstanding || {}).view || ''));
-  const rrG = (extra, extraOn) => (por.length || extra) ? groupHTML('raisereq', 'Raise Request', porH + (extra || ''), porOn || extraOn) : '';
+  const rrG = (extra, extraOn) => (por.length || extra) ? groupHTML('raisereq', 'Raise PO Request', porH + (extra || ''), porOn || extraOn) : '';
   if (!hasPay){ if (purV.length) h += groupHTML('purchase', 'Purchase', purVH, purVOn); h += rrG('', false) + ostH; }
   // Purchase + Payment Request (from the Payment Request module)
   if (hasPay){
@@ -447,7 +447,8 @@ function buildNav(){
       const act = list => list.some(it => isOn('payments', it));
       const pod = pur.filter(c => c.k === 'pod'), pur1 = pur.filter(c => c.k !== 'pod');
       if (pur.length || purV.length) h += groupHTML('purchase', 'Purchase', pur1.map(it => subBtn('payments', it, false)).join('') + purVH + pod.map(it => subBtn('payments', it, false)).join(''), act(pur) || purVOn);
-      h += rrG(prL.map(it => subBtn('payments', it, false)).join(''), act(prL)) + ostH;
+      h += rrG('', false) + ostH;
+      if (prL.length) h += groupHTML('expenses', 'Payment Request', prL.map(it => subBtn('payments', it, false)).join(''), act(prL));
     }
   }
   ['smp_pend'].forEach(k => { const it = get(k); if (it) h += topBtn('outstanding', it); });
