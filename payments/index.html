@@ -1183,6 +1183,40 @@ function hook(){var v=document.getElementById('view');if(v){mo.observe(v,{childL
 hook();
 document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-files],[data-fup]');if(!b)return;e.preventDefault();e.stopPropagation();var p=(b.dataset.files||b.dataset.fup).split('|');if(b.dataset.fup)quickUp(p[0],p[1]);else open(p[0],p[1])},true);
 })();
+
+/* Admin: tick several Paid requests and resend their payment advice mails in one go (each goes separately to its own requester and CC) */
+(function(){
+var SEL={};
+function isAdm(){return ME&&ME.role==='admin'&&!ME.sub}
+function deco(){var v=document.getElementById('view');if(!v||!isAdm()||(CUR!=='paid'&&CUR!=='expaid'))return;
+ v.querySelectorAll('table').forEach(function(tb){var rows=[].slice.call(tb.querySelectorAll('tbody tr')).filter(function(tr){return tr.querySelector('[data-advre]')});if(!rows.length)return;
+  var hr=tb.querySelector('thead tr:last-child')||tb.querySelector('thead tr');
+  if(hr&&!hr.querySelector('.rsh')){var th=document.createElement('th');th.className='rsh';th.innerHTML='<label style="display:flex;gap:4px;align-items:center;white-space:nowrap"><input type="checkbox" class="rsall" aria-label="Tick all for resend" style="width:18px;height:18px;min-width:0;padding:0;margin:0"> Resend mail</label>';hr.insertBefore(th,hr.firstChild);
+   tb.querySelectorAll('thead tr').forEach(function(t){if(t!==hr&&!t.querySelector('.rsh2')){var c=document.createElement(t.querySelector('th')?'th':'td');c.className='rsh2';t.insertBefore(c,t.firstChild)}})}
+  tb.querySelectorAll('tbody tr').forEach(function(tr){if(tr.querySelector('.rsc'))return;var b=tr.querySelector('[data-advre]'),td=document.createElement('td');td.className='rsc';
+   if(b){var pp=b.dataset.advre.split('|'),rr=(pp[0]==='exp'?EXP:PAY)[+pp[1]],k=pp[0]+'|'+(rr?rr[0]:'');td.innerHTML='<input type="checkbox" class="rsbox" data-k="'+k+'" aria-label="Tick to resend the advice mail" style="width:18px;height:18px;min-width:0;padding:0;margin:0"'+(SEL[k]?' checked':'')+'>'}tr.insertBefore(td,tr.firstChild)});
+  if(!v.querySelector('#rsbar')){var bar=document.createElement('div');bar.id='rsbar';bar.style.cssText='display:flex;gap:10px;align-items:center;margin:0 0 8px;flex-wrap:wrap';tb.parentNode.parentNode.insertBefore(bar,tb.parentNode)}
+ });
+ bar();}
+function bar(){var b=document.getElementById('rsbar');if(!b)return;var n=Object.keys(SEL).length;b.innerHTML='<button class="btn" type="button" id="rsgo"'+(n?'':' disabled')+'>✉ Resend mail'+(n?' ('+n+')':'')+'</button><span class="mut" style="font-size:12px">'+(n?'Each ticked request gets its own mail, to its requester with the usual CC. The saved advice PDF is attached when there is one.':'Tick the requests whose payment advice mail should go again.')+'</span>'}
+async function run(){var ks=Object.keys(SEL);if(!ks.length)return;var L=ks.map(function(k){var p=k.split('|');return {k:p[0],r:(p[0]==='exp'?EXP:PAY).filter(function(y){return y[0]===p[1]})[0]}}).filter(function(x){return x.r});
+ var d=dlg('<h2>Resend payment advice mails</h2><p>'+L.length+' mail'+(L.length>1?'s':'')+' will go, one per request.</p><div id="rslist" style="max-height:50vh;overflow:auto"></div><div class="row"><button class="btn" type="submit" id="rsok">Send '+L.length+' mail'+(L.length>1?'s':'')+'</button><button class="sb" type="button" id="rsx">Cancel</button></div>');
+ var list=d.querySelector('#rslist');list.innerHTML='<table class="t" style="width:100%;font-size:13px"><tbody>'+L.map(function(x,i){return '<tr><td><b>'+esc(x.r[0])+'</b></td><td style="text-align:left">'+esc(x.k==='exp'?(x.r[4]||''):(x.r[5]||''))+'</td><td style="text-align:left" id="rs_'+i+'">Ready</td></tr>'}).join('')+'</tbody></table>';
+ d.querySelector('#rsx').onclick=function(){d.remove()};
+ d.firstChild.onsubmit=async function(ev){ev.preventDefault();var ok=d.querySelector('#rsok');ok.disabled=true;d.querySelector('#rsx').disabled=true;var good=0;
+  for(var i=0;i<L.length;i++){var x=L[i],c=d.querySelector('#rs_'+i);c.textContent='Sending…';
+   try{var q=await SB.functions.invoke('advice-mail',{body:{kind:x.k,id:x.r[0],resend:true}});var res=q.data||{};if(q.error&&!res.error){try{res=await q.error.context.json()}catch(_){res={error:q.error.message}}}
+    if(!res.ok)throw new Error(res.error||'unknown error');good++;c.innerHTML='✅ Sent to '+esc(res.to)+(res.pdf?' · PDF attached':' · <b>no PDF</b> (use Resend mail on this row to pick it)');delete SEL[x.k+'|'+x.r[0]]}
+   catch(err){c.textContent='❌ Not sent: '+err.message}}
+  d.querySelector('.row').innerHTML='<span style="margin-right:auto"><b>'+good+'</b> of '+L.length+' sent.</span><button class="btn" type="button" id="rsc">Close</button>';d.querySelector('#rsc').onclick=function(){d.remove();render(CUR)}};
+}
+document.addEventListener('change',function(e){var t=e.target;if(t.classList&&t.classList.contains('rsbox')){if(t.checked)SEL[t.dataset.k]=1;else delete SEL[t.dataset.k];bar();return}
+ if(t.classList&&t.classList.contains('rsall')){var tb=t.closest('table');tb.querySelectorAll('.rsbox').forEach(function(b){b.checked=t.checked;if(t.checked)SEL[b.dataset.k]=1;else delete SEL[b.dataset.k]});bar()}});
+document.addEventListener('click',function(e){if(e.target.closest&&e.target.closest('#rsgo')){e.preventDefault();run()}});
+var mo=new MutationObserver(function(){mo.disconnect();try{deco()}finally{hook()}});
+function hook(){var v=document.getElementById('view');if(v)mo.observe(v,{childList:true,subtree:true});else setTimeout(hook,500)}
+hook();
+})();
 </script>
 <!-- v: executive entry row at bottom -->
 </body>
