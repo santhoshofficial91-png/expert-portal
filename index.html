@@ -255,7 +255,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261201052552';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261201052720';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -685,7 +685,9 @@ async function markRead(ids){
 }
 function nextPop(){
   if (popOpen || !P) return;
-  const q = unreadNotes().filter(n => n.kind === 'push').sort((a, b) => a.id - b.id);
+  // app-update notices: show only the newest one; its button clears the older ones too (someone away for days sees one, not ten)
+  const all = unreadNotes().filter(n => n.kind === 'push').sort((a, b) => a.id - b.id), ups = all.filter(isUpd), oldUps = ups.slice(0, -1).map(x => x.id);
+  const q = [...all.filter(n => !isUpd(n)), ...ups.slice(-1)];
   if (!q.length) return;
   const n = q[0]; popOpen = true;
   const box = $('#npop');
@@ -693,7 +695,7 @@ function nextPop(){
     <h2 id="npt">${esc(n.title || 'Notification')}</h2><div class="meta">From ${esc(n.sender_name || '—')} · ${fmtWhen(n.created_at)}</div>
     <div class="body">${esc(n.body)}</div><div class="fr">${isUpd(n) ? '<button class="btn" id="npok">Refresh now</button>' : '<button class="btn" id="npok">OK</button>'}</div></div>`;
   box.classList.remove('hide'); setTimeout(() => { const b = $('#npok'); if (b) b.focus(); }, 30);
-  $('#npok').onclick = async () => { $('#npok').disabled = true; await markRead([n.id]); if (isUpd(n)){ location.reload(); return; } box.classList.add('hide'); box.innerHTML = ''; popOpen = false; nextPop(); };
+  $('#npok').onclick = async () => { $('#npok').disabled = true; await markRead(isUpd(n) ? [...oldUps, n.id] : [n.id]); if (isUpd(n)){ location.reload(); return; } box.classList.add('hide'); box.innerHTML = ''; popOpen = false; nextPop(); };
 }
 function renderPanel(){
   const list = NOTES.length ? NOTES.map(n => `<button class="ni ${!READS.has(n.id) && n.sender !== P.id ? 'un' : ''}" data-n="${n.id}"><b>${esc(n.title || 'Notification')}</b>${n.body ? `<p>${esc(n.body)}</p>` : ''}<small>${n.sender === P.id ? 'You' : esc(n.sender_name || 'System')} · ${fmtWhen(n.created_at)}${n.kind === 'push' ? ' · message' : ''}</small></button>`).join('') : '<div class="nempty">No notifications yet.</div>';
