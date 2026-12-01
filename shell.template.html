@@ -471,6 +471,8 @@ window.addEventListener('message', ev => {
   const d = ev.data;
   if (d && d.type === 'portal-bell'){ if (P) togglePanel(); return; }
   if (d && d.type === 'portal-ready'){ updateBadge(); return; }
+  // a module asks to open another module's page (e.g. Supplier List in Payment Request)
+  if (d && d.type === 'portal-go-sub' && d.mod && d.k && Object.values(MODULES).some(m => m.key === d.mod) && viewAllowed(d.mod)){ goSub(d.mod, d.k, ''); return; }
   // the frame changed module by itself (browser Back / Forward between modules): follow it
   if (d && d.type === 'portal-nav' && P && d.mod && d.mod !== current && Object.values(MODULES).some(m => m.key === d.mod) && viewAllowed(d.mod)){
     current = frameMod = d.mod; frameReady = true; pendingGo = null; try { localStorage.setItem('portal_last', current); } catch(e){}
