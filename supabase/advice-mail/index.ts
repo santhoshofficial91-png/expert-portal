@@ -54,7 +54,8 @@ Deno.serve(async (req) => {
     if (!r) return json({ error: 'request not found' }, 404);
     if (r.status !== 'Paid' || !r.advice) return json({ error: 'request is not Paid with an advice' }, 400);
     const sentKey = id + '_' + String(r.advice.ref || '');
-    if (await getDoc('advmail', sentKey)) return json({ ok: true, already: true });
+    const prev = await getDoc('advmail', sentKey);
+    if (prev && !body.resend) return json({ ok: true, already: true });
 
     const u = r.requester_id ? await getDoc('users', r.requester_id) : null;
     const to = u && ok(u.email) ? String(u.email).trim() : '';
@@ -69,20 +70,29 @@ Deno.serve(async (req) => {
     // what the payment is for: the full PO number when the request has a real one, else the purpose and the request number
     const po = String(r.po || '').trim(), realPo = /\d/.test(po) ? po : '', what = realPo || `${exp ? 'Expense' : (r.purpose || 'Payment')} (${id})`;
     const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
-    const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p(`Dear ${E(u.name || r.req_name || 'Sir/Madam')},`) +
+    const mkHtml = (HASPDF: boolean) => `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p(`Dear ${E(u.name || r.req_name || 'Sir/Madam')},`) +
       p(`The payment for your request <b>${E(what)}</b> has been released.`) +
       p(lines.map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
-      (body.pdf ? p('The payment advice is attached.') : '') +
+      (HASPDF ? p('The payment advice is attached.') : '') +
       `<p style="margin:0">Regards,<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
     // subject: the same PO number / purpose as the body
     const subject = `Payment Done – ${what} – ${ben} – ₹${n2(a.amt)}`;
-    const files = body.pdf ? [{ filename: String(body.filename || ('Payment Advice ' + id + '.pdf')).slice(0, 150), content: String(body.pdf), encoding: 'base64', contentType: 'application/pdf' }] : [];
+    let pdf = String(body.pdf || ''), fname = String(body.filename || '');
+    // no PDF sent with the call (a resend): use the advice PDF saved with the request in storage (pr-files/<kind>/<id>/…_advice_….pdf)
+    if (!pdf) {
+      const dir = (exp ? 'exp' : 'pay') + '/' + id;
+      const { data: L } = await admin.storage.from('pr-files').list(dir, { limit: 100 });
+      const f = (L || []).filter((x: any) => /_advice_/i.test(x.name)).sort((a: any, b: any) => String(b.name).localeCompare(String(a.name)))[0];
+      if (f) { const { data: blob } = await admin.storage.from('pr-files').download(dir + '/' + f.name);
+        if (blob) { const u = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < u.length; i += 32768) bin += String.fromCharCode(...u.subarray(i, i + 32768)); pdf = btoa(bin); fname = 'Payment Advice ' + id + '.pdf'; } }
+    }
+    const files = pdf ? [{ filename: (fname || ('Payment Advice ' + id + '.pdf')).slice(0, 150), content: pdf, encoding: 'base64', contentType: 'application/pdf' }] : [];
     if (files.length && files[0].content.length * 0.75 > 10 * 1024 * 1024) return json({ error: 'advice PDF too big' }, 400);
 
     const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: FROM, pass: PASS } });
-    await tr.sendMail({ from: { name: 'Accounts Department - Expert Corporate Solutions', address: FROM }, to: [to], cc, subject, html, attachments: files });
-    await admin.from('docs').upsert({ col: 'advmail', id: sentKey, data: { id, at: new Date().toISOString(), by: user.id, to, cc, subject, pdf: !!files.length } });
-    return json({ ok: true, to, cc });
+    await tr.sendMail({ from: { name: 'Accounts Department - Expert Corporate Solutions', address: FROM }, to: [to], cc, subject, html: mkHtml(files.length > 0), attachments: files });
+    await admin.from('docs').upsert({ col: 'advmail', id: sentKey, data: { id, at: new Date().toISOString(), by: user.id, to, cc, subject, pdf: !!files.length, sends: ((prev && prev.sends) || (prev ? 1 : 0)) + 1, firstAt: (prev && (prev.firstAt || prev.at)) || new Date().toISOString() } });
+    return json({ ok: true, to, cc, pdf: files.length > 0 });
   } catch (e) {
     return json({ error: String((e as Error).message ?? e) }, 500);
   }
