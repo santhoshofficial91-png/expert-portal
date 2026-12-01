@@ -1,0 +1,1 @@
+-- 2026-12-01 po_requests migration: docs col 'por', is_po_desk(), por_can_see(), por_guard trigger (POR/NNN/fy), docs_por_no unique index, storage policies por_files_* on pr-files/por/<id>/

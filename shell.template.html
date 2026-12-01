@@ -334,6 +334,7 @@ const GICON = {
   contacts:'<svg class="gi" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 17c.8-2 2.5-3 4.5-3s3.7 1 4.5 3"/></svg>',
   dashboard:'<svg class="gi" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/></svg>',
   delivery:'<svg class="gi" viewBox="0 0 24 24"><path d="M3 6h11v10H3zM14 9h4l3 3v4h-7"/><circle cx="7" cy="17.5" r="1.6"/><circle cx="17" cy="17.5" r="1.6"/></svg>',
+  raisereq:'<svg class="gi" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M12.5 11v6M9.5 14l3-3 3 3"/></svg>',
   accounts:'<svg class="gi" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 10h8M8 14h8M8 18h5"/></svg>',
   outst:'<svg class="gi" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 8h6M9 11h6M10 8c3 0 3 5 0 5l4 4"/></svg>',
   sales:'<svg class="gi" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>',
@@ -426,13 +427,16 @@ function buildNav(){
   // Outstanding: customer outstanding + collection (after Purchase)
   const ost = ['outstanding', 'collection'].map(get).filter(Boolean), acc = ['ledgers'].map(get).filter(Boolean),
     ostH = (ost.length ? groupHTML('outst', 'Outstanding', sub(ost), anyOn(ost)) : '') + (acc.length ? groupHTML('accounts', 'Accounts', sub(acc), anyOn(acc)) : '');
-  if (!hasPay){ if (purV.length) h += groupHTML('purchase', 'Purchase', purVH, purVOn); h += ostH; }
+  // Raise Request (after Purchase): PO request (raise / pending / received / raised) + the Payment Request items
+  const por = ['por_new', 'por_mine', 'por_recv', 'por_done'].map(get).filter(Boolean), porH = sub(por), porOn = anyOn(por) || (current === 'outstanding' && /^por_/.test((MOD_NAV.outstanding || {}).view || ''));
+  const rrG = (extra, extraOn) => (por.length || extra) ? groupHTML('raisereq', 'Raise Request', porH + (extra || ''), porOn || extraOn) : '';
+  if (!hasPay){ if (purV.length) h += groupHTML('purchase', 'Purchase', purVH, purVOn); h += rrG('', false) + ostH; }
   // Purchase + Payment Request (from the Payment Request module)
   if (hasPay){
     const info = MOD_NAV.payments;
     if (!info || !info.items.length){
       const note = !info ? (current === 'payments' ? 'Loading…' : 'Click to open') : (info.cached ? 'Click to open' : 'No Purchase access for this account — ask the Admin');
-      h += groupHTML('purchase', 'Purchase', `<div class="sl-note">${note}</div>` + purVH, current === 'payments' || purVOn) + ostH;
+      h += groupHTML('purchase', 'Purchase', `<div class="sl-note">${note}</div>` + purVH, current === 'payments' || purVOn) + rrG('', false) + ostH;
     } else {
       // Payment Request: pending request, supplier + expense requests, the paid lists, then "Request Sent"
       const pur = [], pr = [], ORD = ['dash', 'pay', 'exp', 'paid', 'expaid', 'sent', 'esent'];
@@ -443,8 +447,7 @@ function buildNav(){
       const act = list => list.some(it => isOn('payments', it));
       const pod = pur.filter(c => c.k === 'pod'), pur1 = pur.filter(c => c.k !== 'pod');
       if (pur.length || purV.length) h += groupHTML('purchase', 'Purchase', pur1.map(it => subBtn('payments', it, false)).join('') + purVH + pod.map(it => subBtn('payments', it, false)).join(''), act(pur) || purVOn);
-      h += ostH;
-      if (prL.length) h += groupHTML('expenses', 'Payment Request', prL.map(it => subBtn('payments', it, false)).join(''), act(prL));
+      h += rrG(prL.map(it => subBtn('payments', it, false)).join(''), act(prL)) + ostH;
     }
   }
   ['smp_pend'].forEach(k => { const it = get(k); if (it) h += topBtn('outstanding', it); });

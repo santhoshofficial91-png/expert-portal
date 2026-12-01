@@ -423,7 +423,7 @@ async function hashPw(pw, salt){
 }
 
 /* ---------- storage (shared db when available, local fallback) ---------- */
-const COLS_DB = ['dlv','ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps'];   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
+const COLS_DB = ['por','dlv','ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps'];   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
 const D = {}; COLS_DB.forEach(c => D[c] = new Map());
 const hasOut = u => !u || !Array.isArray(u.mods) || u.mods.includes('out'); // Payment Request-only people are not Customer Outstanding users
 const ALLU = new Map();   // every user doc (Sales and Purchase), used only by the Create pages
@@ -1589,6 +1589,7 @@ const POACT = {
     doc.co = coOf(d, 'mat_po'); doc.ship = shipClean(d); delete doc.bulk; delete doc.supAddr; delete doc.inMaster; delete doc.teamSet; delete doc.execSet; doc.execName = doc.exec ? userName(doc.exec) : ''; try { await teamItems(clean, doc.comp); await teamSupplier(doc); } catch(e){}
     try { await Store.set('mat_po', id, doc); await logAct('Inventory', `Purchase Order ${d.id ? 'edited' : 'saved'}: ${doc.no} · ${doc.supName}`); } catch(e){ t.disabled = false; return bad('Could not save: ' + (e.message || e)); }
     let pm = ''; try { pm = d.id ? await poMasterEdit(oldNo, doc) : await poMaster(doc); } catch(e){ toast('PO saved, but it could not be added to the PO Master: ' + (e.message || e)); }
+    if (d.porId && !d.id){ try { await porRaised(d.porId, doc); } catch(e){ toast('PO saved, but the PO request was not marked PO Raised: ' + (e.message || e)); } }
     if (B){ F.po = null; F.poBulkDone = {doc, pm}; return true; }
     toastOk(`Saved ${doc.no}${pm === 'added' ? ' and added to the PO Master' : pm === 'updated' ? ' · PO Master updated too' : pm === 'exists' ? ' in the Purchase Order List (it was already in the PO Master)' : pm === 'old' ? ' in the Purchase Order List (dated on or before 25-Nov-2026, so not added to the PO Master)' : ''}.`);
     F.po = null; F.justSaved = id;
@@ -3922,6 +3923,7 @@ const ico = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAVIC[k] || ''}<
 const NAV = [
   ['dashboard','Dashboard',viewDashboard,()=>!noSales()],['wa','Send WhatsApp Alert',viewWA,()=>canAlert() && waPeople().length > 0],['mail','Send Payment Mail',viewMail,canAlert],['create','Create',viewCreate,isAdm],['outstanding','Outstanding',viewOutstanding,()=>!noSales()],['billing','Billing',viewBilling,()=>!noSales()],['collection','Collection',viewCollection,()=>!noSales()],['contacts','Customer Contacts',viewContacts,isTop],['inv_stock','Stock List',viewStock,canStock],['inv_item','Create Stock Item',viewInvItems,canStock],['po_new','Create Purchase Order',viewPOnew,canStock],['mat_in_new','Create GRN',()=>viewMatIn('new'),canStock],['mat_in','GRN Register',()=>viewMatIn('list'),canStock],['mat_po','Purchase Order List',viewPOReg,canStock],['pi_new','Create Purchase Invoice',()=>viewAvNew('pi'),canStock],['mat_pi','Purchase Register',()=>viewAvReg('pi'),canStock],['so_new','Create Sales Order',()=>viewAvNew('so'),canStock],['mat_so','Sales Order Register',()=>viewAvReg('so'),canStock],['si_new','Create Sales Invoice',()=>viewAvNew('si'),canStock],['mat_si','Sales Invoice Register',()=>viewAvReg('si'),canStock],['po_rep','PO vs Received',viewPORep,canStock],['dc_new','Create Delivery Challan',()=>viewMatOut('dc','dc'),canStock],['rdc_new','Create Returnable DC',()=>viewMatOut('dc','rdc'),canStock],['mat_dc','Delivery Challan Register',()=>viewMatOut('dc'),canStock],['mat_rdc','Returnable DC Register',()=>viewMatOut('dc'),canStock],['rn_new','Create Receipt Note',()=>viewMatOut('rn','new'),canStock],['mat_rn','Receipt Note Register',()=>viewMatOut('rn'),canStock],['backup','Backup Download',viewBackup,isAdm],['ledgers','Ledgers',viewLedgers,canLedger],['cn_new','Create Credit Note',()=>viewAvNew('cn'),canStock],['mat_cn','Credit Note List',()=>viewAvReg('cn'),canStock],['dn_new','Create Debit Note',()=>viewAvNew('dn'),canStock],['mat_dn','Debit Note List',()=>viewAvReg('dn'),canStock],['pay_new','Create Payment',()=>viewAcNew('pay'),canAcc],['mat_pay','Payment List',()=>viewAcReg('pay'),canAcc],['rcpt_new','Create Receipt',()=>viewAcNew('rcpt'),canAcc],['mat_rcpt','Receipt List',()=>viewAcReg('rcpt'),canAcc],['jv_new','Create Journal',()=>viewAcNew('jv'),canAcc],['mat_jv','Journal List',()=>viewAcReg('jv'),canAcc],['cust_list','Customer List',viewCustList,()=>isTop() || (role() === 'Manager' && !noSales())],['ps_new','Create Physical Stock',()=>viewPS('new'),canStock],['cls_stock','Closing Stock Details',viewClosing,()=>true],['mat_ps','Physical Stock Register',()=>viewPS('list'),canStock],['smp_pend','Pending Samples',viewSamplesPending,()=>true],['inv_brand','Brand',()=>viewMaster('brand'),canStock],['inv_cat','Category',()=>viewMaster('cat'),canStock],['inv_sub','Sub Category',()=>viewMaster('sub'),canStock],['inv_unit','Units',()=>viewMaster('unit'),canStock],['inv_gst','GST Percentage',()=>viewMaster('gst'),canStock],['chat','Chat',viewChat,()=>true],
   ['dlv_so','Pending SO',viewDlvSO,()=>dlvMenu() && !isDlvTeam()],['dlv_new','Delivery Request',viewDlvNew,()=>dlvMenu() && !isDlvTeam()],
+  ['por_new','Raise PO Request',viewPorNew,()=>porCan()],['por_mine','Pending PO Request',viewPorMine,()=>porCan() && !isPoDesk()],['por_recv','Request Received',viewPorRecv,()=>porDesk()],['por_done','PO Raised',viewPorDone,()=>porCan()],
   ['dlv_my','Delivery Request',viewDlvMy,()=>dlvMenu() && !isDlvTeam() && role() === 'Executive'],['dlv_all','Delivery Request',viewDlvAll,()=>isDlvTeam() || isTop() || role() === 'Manager'],['dlv_done','Delivered',viewDlvDone,()=>dlvMenu()],
   ['edits','Edit History',viewEdits,()=>true],
   ['activity','Activity log',viewActivity,()=>true]
@@ -4675,7 +4677,121 @@ const ACT = {
   ...Object.fromEntries(Object.entries(XACT).map(([k, f]) => [k, async t => { const l = t.textContent; t.textContent = 'Preparing…'; t.disabled = true; try { await f(); } finally { t.textContent = l; t.disabled = false; } }])),
   sampleX, applyModalImport, exportX, applyImport, cancelImport:() => { pendingImport = null; render(); }
 };
-Object.assign(ACT, MATACT); Object.assign(ACT, DLVACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
+/* ---------- PO Request ----------
+   Executive: Raise PO Request – attach the PO made in the internal app, add remarks, Send Request to Hariharan (status Pending).
+   PO desk (Hariharan) and Admin: Request Received – open the internal PO, attach the Tally PO, choose PO Raised → the Tally PO
+   is read into the Purchase Order form; Save adds it to the Purchase Order List and the PO Master, marks the request PO Raised
+   and mails the executive (CC manager + management). Files: storage pr-files/por/<id>/int_… and tally_… */
+const PO_DESK = '964ec079-0dc3-4bb5-b24b-2988749362e0';
+const isPoDesk = () => S.me === PO_DESK;
+const porDesk = () => isPoDesk() || isAdm();
+const porCan = () => !!me();
+const porSee = d => isTop() || isPoDesk() || d.by === S.me || (role() === 'Manager' && (d.mgr === S.me || D.users.get(d.by)?.managerId === S.me));
+const porAll = () => [...D.por.values()].filter(porSee).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+const POR_BK = 'pr-files';
+async function porFiles(id){ if (!Store.sb) return []; const q = await Store.sb.storage.from(POR_BK).list('por/' + id, {limit:100, sortBy:{column:'created_at', order:'asc'}}); if (q.error) throw q.error; return (q.data || []).filter(f => f.name && f.id); }
+let POR_HAS = null, POR_HAS_L = null;
+async function porHasLoad(){ if (!Store.sb){ POR_HAS = POR_HAS || {}; return; } if (POR_HAS_L) return POR_HAS_L; POR_HAS_L = (async () => { const set = {}; const q = await Store.sb.storage.from(POR_BK).list('por', {limit:1000}); (q.data || []).forEach(f => { if (f.name) set[f.name] = 1; }); POR_HAS = set; POR_HAS_L = null; if (/^por_/.test(S.view)){ forceRender = true; render(); } })(); return POR_HAS_L; }
+const porTally = {};   // id -> true when a Tally PO file is attached (filled when the list loads the files)
+async function porUpload(id, files, pre){
+  const bad = []; let n = 0;
+  for (const f of files){ const pdf = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name), img = /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name);
+    if (!pdf && !img){ bad.push(f.name + ' (only PDF or photo)'); continue; } if (f.size > 10485760){ bad.push(f.name + ' (over 10 MB)'); continue; }
+    let nm = pre + '_' + Date.now().toString(36) + '_' + String(f.name).replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80); if (pdf && !/\.pdf$/i.test(nm)) nm += '.pdf';
+    const q = await Store.sb.storage.from(POR_BK).upload('por/' + id + '/' + nm, f, {contentType:f.type || (pdf ? 'application/pdf' : 'image/jpeg'), upsert:false});
+    if (q.error) bad.push(f.name + ' (' + q.error.message + ')'); else n++; }
+  POR_HAS = {...(POR_HAS || {}), [id]:1}; return {n, bad};
+}
+function porPick(multi, cb){ const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = !!multi; inp.accept = 'image/*,application/pdf,.pdf'; inp.style.display = 'none'; document.body.appendChild(inp); inp.onchange = () => { const fl = [...(inp.files || [])]; inp.remove(); if (fl.length) cb(fl); }; inp.click(); }
+async function porFilesDlg(id){
+  const d = D.por.get(id); if (!d) return; let L = []; try { L = await porFiles(id); } catch(e){ toast('Could not load the files: ' + e.message); return; }
+  const U = {}; if (L.length){ const q = await Store.sb.storage.from(POR_BK).createSignedUrls(L.map(f => 'por/' + id + '/' + f.name), 3600); (q.data || []).forEach((x, i) => U[L[i].name] = x.signedUrl); }
+  const nm = n => n.replace(/^(int|tally)_[0-9a-z]{6,12}_/, ''), grp = p => L.filter(f => f.name.startsWith(p + '_'));
+  const sec = (t, A) => `<h3 style="margin:10px 0 4px">${t}</h3>` + (A.length ? A.map(f => `<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)">${/\.pdf$/i.test(f.name) ? '<span style="font-size:20px">📄</span>' : `<img src="${esc(U[f.name] || '')}" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:6px">`}<a href="${esc(U[f.name] || '#')}" target="_blank" rel="noopener" style="flex:1;word-break:break-all">${esc(nm(f.name))}</a></div>`).join('') : '<p class="mut" style="margin:0">None yet.</p>');
+  const o = document.createElement('div'); o.className = 'ovl'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true');
+  o.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:9999;padding:12px';
+  o.innerHTML = `<div class="card" style="max-width:560px;width:100%;max-height:85vh;overflow:auto"><h2 style="margin:0 0 4px">${esc(d.no)}</h2><p class="mut" style="margin:0">Requested by ${esc(uname(d.by) || '—')} on ${fmtD(d.date)}</p>${sec('PO from the internal app', grp('int'))}${sec('Tally PO', grp('tally'))}<div style="margin-top:12px;text-align:right"><button class="btn" id="porfx">Close</button></div></div>`;
+  document.body.appendChild(o); o.querySelector('#porfx').onclick = () => o.remove(); o.addEventListener('click', e => { if (e.target === o) o.remove(); });
+}
+function viewPorNew(){
+  const d = F.porN || (F.porN = {files:[], remarks:''});
+  return `<div class="head"><div><h1>Raise PO Request</h1><p class="sub">Attach the PO you made in the internal app, add any changes in the remarks, and send it to Hariharan to raise in Tally.</p></div></div>
+  <div class="card" id="mform" style="max-width:720px">
+    <div class="igrid"><label class="f">Request No<input class="mdi" value="Auto (POR/…)" disabled></label><label class="f">Date<input class="mdi" value="${fmtD(TODAY)}" disabled></label></div>
+    <button class="btn pri" data-act="porAttach" style="width:100%;margin-top:14px;padding:22px;font-size:18px;border-radius:14px">📎 Attach PO</button>
+    <div style="margin-top:8px">${d.files.length ? d.files.map((f, i) => `<div style="display:flex;gap:8px;align-items:center;padding:4px 0"><span>${/pdf/i.test(f.type) || /\.pdf$/i.test(f.name) ? '📄' : '🖼️'}</span><span style="flex:1;word-break:break-all">${esc(f.name)}</span><button class="btn sm" data-act="porRmF" data-i="${i}" aria-label="Remove ${esc(f.name)}">✕</button></div>`).join('') : '<p class="mut" style="margin:0">No PO attached yet (PDF or photo, up to 5).</p>'}</div>
+    <label class="f" style="margin-top:12px">Remarks – changes to make on the PO<textarea class="mdi" id="por_rm" rows="4" placeholder="e.g. rate 120 → 115, deliver to Hosur, add 50 more pieces">${esc(d.remarks || '')}</textarea></label>
+    <div class="err" id="por_err" role="alert"></div>
+    <div class="acts" style="justify-content:flex-start"><button class="btn pri" data-act="porSend">Send Request to Hariharan</button></div>
+  </div>`;
+}
+function porTable(list, mode){
+  const P = pg(list, 'por_' + mode, 20), desk = porDesk() && mode === 'recv', done = mode === 'done', rs = done && porDesk();
+  const body = P.items.map(d => `<tr>${rs ? `<td><input type="checkbox" class="porrs" data-id="${esc(d.id)}" aria-label="Tick to resend the PO mail" style="width:18px;height:18px" ${F.porSel && F.porSel[d.id] ? 'checked' : ''}></td>` : ''}<td><b class="mono">${esc(d.no)}</b></td><td>${fmtD(d.date)}</td><td>${esc(uname(d.by) || '—')}</td><td class="wrap" style="max-width:320px">${esc(d.remarks || '—')}</td>
+    <td><div>${d.status === 'PO Raised' ? `<span class="pill good">PO Raised</span>${d.poNo ? `<div class="mono" style="font-size:12px;margin-top:2px">${esc(d.poNo)}</div>` : ''}${d.mailAt ? `<div class="mut" style="font-size:11px">mail sent</div>` : d.mailErr ? `<div style="font-size:11px;color:#c0392b">mail: ${esc(d.mailErr)}</div>` : ''}` : desk ? `<select class="mdi" data-porst="${esc(d.id)}" aria-label="Status of ${esc(d.no)}"><option selected>Pending</option><option>PO Raised</option></select>` : '<span class="pill warn">Pending</span>'}</div></td>
+    <td><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start"><button class="btn sm" data-act="porView" data-id="${esc(d.id)}">👁 View PO</button>${desk ? `<button class="btn sm pri" data-act="porTally" data-id="${esc(d.id)}">📎 Attach Tally PO</button>${porTally[d.id] ? '<span style="font-size:11px;color:#0c7d70">Tally PO attached</span>' : ''}` : ''}</div></td></tr>`).join('');
+  return `<div class="tw"><table><thead><tr>${rs ? '<th>Resend mail</th>' : ''}<th>Request No</th><th>Date</th><th>Requested by</th><th>Remarks</th><th>Status</th><th>PO</th></tr></thead><tbody>${body || `<tr><td colspan="${rs ? 7 : 6}" class="empty">${done ? 'No raised POs yet.' : 'No pending PO requests.'}</td></tr>`}</tbody></table></div>${P.html}`;
+}
+function porLoadTally(list){ list.forEach(d => { if (porTally[d.id] === undefined){ porTally[d.id] = false; porFiles(d.id).then(L => { if (L.some(f => f.name.startsWith('tally_'))){ porTally[d.id] = true; forceRender = true; render(); } }).catch(() => {}); } }); }
+function viewPorMine(){ const L = porAll().filter(d => d.status !== 'PO Raised'); return `<div class="head"><div><h1>Pending PO Request</h1><p class="sub">${role() === 'Manager' ? 'Your and your team\'s PO requests' : 'Your PO requests'} waiting for Hariharan to raise them in Tally.</p></div><button class="btn pri" data-act="go" data-k="por_new">+ Raise PO Request</button></div>${porTable(L, 'mine')}`; }
+function viewPorRecv(){ const L = porAll().filter(d => d.status !== 'PO Raised').sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))); porLoadTally(L);
+  return `<div class="head"><div><h1>Request Received</h1><p class="sub">PO requests from the executives. Open the PO, raise it in Tally, attach the Tally PO and choose <b>PO Raised</b>. The Tally PO opens in the Purchase Order form; press Save to add it to the Purchase Order List and the PO Master and mail the executive.</p></div></div>${porTable(L, 'recv')}`; }
+function viewPorDone(){ const L = porAll().filter(d => d.status === 'PO Raised'), n = Object.keys(F.porSel || {}).length;
+  return `<div class="head"><div><h1>PO Raised</h1><p class="sub">PO requests raised in Tally. Open one to see or download the Tally PO.</p></div></div>${porDesk() ? `<div style="display:flex;gap:10px;align-items:center;margin:0 0 8px"><button class="btn" data-act="porResend" ${n ? '' : 'disabled'}>✉ Resend mail${n ? ' (' + n + ')' : ''}</button><span class="mut" style="font-size:12px">Tick requests whose PO mail should go again.</span></div>` : ''}${porTable(L, 'done')}`; }
+async function porMail(id, resend){
+  const ss = (await Store.sb.auth.getSession()).data.session; if (!ss) throw new Error('Please sign in again.');
+  const r = await fetch(SB.url + '/functions/v1/advice-mail', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + ss.access_token, apikey:SB.key}, body:JSON.stringify({kind:'por', id, resend:!!resend})});
+  const j = await r.json().catch(() => ({})); if (!j.ok) throw new Error(j.error || 'mail not sent'); return j;
+}
+// called by poSave once the Purchase Order from a PO request is saved
+async function porRaised(porId, doc){
+  const d = D.por.get(porId); if (!d) return;
+  const nd = {...d, status:'PO Raised', poNo:doc.no, poId:doc.id, supName:doc.supName, value:poGross(doc), raisedAt:nowISO(), raisedBy:S.me, log:[...(d.log || []), {at:nowISO(), by:S.me, what:'PO Raised: ' + doc.no}]};
+  await Store.set('por', porId, nd);
+  if (d.by && d.by !== S.me) Store.set('chats', uid('c'), {from:S.me, to:d.by, text:`✅ ${d.no}: PO raised in Tally – ${doc.no} (${doc.supName}).`, at:nowISO()}).catch(() => {});
+  try { const j = await porMail(porId); await Store.set('por', porId, {...nd, mailAt:nowISO(), mailErr:''}); toastOk(`${d.no}: PO Raised · mail sent to ${j.to}`); }
+  catch(e){ await Store.set('por', porId, {...nd, mailErr:e.message}); toast(`${d.no}: PO Raised, but the mail was not sent: ${e.message}. Use Resend mail in PO Raised.`); }
+}
+const PORACT = {
+  porAttach:() => porPick(true, fl => { const d = F.porN || (F.porN = {files:[], remarks:''}); d.remarks = document.getElementById('por_rm')?.value ?? d.remarks; const skip = [];
+    fl.forEach(f => { const ok = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type); if (!ok) skip.push(f.name + ' (only PDF or photo)'); else if (d.files.length >= 5) skip.push(f.name + ' (5 files max)'); else if (f.size > 10485760) skip.push(f.name + ' (over 10 MB)'); else d.files.push(f); });
+    if (skip.length) toast('Not added: ' + skip.join('; ')); forceRender = true; render(); }),
+  porRmF:t => { const d = F.porN; d.remarks = document.getElementById('por_rm')?.value ?? d.remarks; d.files.splice(+t.dataset.i, 1); forceRender = true; render(); },
+  porSend:async t => { const d = F.porN || {files:[]}, e = document.getElementById('por_err'); d.remarks = document.getElementById('por_rm')?.value || '';
+    if (!d.files.length){ e.textContent = 'Attach the PO from the internal app first.'; return; }
+    if (t.disabled) return; t.disabled = true; t.textContent = 'Sending…';
+    const id = uid('por'), doc = {id, no:'POR/…', date:TODAY, by:S.me, mgr:me()?.managerId || '', remarks:d.remarks.trim(), status:'Pending', at:nowISO(), log:[{at:nowISO(), by:S.me, what:'Requested'}]};
+    try { if (Store.sb){ const {data:row, error} = await Store.sb.from('docs').insert({col:'por', id, data:doc}).select('data').single(); if (error) throw error; Object.assign(doc, row.data, {id}); D.por.set(id, doc); } else await Store.set('por', id, doc);
+      if (Store.sb){ const r = await porUpload(id, d.files, 'int'); if (r.bad.length) toast('Not attached: ' + r.bad.join('; ')); }
+    } catch(err){ t.disabled = false; t.textContent = 'Send Request to Hariharan'; e.textContent = 'Could not send: ' + (err.message || err); return; }
+    if (PO_DESK !== S.me) Store.set('chats', uid('c'), {from:S.me, to:PO_DESK, text:`🧾 New PO request ${doc.no} from ${me()?.name || ''}${doc.remarks ? '\nRemarks: ' + doc.remarks : ''}\nOpen Raise Request → Request Received.`, at:nowISO()}).catch(() => {});
+    await logAct('Inventory', `PO request sent: ${doc.no}`); F.porN = null; toastOk(`${doc.no} sent to Hariharan.`); ACT.nav({dataset:{k:'por_mine'}}); },
+  porView:t => porFilesDlg(t.dataset.id),
+  porTally:t => { const id = t.dataset.id; porPick(false, async fl => { t.disabled = true; t.textContent = 'Uploading…'; const r = await porUpload(id, fl, 'tally'); if (r.bad.length) toast('Not attached: ' + r.bad.join('; ')); if (r.n){ porTally[id] = true; F.porTF = F.porTF || {}; F.porTF[id] = fl[0]; toastOk('Tally PO attached. Now choose PO Raised.'); } forceRender = true; render(); }); },
+  porResend:async () => { const ids = Object.keys(F.porSel || {}); if (!ids.length) return; let ok = 0; const bad = [];
+    for (const id of ids){ try { await porMail(id, true); ok++; const d = D.por.get(id); if (d) await Store.set('por', id, {...d, mailAt:nowISO(), mailErr:''}); } catch(e){ bad.push((D.por.get(id)?.no || id) + ': ' + e.message); } }
+    F.porSel = {}; toast(`${ok} of ${ids.length} PO mail${ids.length > 1 ? 's' : ''} sent.${bad.length ? ' Not sent: ' + bad.join('; ') : ''}`); forceRender = true; render(); },
+};
+// Hariharan picks PO Raised: needs the Tally PO; it is read into the Purchase Order form, and Save finishes the request
+async function porSetRaised(id, sel){
+  const d = D.por.get(id); if (!d) return; let L = []; try { L = await porFiles(id); } catch(e){}
+  const tf = L.filter(f => f.name.startsWith('tally_')).sort((a, b) => b.name.localeCompare(a.name))[0];
+  if (!tf){ sel.value = 'Pending'; toast('Attach the Tally PO first (📎 Attach Tally PO), then choose PO Raised.'); return; }
+  let file = F.porTF && F.porTF[id];
+  if (!file){ const q = await Store.sb.storage.from(POR_BK).download('por/' + id + '/' + tf.name); if (q.error){ sel.value = 'Pending'; toast('Could not open the Tally PO: ' + q.error.message); return; } file = new File([q.data], tf.name.replace(/^tally_[0-9a-z]+_/, ''), {type:q.data.type || (/\.pdf$/i.test(tf.name) ? 'application/pdf' : 'image/jpeg')}); }
+  sel.disabled = true; toast('Reading the Tally PO…');
+  let x; try { x = await aiDoc(file, 'po'); } catch(e){ sel.disabled = false; sel.value = 'Pending'; toast('Could not read the Tally PO: ' + e.message); return; }
+  ACT.nav({dataset:{k:'po_new'}}); const say = s2 => { F.poAis = s2; const e = document.getElementById('po_ais'); if (e) e.textContent = s2; };
+  const okFill = await poFill(x, say); if (okFill === false){ toast('This PO is already in the Purchase Order List. Mark the request from there.'); return; }
+  if (F.po){ F.po.porId = id; const u = D.users.get(d.by); if (u && !F.po.exec){ F.po.exec = u.id; F.po.execName = u.name; } }
+  say(`From ${d.no} (${uname(d.by) || ''}). Check the details and press Save: it goes to the Purchase Order List and the PO Master, the request becomes PO Raised and the PO is mailed to ${uname(d.by) || 'the executive'}.`);
+  forceRender = true; render();
+}
+document.addEventListener('change', ev => { const t = ev.target;
+  if (t.dataset && t.dataset.porst){ if (t.value === 'PO Raised') porSetRaised(t.dataset.porst, t); return; }
+  if (t.classList && t.classList.contains('porrs')){ F.porSel = F.porSel || {}; if (t.checked) F.porSel[t.dataset.id] = 1; else delete F.porSel[t.dataset.id]; forceRender = true; render(); } });
+
+Object.assign(ACT, MATACT); Object.assign(ACT, DLVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
 let armed = null;
 function confirmDel(t, text){ if (armed === t.dataset.id){ armed = null; return true; } armed = t.dataset.id; t.textContent = 'Click again to confirm'; setTimeout(() => { if (armed === t.dataset.id){ armed = null; if (t.isConnected) t.textContent = 'Delete'; } }, 4000); return false; }
 document.addEventListener('click', ev => {

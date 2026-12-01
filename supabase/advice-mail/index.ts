@@ -43,6 +43,37 @@ Deno.serve(async (req) => {
     const { data: { user } } = await caller.auth.getUser();
     if (!user) return json({ error: 'Not signed in' }, 401);
     const me = await getDoc('users', user.id);
+    // PO request raised in Tally (kind 'por'): sent by the PO desk (Hariharan) or an Admin. To = executive, CC = manager + management + accounts3@, Tally PO attached
+    const pb = req.method === 'POST' ? await req.clone().json().catch(() => ({})) : {};
+    if (pb.kind === 'por') {
+      if (!me || me.active === false || !(me.role === 'Admin' || user.id === '964ec079-0dc3-4bb5-b24b-2988749362e0')) return json({ error: 'Only Hariharan or an Admin can send PO mails' }, 403);
+      if (!PASS) return json({ error: 'mail not set up (add ACCOUNTS_APP_PASSWORD in Supabase)' }, 400);
+      const pid = String(pb.id || ''), d = await getDoc('por', pid);
+      if (!d) return json({ error: 'PO request not found' }, 404);
+      if (d.status !== 'PO Raised') return json({ error: 'PO request is not raised yet' }, 400);
+      const u = d.by ? await getDoc('users', d.by) : null, to = u && ok(u.email) ? String(u.email).trim() : '';
+      if (!to) return json({ error: 'requester has no mail ID' }, 400);
+      const mid = d.mgr || u?.managerId || u?.prManagerId, m = mid ? await getDoc('users', mid) : null;
+      const cc = [...new Map([...(m && ok(m.email) ? [String(m.email).trim()] : []), ...FIXED_CC, ...SUP_CC]
+        .filter((x) => x.toLowerCase() !== to.toLowerCase()).map((x) => [x.toLowerCase(), x])).values()];
+      const dir = 'por/' + pid, { data: L } = await admin.storage.from('pr-files').list(dir, { limit: 100 });
+      const files: any[] = [];
+      for (const f of (L || []).filter((x: any) => /^tally_/.test(x.name)).sort((a: any, b: any) => String(b.name).localeCompare(String(a.name))).slice(0, 1)) {
+        const { data: blob } = await admin.storage.from('pr-files').download(dir + '/' + f.name);
+        if (blob) { const pdfx = /\.pdf$/i.test(f.name); files.push({ filename: `Purchase Order ${String(d.poNo || d.no).replace(/[\\/:*?"<>|]+/g, '-')}${pdfx ? '.pdf' : (f.name.match(/\.[a-z0-9]+$/i)?.[0] || '')}`, content: await (async () => { const u8 = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < u8.length; i += 32768) bin += String.fromCharCode(...u8.subarray(i, i + 32768)); return btoa(bin); })(), encoding: 'base64', contentType: blob.type || (pdfx ? 'application/pdf' : 'image/jpeg') }); }
+      }
+      const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
+      const subject = `PO Raised – ${d.poNo || ''} – ${d.supName || ''}${d.value ? ' – ₹' + n2(d.value) : ''} (${d.no})`;
+      const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p(`Dear ${E(u.name || 'Sir/Madam')},`) +
+        p(`Your PO request <b>${E(d.no)}</b> has been raised in Tally.`) +
+        p([['PO Number', d.poNo], ['Supplier', d.supName], ['PO Value', d.value ? '₹' + n2(d.value) : ''], ['Your remarks', d.remarks]].filter(([, v]) => v).map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
+        (files.length ? p('The Tally PO is attached.') : '') + `<p style="margin:0">Regards,<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
+      const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: FROM, pass: PASS } });
+      await tr.sendMail({ from: { name: 'Accounts Department - Expert Corporate Solutions', address: FROM }, to: [to], cc, subject, html, attachments: files });
+      const prev = await getDoc('advmail', 'por_' + pid);
+      await admin.from('docs').upsert({ col: 'advmail', id: 'por_' + pid, data: { id: pid, at: new Date().toISOString(), by: user.id, to, cc, subject, pdf: !!files.length, sends: ((prev && prev.sends) || 0) + 1, firstAt: (prev && prev.firstAt) || new Date().toISOString() } });
+      return json({ ok: true, to, cc, pdf: files.length > 0 });
+    }
     if (!me || me.active === false || me.prRole !== 'admin') return json({ error: 'Only the payment admin can send payment advice mails' }, 403);
     const body = await req.json();
     if (body.action === 'status') return json({ ready: !!PASS, from: FROM });
