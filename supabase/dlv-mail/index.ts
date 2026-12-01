@@ -20,6 +20,16 @@ const FIN_FROM = 'finance@expertcorporatesolutions.com', FIN_PASS = (Deno.env.ge
 const DLV_TEAM = ['74d4815e-c232-48cd-9cea-dfaa56a21e48', 'db4498a1-51a1-460a-b24a-e58cfc0aa615'];
 const FIN_ID = '1a526353-236f-4bfe-9312-4f6e7cfc015a';
 const DOMAIN = 'expertcorporatesolutions.com';
+// internal mails: accounts@, bala@ and sam@ always in CC; invoice mails also shanmugam@ (left out only when they are the sender or already in To)
+const MUST_CC = ['accounts@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com', 'shanmugam@expertcorporatesolutions.com'];
+const withMust = (to: string[], cc: string[], from: string) => { const skip = new Set([...to, from].map((x) => x.toLowerCase())); return [...new Map([...cc, ...MUST_CC].filter((x) => !skip.has(x.toLowerCase())).map((x) => [x.toLowerCase(), x])).values()]; };
+
+// ENQ numbers for internal mails (subject + body), so every mail of one enquiry can be found by searching its number:
+// from the enq fields (e.g. "8617-A, 8380-A", "ENQ-8478") and from the number at the end of each product name (e.g. "Welspun Towel -8617-A")
+const enqTok = (v: unknown) => String(v ?? '').toUpperCase().match(/\b\d{4,6}(?:-[A-Z])?\b/g) || [];
+const enqTail = (nm: unknown) => { const m = /(?:-|ENQ[\s\-#:]*)\s*(\d{4,6}(?:-[A-Z])?)\s*$/i.exec(String(nm ?? '').trim()); return m ? [m[1].toUpperCase()] : []; };
+const enqOf = (fields: unknown[], names: unknown[]) => [...new Set([...fields.flatMap(enqTok), ...names.flatMap(enqTail)])];
+const enqTxt = (L: string[]) => L.length ? 'ENQ ' + L.join(', ') : 'ENQ not given';
 
 const url = Deno.env.get('SUPABASE_URL')!;
 const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
@@ -50,6 +60,8 @@ Deno.serve(async (req) => {
     if (!d) return json({ error: 'Delivery request not found' }, 404);
     const save = async (inv: Record<string, unknown>) => { const cur = await getDoc('dlv', id); await admin.from('docs').update({ data: { ...cur, inv: { ...(cur?.inv || {}), ...inv } } }).eq('col', 'dlv').eq('id', id); };
     const lines = (d.lines || []) as any[];
+    const so = d.so ? await getDoc('mat_so', d.so) : null;
+    const EQ0 = enqOf([d.enq, ...lines.map((l) => l.enq), so?.enq], [...lines.map((l) => l.name), ...((so?.lines || []) as any[]).filter((l, i) => !lines.length || lines.some((x) => x.li === i || x.name === l.name)).map((l) => l.name)]);
     const tbl = lines.length ? `<table style="border-collapse:collapse;font-size:12px;margin:0 0 12px">` + `<tr>${['Sl', 'Product', 'Qty'].map((h) => `<th style="border:1px solid #ccc;padding:4px 6px">${h}</th>`).join('')}</tr>` +
       lines.map((l, i) => `<tr><td style="border:1px solid #ccc;padding:4px 6px">${i + 1}</td><td style="border:1px solid #ccc;padding:4px 6px">${E(l.name)}</td><td style="border:1px solid #ccc;padding:4px 6px" align="right">${E(l.qty)} ${E(l.unit || '')}</td></tr>`).join('') + '</table>' : '';
     const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
@@ -60,11 +72,12 @@ Deno.serve(async (req) => {
       if (d.inv && d.inv.st === 'Invoiced') return json({ error: 'The invoice is already done for this request' }, 400);
       const reqU = d.by ? await getDoc('users', d.by) : null;
       const cc = [...new Map([...(reqU && ok(reqU.email) ? [String(reqU.email).trim()] : []), ...(ok(me.email) ? [String(me.email).trim()] : []), ...String(body.cc || '').split(/[,;\s]+/).filter(ok)]
-        .filter((x) => ![low(DLV_FROM), low(FIN_FROM)].includes(low(x))).map((x) => [low(x), x])).values()];
-      const subject = `Invoice Request – ${d.no} – ${d.soNo || 'Without SO'} – ${d.party}`;
+        .filter((x) => ![low(DLV_FROM), low(FIN_FROM)].includes(low(x))).map((x) => [low(x), x])).values()].concat([]);
+      cc.splice(0, cc.length, ...withMust([FIN_FROM], cc, DLV_FROM));
+      const subject = `Invoice Request – ${d.no} – ${d.soNo || 'Without SO'} – ${d.party} – ${enqTxt(EQ0)}`;
       const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p('Dear Accounts Team,') +
         p(`Please raise the invoice for delivery request <b>${E(d.no)}</b>.`) +
-        p([['Customer', d.party], ['SO No', d.soNo || 'Without SO'], ['Delivery date', fdate(d.dlvDate)], ['Requested by', reqU?.name || ''], ['Invoice mail ID', d.invMail || ''], ['Delivery address', String(d.ship || '').replace(/\n/g, ', ')], ['Remarks', String(body.remarks || '').trim()]].filter(([, v]) => v).map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
+        p([['ENQ', EQ0.join(', ') || 'not given'], ['Customer', d.party], ['SO No', d.soNo || 'Without SO'], ['Delivery date', fdate(d.dlvDate)], ['Requested by', reqU?.name || ''], ['Invoice mail ID', d.invMail || ''], ['Delivery address', String(d.ship || '').replace(/\n/g, ', ')], ['Remarks', String(body.remarks || '').trim()]].filter(([, v]) => v).map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
         tbl + (body.pdf ? p('The SO is attached for your reference.') : '') + `<p style="margin:0">Regards,<br>${E(me.name || 'Delivery Team')}<br>Delivery Team<br>Expert Corporate Solutions</p></div>`;
       const pdf = String(body.pdf || '');
       if (pdf && pdf.length * 0.75 > 10 * 1024 * 1024) return json({ error: 'SO PDF too big' }, 400);
@@ -87,10 +100,13 @@ Deno.serve(async (req) => {
       if (!blob) return json({ error: 'Could not open the invoice file' }, 500);
       const pdfx = /\.pdf$/i.test(f.name), invNo = String(body.invNo || iv.invNo || '').trim();
       // reply all: back to delivery@ and everyone who was on the request (finance@ itself left out)
-      const to = [DLV_FROM], cc = [...new Map([...(iv.cc || [])].filter((x: string) => ok(x) && ![low(DLV_FROM), low(FIN_FROM)].includes(low(x))).map((x: string) => [low(x), x])).values()];
-      const subject = /^re:/i.test(iv.subject || '') ? iv.subject : 'Re: ' + (iv.subject || `Invoice Request – ${d.no}`);
+      const to = [DLV_FROM], cc = withMust(to, [...new Map([...(iv.cc || [])].filter((x: string) => ok(x) && ![low(DLV_FROM), low(FIN_FROM)].includes(low(x))).map((x: string) => [low(x), x])).values()], FIN_FROM);
+      const si = body.siId ? await getDoc('mat_si', String(body.siId)) : null, sl = ((si?.lines || []) as any[]);
+      const EQ = [...new Set([...enqOf([si?.enq, ...sl.map((l) => l.enq)], sl.map((l) => l.name)), ...EQ0])];
+      let subject = /^re:/i.test(iv.subject || '') ? iv.subject : 'Re: ' + (iv.subject || `Invoice Request – ${d.no}`);
+      if (!/ENQ/i.test(subject)) subject += ' – ' + enqTxt(EQ);
       const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p('Dear Delivery Team,') +
-        p(`The invoice${invNo ? ' <b>' + E(invNo) + '</b>' : ''} for delivery request <b>${E(d.no)}</b> (${E(d.party)}) is ready.`) +
+        p(`The invoice${invNo ? ' <b>' + E(invNo) + '</b>' : ''} for delivery request <b>${E(d.no)}</b> (${E(d.party)}) is ready.`) + p(`ENQ: ${E(EQ.join(', ') || 'not given')}`) +
         p('The invoice is attached for your reference.') + `<p style="margin:0">Regards,<br>${E(me.name || 'Accounts')}<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
       await smtp(FIN_FROM, FIN_PASS).sendMail({ from: { name: 'Accounts - Expert Corporate Solutions', address: FIN_FROM }, to, cc, subject, html, inReplyTo: iv.msgId, references: [iv.msgId],
         attachments: [{ filename: `Invoice ${invNo || d.no}`.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 140) + (pdfx ? '.pdf' : (f.name.match(/\.[a-z0-9]+$/i)?.[0] || '')), content: await b64(blob), encoding: 'base64', contentType: blob.type || (pdfx ? 'application/pdf' : 'image/jpeg') }] });

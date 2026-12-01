@@ -20,6 +20,16 @@ const SUP_CC = ['accounts3@expertcorporatesolutions.com'];
 // purchase mails (purchase orders, purchase invoices) go from Hariharan's ID accounts3@; where accounts3@ would be in CC, accounts@ goes instead
 const PO_FROM = 'accounts3@expertcorporatesolutions.com';
 const PO_PASS = (Deno.env.get('ACCOUNTS3_APP_PASSWORD') || '').replace(/\s+/g, '');
+// internal mails: accounts@, bala@ and sam@ are always in CC (left out only when they are the sender or already in To);
+// shanmugam@ comes with supplier advices and PO mails (FIXED_CC), not with expense advices
+const MUST_CC = ['accounts@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com'];
+const withMust = (to: string[], cc: string[], from: string) => { const skip = new Set([...to, from].map((x) => x.toLowerCase())); return [...new Map([...cc, ...MUST_CC].filter((x) => !skip.has(x.toLowerCase())).map((x) => [x.toLowerCase(), x])).values()]; };
+// ENQ numbers for internal mails (subject + body), so every mail of one enquiry can be found by searching its number:
+// from the enq fields (e.g. "8617-A, 8380-A", "ENQ-8478") and from the number at the end of each product name (e.g. "Welspun Towel -8617-A")
+const enqTok = (v: unknown) => String(v ?? '').toUpperCase().match(/\b\d{4,6}(?:-[A-Z])?\b/g) || [];
+const enqTail = (nm: unknown) => { const m = /(?:-|ENQ[\s\-#:]*)\s*(\d{4,6}(?:-[A-Z])?)\s*$/i.exec(String(nm ?? '').trim()); return m ? [m[1].toUpperCase()] : []; };
+const enqOf = (fields: unknown[], names: unknown[]) => [...new Set([...fields.flatMap(enqTok), ...names.flatMap(enqTail)])];
+const enqTxt = (L: string[]) => L.length ? 'ENQ ' + L.join(', ') : 'ENQ not given';
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const fdate = (d: string) => { const m = /(\d\d)\/(\d\d)\/(\d{4})/.exec(d || ''); return m ? m[1] + '-' + MON[+m[2] - 1] + '-' + m[3] : (d || ''); };
 const n2 = (n: number) => (+n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -79,16 +89,18 @@ Deno.serve(async (req) => {
       const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`, td = 'style="border:1px solid #ccc;padding:4px 6px"';
       const tbl = L.length ? `<table style="border-collapse:collapse;font-size:12px;margin:0 0 12px"><tr><th ${td}>Sl</th><th ${td}>Product</th><th ${td}>Qty</th><th ${td}>Rate</th><th ${td}>Amount</th><th ${td}>GST %</th></tr>` +
         L.map((l, i) => `<tr><td ${td}>${i + 1}</td><td ${td}>${E(l.name)}</td><td ${td} align="right">${E(l.qty)} ${E(l.unit || '')}</td><td ${td} align="right">${n2(l.rate)}</td><td ${td} align="right">${n2(l.value)}</td><td ${td} align="right">${E(l.gst || 0)}</td></tr>`).join('') + '</table>' : '';
-      const subject = `Purchase Order – ${poNo} – ${sup}${val ? ' – ₹' + n2(val) : ''}${por ? ' (' + por.no + ')' : ''}`;
+      const EQ = enqOf([po?.enq, ...L.map((l) => l.enq)], L.map((l) => l.name));
+      const subject = `Purchase Order – ${poNo} – ${sup}${val ? ' – ₹' + n2(val) : ''}${por ? ' (' + por.no + ')' : ''} – ${enqTxt(EQ)}`;
       const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p(`Dear ${E(u.name || 'Sir/Madam')},`) +
         p(por ? `Your PO request <b>${E(por.no)}</b> has been raised.` : `Please find the purchase order <b>${E(poNo)}</b> below.`) +
-        p([['PO Number', poNo], ['PO Date', po?.date ? po.date.split('-').reverse().join('-') : ''], ['Supplier', sup], ['PO Value (with GST)', val ? '₹' + n2(val) : ''], ['Your remarks', por?.remarks]].filter(([, v]) => v).map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
+        p([['ENQ', EQ.join(', ') || 'not given'], ['PO Number', poNo], ['PO Date', po?.date ? po.date.split('-').reverse().join('-') : ''], ['Supplier', sup], ['PO Value (with GST)', val ? '₹' + n2(val) : ''], ['Your remarks', por?.remarks]].filter(([, v]) => v).map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
         tbl + (files.length ? p('The PO is attached for your reference.') : '') + `<p style="margin:0">Regards,<br>Hariharan<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
       const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: PO_FROM, pass: PO_PASS } });
-      await tr.sendMail({ from: { name: 'Accounts - Expert Corporate Solutions', address: PO_FROM }, to: [to], cc, subject, html, attachments: files });
+      const cc2 = withMust([to], cc, PO_FROM);
+      await tr.sendMail({ from: { name: 'Accounts - Expert Corporate Solutions', address: PO_FROM }, to: [to], cc: cc2, subject, html, attachments: files });
       const key = 'po_' + ((po && po.id) || pb.id), prev = await getDoc('advmail', key);
-      await admin.from('docs').upsert({ col: 'advmail', id: key, data: { id: (po && po.id) || pb.id, at: new Date().toISOString(), by: user.id, to, cc, subject, pdf: !!files.length, sends: ((prev && prev.sends) || 0) + 1, firstAt: (prev && prev.firstAt) || new Date().toISOString() } });
-      return json({ ok: true, to, cc, pdf: files.length > 0 });
+      await admin.from('docs').upsert({ col: 'advmail', id: key, data: { id: (po && po.id) || pb.id, at: new Date().toISOString(), by: user.id, to, cc: cc2, subject, pdf: !!files.length, sends: ((prev && prev.sends) || 0) + 1, firstAt: (prev && prev.firstAt) || new Date().toISOString() } });
+      return json({ ok: true, to, cc: cc2, pdf: files.length > 0 });
     }
     if (!me || me.active === false || me.prRole !== 'admin') return json({ error: 'Only the payment admin can send payment advice mails' }, 403);
     const body = await req.json();
@@ -108,8 +120,7 @@ Deno.serve(async (req) => {
     const to = u && ok(u.email) ? String(u.email).trim() : '';
     if (!to) return json({ error: 'requester has no mail ID' }, 400);
     const m = u?.prManagerId ? await getDoc('users', u.prManagerId) : null;
-    const cc = [...new Map([...(m && ok(m.email) ? [String(m.email).trim()] : []), ...(exp ? [] : FIXED_CC), ...SUP_CC]
-      .filter((x) => x.toLowerCase() !== to.toLowerCase()).map((x) => [x.toLowerCase(), x])).values()];
+    const cc = withMust([to], [...(m && ok(m.email) ? [String(m.email).trim()] : []), ...(exp ? [] : FIXED_CC), ...SUP_CC], FROM);
 
     const a = r.advice, ben = a.ben || (exp ? r.paid_to : r.supplier) || '';
     const lines: [string, string][] = [['Amount', n2(a.amt)], ['Beneficiary Name', ben], ["Sender's Name", a.snd || ''], ['Transaction Date', fdate(a.dt)],
@@ -119,11 +130,12 @@ Deno.serve(async (req) => {
     const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
     const mkHtml = (HASPDF: boolean) => `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p(`Dear ${E(u.name || r.req_name || 'Sir/Madam')},`) +
       p(`The payment for your request <b>${E(what)}</b> has been released.`) +
-      p(lines.map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
+      p([['ENQ', EQ.join(', ') || 'not given'] as [string, string], ...lines].map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
       (HASPDF ? p('The payment advice is attached.') : '') +
       `<p style="margin:0">Regards,<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
     // subject: the same PO number / purpose as the body
-    const subject = `Payment Done – ${what} – ${ben} – ₹${n2(a.amt)}`;
+    const EQ = enqOf([r.enq], []);
+    const subject = `Payment Done – ${what} – ${ben} – ₹${n2(a.amt)} – ${enqTxt(EQ)}`;
     let pdf = String(body.pdf || ''), fname = String(body.filename || '');
     // no PDF sent with the call (a resend): use the advice PDF saved with the request in storage (pr-files/<kind>/<id>/…_advice_….pdf)
     if (!pdf) {

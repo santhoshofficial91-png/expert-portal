@@ -17,6 +17,9 @@ const esc = (s: string) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&a
 
 const MAIL_USER = Deno.env.get('GMAIL_USER') || 'finance@expertcorporatesolutions.com';
 const MAIL_PASS = (Deno.env.get('GMAIL_APP_PASSWORD') || '').replace(/\s+/g, '');
+// every mail from the team: accounts@ and bala@ are always in CC (left out only when they are the sender or already in To)
+const MUST_CC = ['accounts@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com'];
+const withMust = (to: string[], cc: string[], from: string) => { const skip = new Set([...to, from].map((x) => x.toLowerCase())); return [...new Map([...cc, ...MUST_CC].filter((x) => !skip.has(x.toLowerCase())).map((x) => [x.toLowerCase(), x])).values()]; };
 const IST = 330 * 60000;
 const istNow = () => new Date(Date.now() + IST);
 const TODAY = () => istNow().toISOString().slice(0, 10);
@@ -90,6 +93,7 @@ const when = (d: Date) => d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', 
 
 async function sendInThread(o: { t: any; id: string; party: string; to: string[]; cc: string[]; html: string; n: number; inv: string[]; ids: string[]; amount: number; by: string; byName: string; auto?: boolean; kind?: string; type?: string; contactId?: string; contactName?: string; files?: { filename: string; content: string; contentType?: string }[] }) {
   const t = o.t, now = new Date();
+  o.cc = withMust(o.to, o.cc, MAIL_USER);
   const firstSubject = (o.type === 'inv' ? 'Invoice - ' : o.type === 'ack' ? 'Invoice Acknowledgement - ' : 'Payment Reminder - ') + o.party + (o.inv.length ? ' - ' + o.inv[0] + (o.inv.length > 1 ? ' & ' + (o.inv.length - 1) + ' more' : '') : '');
   const baseSubject = t ? String(t.subject).replace(/^Re: /, '') : firstSubject;
   const msgId = `<${crypto.randomUUID()}@expertone.org>`;

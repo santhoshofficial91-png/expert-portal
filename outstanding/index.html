@@ -4952,7 +4952,7 @@ const DINVACT = {
     o.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:10000;padding:12px';
     o.innerHTML = `<div class="card" style="max-width:520px;width:100%;max-height:90vh;overflow:auto"><h2 style="margin:0 0 6px">Request invoice · ${esc(d.no)}</h2>
       <p class="mut" style="margin:0 0 10px">A mail goes from <b>delivery@</b> to <b>finance@</b> with the ${d.so ? 'SO' : 'delivery request'} attached, and the request shows in Accounts' Invoice Requests.</p>
-      <p style="margin:0 0 8px;font-size:13px">CC: ${esc([req && req.email, me() && me().email].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i && !/^(delivery|finance)@/i.test(x)).join(', ') || '—')}</p>
+      <p style="margin:0 0 8px;font-size:13px;word-break:break-word">CC: ${esc([req && req.email, me() && me().email, 'accounts@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com', 'shanmugam@expertcorporatesolutions.com'].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i && !/^(delivery|finance)@/i.test(x)).join(', '))}</p>
       <label class="f">More CC (optional, comma separated)<input class="mdi" id="dir_cc" placeholder="name@company.com"></label>
       <label class="f" style="margin-top:8px">Remarks<textarea class="mdi" id="dir_rm" rows="3" placeholder="e.g. bill to the head office address"></textarea></label>
       <div class="err" id="dir_err" role="alert"></div>
