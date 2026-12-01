@@ -1490,7 +1490,8 @@ function viewPOReg(){
   const poCells = x => [fmtD(x.po.date), x.po.no, x.po.supName, compOf(x.po.comp) || '', poEx(x.po), x.po.enq || '', inr(poGross(x.po)) + ' ' + poGross(x.po), x.st];
   L = L.filter(x => cfDateOk('po', x.po.date) && cfOk('po', poCells(x)) && (!fT || compOf(x.po.comp) === fT) && (!fs || x.st === fs) && (!fp || x.po.supName === fp) && (!q || [x.po.no, x.po.supName, x.po.enq, ...x.X.map(l => l.name + ' ' + l.enq + ' ' + itemLbl(l.item))].join(' ').toLowerCase().includes(q))).sort((a, b) => String(b.po.date).localeCompare(String(a.po.date)) || String(b.po.no).localeCompare(String(a.po.no)));
   const P = pg(L, 'poreg', 50), tot = L.reduce((a, x) => a + poGross(x.po), 0);
-  const body = P.items.map(({po, st}) => `<tr class="clk${F.poLast === po.id ? ' sel' : ''}" data-act="poOpen" data-id="${esc(po.id)}" tabindex="0" title="Open this purchase order"><td class="nowrap">${esc(fmtD(po.date))}</td><td class="mono nowrap"><b>${esc(po.no)}</b></td><td class="wrap">${esc(po.supName)}</td><td>${esc(compOf(po.comp) || '—')}</td><td>${poEx(po) ? esc(poEx(po)) : '<span class="mut">Not mapped</span> ' + mapSupLink()}</td><td class="mono">${esc(po.enq || '')}</td><td class="r num">${inr(poGross(po))}</td><td>${poPill(st)}</td><td class="nowrap">${poRowActs(po)}</td></tr>`).join('');
+  const TK = porDesk(), SEL = F.poMailSel || (F.poMailSel = {}), nSel = Object.keys(SEL).length, allOn = P.items.length && P.items.every(x => SEL[x.po.id]);
+  const body = P.items.map(({po, st}) => `<tr class="clk${F.poLast === po.id ? ' sel' : ''}" data-act="poOpen" data-id="${esc(po.id)}" tabindex="0" title="Open this purchase order">${TK ? `<td class="c"><input type="checkbox" class="potk" data-id="${esc(po.id)}" ${SEL[po.id] ? 'checked' : ''} aria-label="Tick ${esc(po.no)} to mail it" style="width:18px;height:18px"></td>` : ''}<td class="nowrap">${esc(fmtD(po.date))}</td><td class="mono nowrap"><b>${esc(po.no)}</b></td><td class="wrap">${esc(po.supName)}</td><td>${esc(compOf(po.comp) || '—')}</td><td>${poEx(po) ? esc(poEx(po)) : '<span class="mut">Not mapped</span> ' + mapSupLink()}</td><td class="mono">${esc(po.enq || '')}</td><td class="r num">${inr(poGross(po))}</td><td>${poPill(st)}</td><td class="nowrap">${poRowActs(po)}</td></tr>`).join('');
   return `<div class="head"><div><h1>Purchase Order List</h1><p class="sub">${D.mat_po.size} purchase order${D.mat_po.size === 1 ? '' : 's'} · click one to see its items</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="go" data-k="po_new">+ Create Purchase Order</button>${canStock() ? `<label class="btn" for="po_xml" style="cursor:pointer">📄 Import Tally XML</label><input id="po_xml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : ''}${XB('xPoReg')}${isAdm() ? `<label class="btn" for="po_ximp" style="cursor:pointer" title="Fill Team and Executive from the exported Excel">Import Excel</label><input id="po_ximp" type="file" accept=".xlsx,.xls,.csv" style="position:absolute;opacity:0;width:1px;height:1px">` : ''}</div></div>
   ${F.poXmlRes ? `<div class="note ${F.poXmlRes.fail.length ? '' : 'good'}" style="margin-bottom:10px">${F.poXmlRes.busy ? `Importing ${F.poXmlRes.n} PO${F.poXmlRes.n === 1 ? '' : 's'} from the XML…` : esc(F.poXmlRes.msg)}${F.poXmlRes.fail.length ? `<div style="margin-top:4px;color:#b42318">Not saved: ${esc(F.poXmlRes.fail.join(' · '))}</div>` : ''}</div>` : ''}
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="poq" data-f="poq" type="search" placeholder="PO no, supplier, ENQ, item" value="${esc(F.poq || '')}" autocomplete="off"></label>
@@ -1498,7 +1499,8 @@ function viewPOReg(){
    <label class="sf"><span>Team</span><select data-f="poT"><option value="">All</option>${TEAMS.map(x => `<option ${fT === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
    <label class="sf"><span>Supplier</span><select data-f="pop"><option value="">All</option>${sups.map(x => `<option ${fp === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
    <label class="sf"><span>Status</span><select data-f="pos"><option value="">All</option>${Object.keys(PO_PILL).map(x => `<option ${fs === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
-  <div class="tw"><table><thead><tr class="ttop"><td colspan="5"></td><td class="r">Total (${L.length})</td><td class="r num">${inr(tot)}</td><td colspan="2"></td></tr><tr><th>PO date</th><th>PO no</th><th>Supplier</th><th>Team</th><th>Executive</th><th>ENQ</th><th class="r">Amount (with GST)</th><th>Status</th><th></th></tr>${cfRow('po', 8, 1)}</thead><tbody>${body || `<tr><td colspan="9" class="empty">${cfAny('po') || F.poq || fT || fs || fp ? 'No purchase order matches these filters.' : 'No purchase orders yet. Create one or upload the PO from Tally.'}</td></tr>`}</tbody></table></div>${P.html}`;
+  ${TK ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 8px"><button class="btn" data-act="poMailGo" ${nSel ? '' : 'disabled'}>✉ Mail PO${nSel ? ' (' + nSel + ')' : ''}</button><span class="mut" style="font-size:12px">Tick the POs to mail; each goes as a separate mail from accounts3@ to the PO's executive.</span>${nSel ? '<button class="btn sm" data-act="poTickNone">Clear ticks</button>' : ''}</div>` : ''}
+  <div class="tw"><table><thead><tr class="ttop">${TK ? '<td></td>' : ''}<td colspan="5"></td><td class="r">Total (${L.length})</td><td class="r num">${inr(tot)}</td><td colspan="2"></td></tr><tr>${TK ? `<th class="c">Mail<br><input type="checkbox" class="potka" ${allOn ? 'checked' : ''} aria-label="Tick all POs on this page" style="width:18px;height:18px"></th>` : ''}<th>PO date</th><th>PO no</th><th>Supplier</th><th>Team</th><th>Executive</th><th>ENQ</th><th class="r">Amount (with GST)</th><th>Status</th><th></th></tr>${TK ? cfRow('po', 8, 1).replace('<tr class="cfr">', '<tr class="cfr"><td></td>') : cfRow('po', 8, 1)}</thead><tbody>${body || `<tr><td colspan="${TK ? 10 : 9}" class="empty">${cfAny('po') || F.poq || fT || fs || fp ? 'No purchase order matches these filters.' : 'No purchase orders yet. Create one or upload the PO from Tally.'}</td></tr>`}</tbody></table></div>${P.html}`;
 }
 // buttons beside a PO: print for everyone, edit and delete only for the Admin
 function poRowActs(po){ const hasG = poLinesX(po).some(l => l.recv > 0);
@@ -3335,7 +3337,7 @@ function viewPurDash(){
     ${tile('POs this month', compact(tot(mon)), `${mon.length} PO${mon.length === 1 ? '' : 's'}`, 'mat_po')}
     ${tile('POs this year', compact(tot(fy)), `${fy.length} PO${fy.length === 1 ? '' : 's'} since ${fmtD(fs)}`, 'mat_po')}
     ${tile('Still to receive', compact(openVal), `${open.length} PO${open.length === 1 ? '' : 's'} pending or partly received`, 'po_rep')}
-    ${tile('PO requests', String(porP), `pending with Hariharan · ${porR} raised`, porP ? 'por_mine' : 'por_done')}
+    ${tile('PO requests', String(porP), `pending with Hariharan · ${porR} raised`, 'por_new')}
   </div>
   <div class="card" style="margin-top:14px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Your latest purchase orders</h2>${can('mat_po') ? '<button class="btn sm" data-act="nav" data-k="mat_po">Open Purchase Orders</button>' : ''}</div>
     <div class="tw"><table><thead><tr><th>PO No</th><th>Date</th><th>Supplier</th><th class="num">Value</th><th>Status</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="empty">No purchase orders in your name yet.</td></tr>'}</tbody></table></div></div>`;
@@ -3951,7 +3953,7 @@ const ico = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAVIC[k] || ''}<
 const NAV = [
   ['dashboard','Dashboard',()=>purDash() ? viewPurDash() : viewDashboard(),()=>purDash() || !noSales()],['wa','Send WhatsApp Alert',viewWA,()=>canAlert() && waPeople().length > 0],['mail','Send Payment Mail',viewMail,canAlert],['create','Create',viewCreate,isAdm],['outstanding','Outstanding',viewOutstanding,()=>!noSales() && salesOut()],['billing','Billing',viewBilling,()=>!noSales() && salesOut()],['collection','Collection',viewCollection,()=>!noSales() && salesOut()],['contacts','Customer Contacts',viewContacts,isTop],['inv_stock','Stock List',viewStock,canStock],['inv_item','Create Stock Item',viewInvItems,canStock],['po_new','Create Purchase Order',viewPOnew,canStock],['mat_in_new','Create GRN',()=>viewMatIn('new'),canStock],['mat_in','GRN Register',()=>viewMatIn('list'),canStock],['mat_po','Purchase Order List',viewPOReg,canStock],['pi_new','Create Purchase Invoice',()=>viewAvNew('pi'),canStock],['mat_pi','Purchase Register',()=>viewAvReg('pi'),canStock],['so_new','Create Sales Order',()=>viewAvNew('so'),canStock],['mat_so','Sales Order Register',()=>viewAvReg('so'),canStock],['si_new','Create Sales Invoice',()=>viewAvNew('si'),canStock],['mat_si','Sales Invoice Register',()=>viewAvReg('si'),canStock],['po_rep','PO vs Received',viewPORep,canStock],['dc_new','Create Delivery Challan',()=>viewMatOut('dc','dc'),canStock],['rdc_new','Create Returnable DC',()=>viewMatOut('dc','rdc'),canStock],['mat_dc','Delivery Challan Register',()=>viewMatOut('dc'),canStock],['mat_rdc','Returnable DC Register',()=>viewMatOut('dc'),canStock],['rn_new','Create Receipt Note',()=>viewMatOut('rn','new'),canStock],['mat_rn','Receipt Note Register',()=>viewMatOut('rn'),canStock],['backup','Backup Download',viewBackup,isAdm],['ledgers','Ledgers',viewLedgers,canLedger],['cn_new','Create Credit Note',()=>viewAvNew('cn'),canStock],['mat_cn','Credit Note List',()=>viewAvReg('cn'),canStock],['dn_new','Create Debit Note',()=>viewAvNew('dn'),canStock],['mat_dn','Debit Note List',()=>viewAvReg('dn'),canStock],['pay_new','Create Payment',()=>viewAcNew('pay'),canAcc],['mat_pay','Payment List',()=>viewAcReg('pay'),canAcc],['rcpt_new','Create Receipt',()=>viewAcNew('rcpt'),canAcc],['mat_rcpt','Receipt List',()=>viewAcReg('rcpt'),canAcc],['jv_new','Create Journal',()=>viewAcNew('jv'),canAcc],['mat_jv','Journal List',()=>viewAcReg('jv'),canAcc],['cust_list','Customer List',viewCustList,()=>isTop() || (role() === 'Manager' && !noSales())],['ps_new','Create Physical Stock',()=>viewPS('new'),canStock],['cls_stock','Closing Stock Details',viewClosing,()=>true],['mat_ps','Physical Stock Register',()=>viewPS('list'),canStock],['smp_pend','Pending Samples',viewSamplesPending,()=>true],['inv_brand','Brand',()=>viewMaster('brand'),canStock],['inv_cat','Category',()=>viewMaster('cat'),canStock],['inv_sub','Sub Category',()=>viewMaster('sub'),canStock],['inv_unit','Units',()=>viewMaster('unit'),canStock],['inv_gst','GST Percentage',()=>viewMaster('gst'),canStock],['chat','Chat',viewChat,()=>true],
   ['dlv_so','Pending SO',viewDlvSO,()=>dlvMenu() && !isDlvTeam()],['dlv_new','Delivery Request',viewDlvNew,()=>dlvMenu() && !isDlvTeam()],
-  ['por_new','Raise PO Request',viewPorNew,()=>porCan()],['por_mine','Pending PO Request',viewPorMine,()=>porCan() && !isPoDesk()],['por_recv','Request Received',viewPorRecv,()=>porDesk()],['por_done','PO Raised',viewPorDone,()=>porCan()],
+  ['por_new','Raise PO Request',viewPorNew,()=>porCan()],['por_recv','Request Received',viewPorRecv,()=>porDesk()],
   ['dlv_my','Delivery Request',viewDlvMy,()=>dlvMenu() && !isDlvTeam() && role() === 'Executive'],['dlv_all','Delivery Request',viewDlvAll,()=>isDlvTeam() || isTop() || role() === 'Manager'],['dlv_done','Delivered',viewDlvDone,()=>dlvMenu()],
   ['edits','Edit History',viewEdits,()=>true],
   ['activity','Activity log',viewActivity,()=>true]
@@ -4751,21 +4753,32 @@ function viewPorNew(){
     <label class="f" style="margin-top:12px">Remarks – changes to make on the PO<textarea class="mdi" id="por_rm" rows="4" placeholder="e.g. rate 120 → 115, deliver to Hosur, add 50 more pieces">${esc(d.remarks || '')}</textarea></label>
     <div class="err" id="por_err" role="alert"></div>
     <div class="acts" style="justify-content:flex-start"><button class="btn pri" data-act="porSend">Send Request to Hariharan</button></div>
-  </div>`;
+  </div>${porMineHTML()}`;
+}
+// the executive's own requests (a manager also sees the team's) with their status, under the form
+function porMineHTML(){
+  const L = porAll().filter(d => d.by === S.me || (role() === 'Manager' && d.by !== S.me)); if (!L.length) return '';
+  const P = pg(L, 'por_my', 10);
+  return `<div class="card" style="margin-top:14px"><h2 style="margin:0 0 8px">${role() === 'Manager' ? 'PO requests (you and your team)' : 'Your PO requests'}</h2><div class="tw"><table><thead><tr><th>Request No</th><th>Date</th>${role() === 'Manager' ? '<th>Requested by</th>' : ''}<th>Remarks</th><th>Status</th><th>PO</th></tr></thead><tbody>${P.items.map(d => `<tr><td><b class="mono">${esc(d.no)}</b></td><td>${fmtD(d.date)}</td>${role() === 'Manager' ? `<td>${esc(uname(d.by) || '—')}</td>` : ''}<td class="wrap" style="max-width:320px">${esc(d.remarks || '—')}</td><td>${d.status === 'PO Raised' ? '<span class="pill good">PO Raised</span>' : '<span class="pill warn">Pending</span>'}</td><td>${d.poNo ? `<span class="mono">${esc(d.poNo)}</span>` : '—'}</td></tr>`).join('')}</tbody></table></div>${P.html}</div>`;
 }
 function porTable(list, mode){
   const P = pg(list, 'por_' + mode, 20), desk = porDesk() && mode === 'recv', done = mode === 'done', rs = done && porDesk();
   const body = P.items.map(d => `<tr>${rs ? `<td><input type="checkbox" class="porrs" data-id="${esc(d.id)}" aria-label="Tick to resend the PO mail" style="width:18px;height:18px" ${F.porSel && F.porSel[d.id] ? 'checked' : ''}></td>` : ''}<td><b class="mono">${esc(d.no)}</b></td><td>${fmtD(d.date)}</td><td>${esc(uname(d.by) || '—')}</td><td class="wrap" style="max-width:320px">${esc(d.remarks || '—')}</td>
-    <td><div>${d.status === 'PO Raised' ? `<span class="pill good">PO Raised</span>${d.poNo ? `<div class="mono" style="font-size:12px;margin-top:2px">${esc(d.poNo)}</div>` : ''}${d.mailAt ? `<div class="mut" style="font-size:11px">mail sent</div>` : d.mailErr ? `<div style="font-size:11px;color:#c0392b">mail: ${esc(d.mailErr)}</div>` : ''}` : desk ? `<select class="mdi" data-porst="${esc(d.id)}" aria-label="Status of ${esc(d.no)}"><option selected>Pending</option><option>PO Raised</option></select>` : '<span class="pill warn">Pending</span>'}</div></td>
+    <td><div>${d.status === 'PO Raised' ? `<span class="pill good">PO Raised</span>${d.poNo ? `<div class="mono" style="font-size:12px;margin-top:2px">${esc(d.poNo)}</div>` : ''}${d.mailAt ? `<div class="mut" style="font-size:11px">mail sent</div>` : d.mailErr ? `<div style="font-size:11px;color:#c0392b">mail: ${esc(d.mailErr)}</div>` : ''}` : desk ? (PORBUSY[d.id] ? '<span class="pill">Saving…</span>' : `<select class="mdi" data-porst="${esc(d.id)}" aria-label="Status of ${esc(d.no)}"><option selected>Pending</option><option>PO Raised</option></select>`) : '<span class="pill warn">Pending</span>'}</div></td>
     <td><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start"><button class="btn sm" data-act="porView" data-id="${esc(d.id)}">👁 View PO</button>${desk ? `<button class="btn sm pri" data-act="porTally" data-id="${esc(d.id)}">📎 Attach Tally PO</button>${porTally[d.id] ? '<span style="font-size:11px;color:#0c7d70">Tally PO attached</span>' : ''}` : ''}</div></td></tr>`).join('');
   return `<div class="tw"><table><thead><tr>${rs ? '<th>Resend mail</th>' : ''}<th>Request No</th><th>Date</th><th>Requested by</th><th>Remarks</th><th>Status</th><th>PO</th></tr></thead><tbody>${body || `<tr><td colspan="${rs ? 7 : 6}" class="empty">${done ? 'No raised POs yet.' : 'No pending PO requests.'}</td></tr>`}</tbody></table></div>${P.html}`;
 }
 function porLoadTally(list){ list.forEach(d => { if (porTally[d.id] === undefined){ porTally[d.id] = false; porFiles(d.id).then(L => { if (L.some(f => f.name.startsWith('tally_'))){ porTally[d.id] = true; forceRender = true; render(); } }).catch(() => {}); } }); }
 function viewPorMine(){ const L = porAll().filter(d => d.status !== 'PO Raised'); return `<div class="head"><div><h1>Pending PO Request</h1><p class="sub">${role() === 'Manager' ? 'Your and your team\'s PO requests' : 'Your PO requests'} waiting for Hariharan to raise them in Tally.</p></div><button class="btn pri" data-act="go" data-k="por_new">+ Raise PO Request</button></div>${porTable(L, 'mine')}`; }
 function viewPorRecv(){ const L = porAll().filter(d => d.status !== 'PO Raised').sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))); porLoadTally(L);
-  return `<div class="head"><div><h1>Request Received</h1><p class="sub">PO requests from the executives. Open the PO, raise it in Tally, attach the Tally PO and choose <b>PO Raised</b>. The Tally PO opens in the Purchase Order form; press Save to add it to the Purchase Order List and the PO Master and mail the executive.</p></div></div>${porTable(L, 'recv')}`; }
+  return `<div class="head"><div><h1>Request Received</h1><p class="sub">PO requests from the executives. Open the PO, raise it in Tally, attach the Tally PO and choose <b>PO Raised</b>. The Tally PO is read and saved in the Purchase Order List and the PO Master, and mailed to the executive from accounts3@.</p></div></div>${porTable(L, 'recv')}`; }
 function viewPorDone(){ const L = porAll().filter(d => d.status === 'PO Raised'), n = Object.keys(F.porSel || {}).length;
   return `<div class="head"><div><h1>PO Raised</h1><p class="sub">PO requests raised in Tally. Open one to see or download the Tally PO.</p></div></div>${porDesk() ? `<div style="display:flex;gap:10px;align-items:center;margin:0 0 8px"><button class="btn" data-act="porResend" ${n ? '' : 'disabled'}>✉ Resend mail${n ? ' (' + n + ')' : ''}</button><span class="mut" style="font-size:12px">Tick requests whose PO mail should go again.</span></div>` : ''}${porTable(L, 'done')}`; }
+async function poMailSend(id){
+  const ss = (await Store.sb.auth.getSession()).data.session; if (!ss) throw new Error('Please sign in again.');
+  const r = await fetch(SB.url + '/functions/v1/advice-mail', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + ss.access_token, apikey:SB.key}, body:JSON.stringify({kind:'po', id})});
+  const j = await r.json().catch(() => ({})); if (!j.ok) throw new Error(j.error || 'mail not sent'); return j;
+}
 async function porMail(id, resend){
   const ss = (await Store.sb.auth.getSession()).data.session; if (!ss) throw new Error('Please sign in again.');
   const r = await fetch(SB.url + '/functions/v1/advice-mail', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + ss.access_token, apikey:SB.key}, body:JSON.stringify({kind:'por', id, resend:!!resend})});
@@ -4780,7 +4793,16 @@ async function porRaised(porId, doc){
   try { const j = await porMail(porId); await Store.set('por', porId, {...nd, mailAt:nowISO(), mailErr:''}); toastOk(`${d.no}: PO Raised · mail sent to ${j.to}`); }
   catch(e){ await Store.set('por', porId, {...nd, mailErr:e.message}); toast(`${d.no}: PO Raised, but the mail was not sent: ${e.message}. Use Resend mail in PO Raised.`); }
 }
+// Purchase Order List: tick POs and mail them (one mail each). Two confirmations before anything goes.
 const PORACT = {
+  poTickNone:() => { F.poMailSel = {}; forceRender = true; render(); },
+  poMailGo:async () => { const ids = Object.keys(F.poMailSel || {}).filter(id => D.mat_po.has(id)); if (!ids.length) return; const n = ids.length, S1 = n === 1 ? '' : 's';
+    const names = ids.slice(0, 6).map(id => D.mat_po.get(id).no).join(', ') + (n > 6 ? ` and ${n - 6} more` : '');
+    if (!await dlvAsk('Mail purchase orders', `${n} separate mail${S1} will go from accounts3@, one per PO, to each PO's executive: ${names}.`, `Next: confirm ${n} mail${S1}`)) return;
+    if (!await dlvAsk('Are you sure?', `${n} mail${S1} will go now and cannot be called back. Send ${n} mail${S1}?`, `Yes, send ${n} mail${S1}`)) return;
+    let ok = 0; const bad = []; toast(`Sending ${n} mail${S1}…`);
+    for (const id of ids){ const po = D.mat_po.get(id); try { await poMailSend(id); ok++; delete F.poMailSel[id]; } catch(e){ bad.push(po.no + ': ' + e.message); } }
+    forceRender = true; render(); (bad.length ? toast : toastOk)(`${ok} of ${n} PO mail${S1} sent.${bad.length ? ' Not sent: ' + bad.join('; ') : ''}`); },
   porAttach:() => porPick(true, fl => { const d = F.porN || (F.porN = {files:[], remarks:''}); d.remarks = document.getElementById('por_rm')?.value ?? d.remarks; const skip = [];
     fl.forEach(f => { const ok = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type); if (!ok) skip.push(f.name + ' (only PDF or photo)'); else if (d.files.length >= 5) skip.push(f.name + ' (5 files max)'); else if (f.size > 10485760) skip.push(f.name + ' (over 10 MB)'); else d.files.push(f); });
     if (skip.length) toast('Not added: ' + skip.join('; ')); forceRender = true; render(); }),
@@ -4793,29 +4815,40 @@ const PORACT = {
       if (Store.sb){ const r = await porUpload(id, d.files, 'int'); if (r.bad.length) toast('Not attached: ' + r.bad.join('; ')); }
     } catch(err){ t.disabled = false; t.textContent = 'Send Request to Hariharan'; e.textContent = 'Could not send: ' + (err.message || err); return; }
     if (PO_DESK !== S.me) Store.set('chats', uid('c'), {from:S.me, to:PO_DESK, text:`🧾 New PO request ${doc.no} from ${me()?.name || ''}${doc.remarks ? '\nRemarks: ' + doc.remarks : ''}\nOpen Raise PO Request → Request Received.`, at:nowISO()}).catch(() => {});
-    await logAct('Inventory', `PO request sent: ${doc.no}`); F.porN = null; toastOk(`${doc.no} sent to Hariharan.`); ACT.nav({dataset:{k:'por_mine'}}); },
+    await logAct('Inventory', `PO request sent: ${doc.no}`); F.porN = null; toastOk(`${doc.no} sent to Hariharan.`); forceRender = true; render(); },
   porView:t => porFilesDlg(t.dataset.id),
   porTally:t => { const id = t.dataset.id; porPick(false, async fl => { t.disabled = true; t.textContent = 'Uploading…'; const r = await porUpload(id, fl, 'tally'); if (r.bad.length) toast('Not attached: ' + r.bad.join('; ')); if (r.n){ porTally[id] = true; F.porTF = F.porTF || {}; F.porTF[id] = fl[0]; toastOk('Tally PO attached. Now choose PO Raised.'); } forceRender = true; render(); }); },
   porResend:async () => { const ids = Object.keys(F.porSel || {}); if (!ids.length) return; let ok = 0; const bad = [];
     for (const id of ids){ try { await porMail(id, true); ok++; const d = D.por.get(id); if (d) await Store.set('por', id, {...d, mailAt:nowISO(), mailErr:''}); } catch(e){ bad.push((D.por.get(id)?.no || id) + ': ' + e.message); } }
     F.porSel = {}; toast(`${ok} of ${ids.length} PO mail${ids.length > 1 ? 's' : ''} sent.${bad.length ? ' Not sent: ' + bad.join('; ') : ''}`); forceRender = true; render(); },
 };
-// Hariharan picks PO Raised: needs the Tally PO; it is read into the Purchase Order form, and Save finishes the request
+// Hariharan picks PO Raised: needs the Tally PO. It is read and saved straight into the Purchase Order List and the PO Master;
+// saving marks the request PO Raised and mails the executive. Only when it cannot be saved as read does the form open to fix it.
+const PORBUSY = {};
 async function porSetRaised(id, sel){
-  const d = D.por.get(id); if (!d) return; let L = []; try { L = await porFiles(id); } catch(e){}
+  const d = D.por.get(id); if (!d || PORBUSY[id]) return; let L = []; try { L = await porFiles(id); } catch(e){}
   const tf = L.filter(f => f.name.startsWith('tally_')).sort((a, b) => b.name.localeCompare(a.name))[0];
   if (!tf){ sel.value = 'Pending'; toast('Attach the Tally PO first (📎 Attach Tally PO), then choose PO Raised.'); return; }
   let file = F.porTF && F.porTF[id];
   if (!file){ const q = await Store.sb.storage.from(POR_BK).download('por/' + id + '/' + tf.name); if (q.error){ sel.value = 'Pending'; toast('Could not open the Tally PO: ' + q.error.message); return; } file = new File([q.data], tf.name.replace(/^tally_[0-9a-z]+_/, ''), {type:q.data.type || (/\.pdf$/i.test(tf.name) ? 'application/pdf' : 'image/jpeg')}); }
-  sel.disabled = true; toast('Reading the Tally PO…');
-  let x; try { x = await aiDoc(file, 'po'); } catch(e){ sel.disabled = false; sel.value = 'Pending'; toast('Could not read the Tally PO: ' + e.message); return; }
-  ACT.nav({dataset:{k:'po_new'}}); const say = s2 => { F.poAis = s2; const e = document.getElementById('po_ais'); if (e) e.textContent = s2; };
-  const okFill = await poFill(x, say); if (okFill === false){ toast('This PO is already in the Purchase Order List. Mark the request from there.'); return; }
-  if (F.po){ F.po.porId = id; const u = D.users.get(d.by); if (u && !F.po.exec){ F.po.exec = u.id; F.po.execName = u.name; } }
-  say(`From ${d.no} (${uname(d.by) || ''}). Check the details and press Save: it goes to the Purchase Order List and the PO Master, the request becomes PO Raised and the PO is mailed to ${uname(d.by) || 'the executive'}.`);
-  forceRender = true; render();
+  PORBUSY[id] = 1; sel.disabled = true; toast(`${d.no}: reading the Tally PO and saving it…`); forceRender = true; render();
+  const stop = m => { delete PORBUSY[id]; forceRender = true; render(); if (m) toast(m); };
+  let x; try { x = await aiDoc(file, 'po'); } catch(e){ return stop('Could not read the Tally PO: ' + e.message); }
+  const keep = F.po; F.po = null; F.poBadMsg = '';
+  let okFill; try { okFill = await poFill(x, () => {}, true); } catch(e){ F.po = keep; return stop('Could not read the Tally PO: ' + (e.message || e)); }
+  if (okFill === false){ F.po = keep; return stop(`${String(x.po_no || '').trim()} is already in the Purchase Order List.`); }
+  const u = D.users.get(d.by) || ALLU.get(d.by);
+  F.po.porId = id; if (u){ F.po.exec = u.id; F.po.execName = u.name; const tm = teamOfUser(u); if (tm) F.po.comp = tm; }
+  F.po.lines.forEach(l => { if (l.item === '__new') l.item = ''; });   // no new stock items from here; link them later if needed
+  F.po.bulk = true; let saved = false; try { saved = await ACT.poSave({disabled:false, dataset:{}}); } catch(e){ F.poBadMsg = e.message || String(e); }
+  if (saved === true){ delete PORBUSY[id]; F.po = keep; forceRender = true; render(); return; }
+  // could not be saved as read: open the Purchase Order form with what was read, to fix and Save
+  const why = F.poBadMsg || 'check the details'; delete F.po.bulk; delete PORBUSY[id];
+  ACT.nav({dataset:{k:'po_new'}}); F.poAis = `${d.no}: could not save it as read (${why}). Fix it and press Save: it then goes to the Purchase Order List and the PO Master and is mailed to ${uname(d.by) || 'the executive'}.`;
+  forceRender = true; render(); toast(F.poAis);
 }
 document.addEventListener('change', ev => { const t = ev.target;
+  if (t.classList && (t.classList.contains('potk') || t.classList.contains('potka'))){ const S2 = F.poMailSel || (F.poMailSel = {}), ids = t.classList.contains('potka') ? [...document.querySelectorAll('input.potk')].map(x => x.dataset.id) : [t.dataset.id]; ids.forEach(id => { if (t.checked) S2[id] = 1; else delete S2[id]; }); forceRender = true; render(); return; }
   if (t.dataset && t.dataset.porst){ if (t.value === 'PO Raised') porSetRaised(t.dataset.porst, t); return; }
   if (t.classList && t.classList.contains('porrs')){ F.porSel = F.porSel || {}; if (t.checked) F.porSel[t.dataset.id] = 1; else delete F.porSel[t.dataset.id]; forceRender = true; render(); } });
 

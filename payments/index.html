@@ -1203,7 +1203,10 @@ async function run(){var ks=Object.keys(SEL);if(!ks.length)return;var L=ks.map(f
  var d=dlg('<h2>Resend payment advice mails</h2><p>'+L.length+' mail'+(L.length>1?'s':'')+' will go, one per request.</p><div id="rslist" style="max-height:50vh;overflow:auto"></div><div class="row"><button class="btn" type="submit" id="rsok">Send '+L.length+' mail'+(L.length>1?'s':'')+'</button><button class="sb" type="button" id="rsx">Cancel</button></div>');
  var list=d.querySelector('#rslist');list.innerHTML='<table class="t" style="width:100%;font-size:13px"><tbody>'+L.map(function(x,i){return '<tr><td><b>'+esc(x.r[0])+'</b></td><td style="text-align:left">'+esc(x.k==='exp'?(x.r[4]||''):(x.r[5]||''))+'</td><td style="text-align:left" id="rs_'+i+'">Ready</td></tr>'}).join('')+'</tbody></table>';
  d.querySelector('#rsx').onclick=function(){d.remove()};
- d.firstChild.onsubmit=async function(ev){ev.preventDefault();var ok=d.querySelector('#rsok');ok.disabled=true;d.querySelector('#rsx').disabled=true;var good=0;
+ var sure=false;d.firstChild.onsubmit=async function(ev){ev.preventDefault();var ok=d.querySelector('#rsok');
+  // second confirmation: bulk mails go only after a second yes, so a wrong "tick all" does not send many mails
+  if(!sure){sure=true;ok.textContent='Yes, send '+L.length+' mail'+(L.length>1?'s':'')+' now';ok.style.background='#c0392b';var w=document.createElement('p');w.setAttribute('role','alert');w.style.cssText='margin:8px 0;font-weight:700;color:#c0392b';w.textContent='Are you sure? '+L.length+' separate mail'+(L.length>1?'s':'')+' will go now and cannot be called back.';ok.parentNode.parentNode.insertBefore(w,ok.parentNode);ok.focus();return}
+  ok.disabled=true;d.querySelector('#rsx').disabled=true;var good=0;
   for(var i=0;i<L.length;i++){var x=L[i],c=d.querySelector('#rs_'+i);c.textContent='Sending…';
    try{var q=await SB.functions.invoke('advice-mail',{body:{kind:x.k,id:x.r[0],resend:true}});var res=q.data||{};if(q.error&&!res.error){try{res=await q.error.context.json()}catch(_){res={error:q.error.message}}}
     if(!res.ok)throw new Error(res.error||'unknown error');good++;c.innerHTML='✅ Sent to '+esc(res.to)+(res.pdf?' · PDF attached':' · <b>no PDF</b> (use Resend mail on this row to pick it)');delete SEL[x.k+'|'+x.r[0]]}

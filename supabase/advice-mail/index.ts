@@ -17,6 +17,9 @@ const PASS = (Deno.env.get('ACCOUNTS_APP_PASSWORD') || '').replace(/\s+/g, '');
 const FIXED_CC = ['bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com', 'shanmugam@expertcorporatesolutions.com'];
 // Hariharan (accounts3@) gets every advice; management (Bala, Sam, Shanmugam) only the supplier ones, not expenses
 const SUP_CC = ['accounts3@expertcorporatesolutions.com'];
+// PO mails go from Hariharan's ID (accounts3@)
+const PO_FROM = 'accounts3@expertcorporatesolutions.com';
+const PO_PASS = (Deno.env.get('ACCOUNTS3_APP_PASSWORD') || '').replace(/\s+/g, '');
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const fdate = (d: string) => { const m = /(\d\d)\/(\d\d)\/(\d{4})/.exec(d || ''); return m ? m[1] + '-' + MON[+m[2] - 1] + '-' + m[3] : (d || ''); };
 const n2 = (n: number) => (+n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -33,6 +36,7 @@ Deno.serve(async (req) => {
     if (ck) {
       const { data: s } = await admin.from('app_secrets').select('v').eq('k', 'mail_cron').maybeSingle();
       if (!s || s.v !== ck) return json({ error: 'Bad key' }, 401);
+      if (new URL(req.url).searchParams.get('po') === '1') { if (!PO_PASS) return json({ ready: false, error: 'ACCOUNTS3_APP_PASSWORD not found' }); const t3 = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: PO_FROM, pass: PO_PASS } }); await t3.verify(); return json({ ready: true, from: PO_FROM }); }
       if (!PASS) return json({ ready: false, error: 'ACCOUNTS_APP_PASSWORD not found' });
       const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: FROM, pass: PASS } });
       await tr.verify();
@@ -43,35 +47,46 @@ Deno.serve(async (req) => {
     const { data: { user } } = await caller.auth.getUser();
     if (!user) return json({ error: 'Not signed in' }, 401);
     const me = await getDoc('users', user.id);
-    // PO request raised in Tally (kind 'por'): sent by the PO desk (Hariharan) or an Admin. To = executive, CC = manager + management + accounts3@, Tally PO attached
+    // Purchase Order mails (kind 'por' = PO request raised in Tally, kind 'po' = a PO from the Purchase Order List): sent from
+    // accounts3@ by the PO desk (Hariharan) or an Admin. To = the executive, CC = their manager + management. The Tally PO is attached when there is one.
     const pb = req.method === 'POST' ? await req.clone().json().catch(() => ({})) : {};
-    if (pb.kind === 'por') {
+    if (pb.kind === 'por' || pb.kind === 'po') {
       if (!me || me.active === false || !(me.role === 'Admin' || user.id === '964ec079-0dc3-4bb5-b24b-2988749362e0')) return json({ error: 'Only Hariharan or an Admin can send PO mails' }, 403);
-      if (!PASS) return json({ error: 'mail not set up (add ACCOUNTS_APP_PASSWORD in Supabase)' }, 400);
-      const pid = String(pb.id || ''), d = await getDoc('por', pid);
-      if (!d) return json({ error: 'PO request not found' }, 404);
-      if (d.status !== 'PO Raised') return json({ error: 'PO request is not raised yet' }, 400);
-      const u = d.by ? await getDoc('users', d.by) : null, to = u && ok(u.email) ? String(u.email).trim() : '';
-      if (!to) return json({ error: 'requester has no mail ID' }, 400);
-      const mid = d.mgr || u?.managerId || u?.prManagerId, m = mid ? await getDoc('users', mid) : null;
-      const cc = [...new Map([...(m && ok(m.email) ? [String(m.email).trim()] : []), ...FIXED_CC, ...SUP_CC]
-        .filter((x) => x.toLowerCase() !== to.toLowerCase()).map((x) => [x.toLowerCase(), x])).values()];
-      const dir = 'por/' + pid, { data: L } = await admin.storage.from('pr-files').list(dir, { limit: 100 });
+      if (!PO_PASS) return json({ error: 'PO mail not set up: add ACCOUNTS3_APP_PASSWORD (Gmail app password of accounts3@) in Supabase' }, 400);
+      let por: any = null, po: any = null;
+      if (pb.kind === 'por') { por = await getDoc('por', String(pb.id || '')); if (!por) return json({ error: 'PO request not found' }, 404); if (por.status !== 'PO Raised') return json({ error: 'PO request is not raised yet' }, 400); if (por.poId) po = await getDoc('mat_po', por.poId); }
+      else { po = await getDoc('mat_po', String(pb.id || '')); if (!po) return json({ error: 'Purchase order not found' }, 404); if (po.porId) por = await getDoc('por', po.porId); }
+      const uid = (por && por.by) || (po && po.exec) || '';
+      const u = uid ? await getDoc('users', uid) : null, to = u && ok(u.email) ? String(u.email).trim() : '';
+      if (!to) return json({ error: (u ? u.name + ' has no mail ID' : 'no executive on this PO') }, 400);
+      const mid = (por && por.mgr) || u?.managerId || u?.prManagerId, m = mid ? await getDoc('users', mid) : null;
+      const cc = [...new Map([...(m && ok(m.email) ? [String(m.email).trim()] : []), ...FIXED_CC]
+        .filter((x) => x.toLowerCase() !== to.toLowerCase() && x.toLowerCase() !== PO_FROM.toLowerCase()).map((x) => [x.toLowerCase(), x])).values()];
+      const poNo = (po && po.no) || (por && por.poNo) || '', sup = (po && po.supName) || (por && por.supName) || '';
+      const L = ((po && po.lines) || []) as any[];
+      const gross = po ? Math.round((L.reduce((a, l) => a + (+l.value || 0) * (1 + (+l.gst || 0) / 100), 0) + (+po.other || 0)) * 100) / 100 : (+(por && por.value) || 0);
+      const val = (por && +por.value) || gross;
       const files: any[] = [];
-      for (const f of (L || []).filter((x: any) => /^tally_/.test(x.name)).sort((a: any, b: any) => String(b.name).localeCompare(String(a.name))).slice(0, 1)) {
-        const { data: blob } = await admin.storage.from('pr-files').download(dir + '/' + f.name);
-        if (blob) { const pdfx = /\.pdf$/i.test(f.name); files.push({ filename: `Purchase Order ${String(d.poNo || d.no).replace(/[\\/:*?"<>|]+/g, '-')}${pdfx ? '.pdf' : (f.name.match(/\.[a-z0-9]+$/i)?.[0] || '')}`, content: await (async () => { const u8 = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < u8.length; i += 32768) bin += String.fromCharCode(...u8.subarray(i, i + 32768)); return btoa(bin); })(), encoding: 'base64', contentType: blob.type || (pdfx ? 'application/pdf' : 'image/jpeg') }); }
+      if (por) {
+        const dir = 'por/' + (po?.porId || pb.id), { data: FL } = await admin.storage.from('pr-files').list(dir, { limit: 100 });
+        for (const f of (FL || []).filter((x: any) => /^tally_/.test(x.name)).sort((a: any, b: any) => String(b.name).localeCompare(String(a.name))).slice(0, 1)) {
+          const { data: blob } = await admin.storage.from('pr-files').download(dir + '/' + f.name);
+          if (blob) { const pdfx = /\.pdf$/i.test(f.name); const u8 = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < u8.length; i += 32768) bin += String.fromCharCode(...u8.subarray(i, i + 32768));
+            files.push({ filename: `Purchase Order ${String(poNo || por.no).replace(/[\\/:*?"<>|]+/g, '-')}${pdfx ? '.pdf' : (f.name.match(/\.[a-z0-9]+$/i)?.[0] || '')}`, content: btoa(bin), encoding: 'base64', contentType: blob.type || (pdfx ? 'application/pdf' : 'image/jpeg') }); }
+        }
       }
-      const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
-      const subject = `PO Raised – ${d.poNo || ''} – ${d.supName || ''}${d.value ? ' – ₹' + n2(d.value) : ''} (${d.no})`;
+      const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`, td = 'style="border:1px solid #ccc;padding:4px 6px"';
+      const tbl = L.length ? `<table style="border-collapse:collapse;font-size:12px;margin:0 0 12px"><tr><th ${td}>Sl</th><th ${td}>Product</th><th ${td}>Qty</th><th ${td}>Rate</th><th ${td}>Amount</th><th ${td}>GST %</th></tr>` +
+        L.map((l, i) => `<tr><td ${td}>${i + 1}</td><td ${td}>${E(l.name)}</td><td ${td} align="right">${E(l.qty)} ${E(l.unit || '')}</td><td ${td} align="right">${n2(l.rate)}</td><td ${td} align="right">${n2(l.value)}</td><td ${td} align="right">${E(l.gst || 0)}</td></tr>`).join('') + '</table>' : '';
+      const subject = `Purchase Order – ${poNo} – ${sup}${val ? ' – ₹' + n2(val) : ''}${por ? ' (' + por.no + ')' : ''}`;
       const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p(`Dear ${E(u.name || 'Sir/Madam')},`) +
-        p(`Your PO request <b>${E(d.no)}</b> has been raised in Tally.`) +
-        p([['PO Number', d.poNo], ['Supplier', d.supName], ['PO Value', d.value ? '₹' + n2(d.value) : ''], ['Your remarks', d.remarks]].filter(([, v]) => v).map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
-        (files.length ? p('The Tally PO is attached.') : '') + `<p style="margin:0">Regards,<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
-      const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: FROM, pass: PASS } });
-      await tr.sendMail({ from: { name: 'Accounts Department - Expert Corporate Solutions', address: FROM }, to: [to], cc, subject, html, attachments: files });
-      const prev = await getDoc('advmail', 'por_' + pid);
-      await admin.from('docs').upsert({ col: 'advmail', id: 'por_' + pid, data: { id: pid, at: new Date().toISOString(), by: user.id, to, cc, subject, pdf: !!files.length, sends: ((prev && prev.sends) || 0) + 1, firstAt: (prev && prev.firstAt) || new Date().toISOString() } });
+        p(por ? `Your PO request <b>${E(por.no)}</b> has been raised in Tally.` : `Please find the purchase order <b>${E(poNo)}</b> below.`) +
+        p([['PO Number', poNo], ['PO Date', po?.date ? po.date.split('-').reverse().join('-') : ''], ['Supplier', sup], ['PO Value (with GST)', val ? '₹' + n2(val) : ''], ['Your remarks', por?.remarks]].filter(([, v]) => v).map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
+        tbl + (files.length ? p('The Tally PO is attached.') : '') + `<p style="margin:0">Regards,<br>Hariharan<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
+      const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: PO_FROM, pass: PO_PASS } });
+      await tr.sendMail({ from: { name: 'Accounts - Expert Corporate Solutions', address: PO_FROM }, to: [to], cc, subject, html, attachments: files });
+      const key = 'po_' + ((po && po.id) || pb.id), prev = await getDoc('advmail', key);
+      await admin.from('docs').upsert({ col: 'advmail', id: key, data: { id: (po && po.id) || pb.id, at: new Date().toISOString(), by: user.id, to, cc, subject, pdf: !!files.length, sends: ((prev && prev.sends) || 0) + 1, firstAt: (prev && prev.firstAt) || new Date().toISOString() } });
       return json({ ok: true, to, cc, pdf: files.length > 0 });
     }
     if (!me || me.active === false || me.prRole !== 'admin') return json({ error: 'Only the payment admin can send payment advice mails' }, 403);
