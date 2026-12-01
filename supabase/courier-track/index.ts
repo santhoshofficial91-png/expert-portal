@@ -5,8 +5,8 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 //  - Cron (x-cron-key = app_secrets 'mail_cron'): tracks every open courier request not checked in the last 3 hours.
 //  - Cron + {test:{no, courier}}: tracks one number without saving anything (setup check).
 // The result is saved on the request (trk) and the app status moves forward by itself:
-//   courier "in transit" → In Transit, courier "out for delivery" → Out for Delivery.
-//   "Delivered" is never set here: it still needs the invoice and the proof of delivery.
+//   courier "in transit" → In Transit, "out for delivery" → Out for Delivery, "delivered" → Delivered (shown in yellow).
+//   The delivery team then presses Completed, which moves the request to the Delivered page (closed = true).
 const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-cron-key',
@@ -68,14 +68,14 @@ async function trackOne(no: string, name: string, known: string) {
   }
   return { trk: shape(t, code) };
 }
-const RANK: Record<string, number> = { 'Pending': 0, 'In Transit': 1, 'Out for Delivery': 2 };
-const appSt = (s: string) => s === 'transit' || s === 'delivered' || s === 'undelivered' ? 'In Transit' : s === 'pickup' ? 'Out for Delivery' : '';
+const RANK: Record<string, number> = { 'Pending': 0, 'In Transit': 1, 'Out for Delivery': 2, 'Delivered': 3 };
+const appSt = (s: string) => s === 'delivered' ? 'Delivered' : s === 'transit' || s === 'undelivered' || s === 'inforeceived' ? 'In Transit' : s === 'pickup' ? 'Out for Delivery' : '';
 
 async function trackDoc(id: string, force: boolean) {
   const d = await getDoc('dlv', id);
   if (!d) return { id, err: 'not found' };
   if (d.mode !== 'Courier' || !String(d.docket || '').trim()) return { id, err: 'No courier number' };
-  if (['Delivered', 'Cancelled', 'Returned'].includes(d.status) && !force) return { id, skip: 'closed' };
+  if ((d.closed === true || ['Cancelled', 'Returned'].includes(d.status) || (d.status === 'Delivered' && d.trk?.st === 'delivered')) && !force) return { id, skip: 'closed' };
   const no = String(d.docket).replace(/\s+/g, '');
   const sameNo = d.trk && d.trk.no === no;
   if (!force && sameNo && d.trk.at && Date.now() - Date.parse(d.trk.at) < 3 * 3600e3) return { id, skip: 'recent', trk: d.trk };
@@ -87,11 +87,12 @@ async function trackDoc(id: string, force: boolean) {
   const want = appSt(trk.st);
   if (want && cur.status in RANK && RANK[want] > RANK[cur.status]) {
     nd.status = want; nd.dispAt = cur.dispAt || nowISO();
+    if (want === 'Delivered') { nd.closed = false; nd.deliveredAt = trk.time || nowISO(); nd.delBy = 'courier'; }
     nd.log = [...(cur.log || []), { at: nowISO(), by: '', what: `Status: ${want} (courier tracking)` }];
     if (cur.by) await admin.from('docs').insert({ col: 'chats', id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), data: { from: DLV_TEAM[0], to: cur.by, text: `🚚 ${cur.no} (${cur.party}) is now ${want} (courier tracking).\nCourier: ${cur.cName || ''} · ${no}${trk.last ? '\n' + trk.last : ''}`, at: nowISO() } });
   }
   await admin.from('docs').update({ data: nd }).eq('col', 'dlv').eq('id', id);
-  return { id, trk, status: nd.status };
+  return { id, trk, status: nd.status, closed: nd.closed, deliveredAt: nd.deliveredAt };
 }
 
 Deno.serve(async (req) => {
@@ -104,7 +105,7 @@ Deno.serve(async (req) => {
       if (!s || s.v !== ck) return json({ error: 'Bad key' }, 401);
       if (body.test) return json({ keySet: !!KEY, ...(await trackOne(String(body.test.no || ''), String(body.test.courier || ''), '')) });
       const { data: rows } = await admin.from('docs').select('id, data').eq('col', 'dlv').eq('data->>mode', 'Courier');
-      const open = (rows || []).filter((r: any) => r.data?.docket && !['Delivered', 'Cancelled', 'Returned'].includes(r.data?.status));
+      const open = (rows || []).filter((r: any) => r.data?.docket && r.data?.closed !== true && !['Delivered', 'Cancelled', 'Returned'].includes(r.data?.status));
       const out = []; for (const r of open.slice(0, 60)) out.push(await trackDoc(r.id, false));
       return json({ checked: out.length, out });
     }

@@ -98,7 +98,28 @@ const SALE_SCHEMA = {
   },
   required: ['inv_no', 'inv_date', 'enq', 'order_no', 'buyer_name', 'buyer_gstin', 'buyer_addr1', 'buyer_addr2', 'buyer_addr3', 'lines', 'total'],
 };
-const KINDS: Record<string, [string, unknown]> = { supplier: [PROMPT, schema], purchase: [PURCHASE, PURCHASE_SCHEMA], dc: [DC, DC_SCHEMA], po: [PO, PO_SCHEMA], sale: [SALE, SALE_SCHEMA] };
+// Delivery Request: a file the delivery team uploads after dispatch – a courier docket / LR copy, or our invoice / DC signed by the customer
+const DLVDOC = `Our delivery team uploaded this photo or PDF for a delivery of goods to a customer. ${OUR}
+First decide doc_type:
+- "courier": a courier or transport booking receipt / docket / consignment note / AWB / LR copy (for example ST Courier, DTDC, Professional Couriers, Blue Dart, Delhivery, Trackon, Franch Express, India Post, a lorry transport LR).
+- "invoice_ack": a copy of OUR OWN tax invoice or delivery challan (issued by Expert Corporate Solutions or Branditude) that was given to the customer with the goods.
+- "other": anything else.
+For "courier" fill: courier_name (the courier or transport company brand, e.g. "ST Courier"), docket_no (the consignment / AWB / docket / LR / tracking number exactly, letters and digits only, no spaces), booking_date (YYYY-MM-DD), from_city, to_city, consignee (receiver name), pieces (number of boxes, 0 if not printed), weight (as printed), courier_phone (the courier office phone if printed).
+For "invoice_ack" fill: inv_no (invoice or DC number), inv_date (YYYY-MM-DD), customer_name, and decide has_customer_ack:
+  true ONLY if the CUSTOMER marked it on receipt: a handwritten signature, a handwritten name or mobile number, a "received" note, or a rubber stamp / seal of a company that is NOT one of our own companies.
+  Our own printed or stamped "For Expert Corporate Solutions" / "For Branditude" / "Authorised Signatory" signature or seal does NOT count.
+  ack_by (the receiver name written, or ""), ack_mobile (10 digits or ""), ack_date (YYYY-MM-DD or ""), ack_seal (the company name on the customer's seal if readable, or ""), ack_note (one short sentence on what customer mark you see, or why there is none).
+Leave fields that do not apply as "" (or 0 / false). Return only JSON.`;
+const DLVDOC_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    doc_type: { type: 'STRING', enum: ['courier', 'invoice_ack', 'other'] },
+    courier_name: { type: 'STRING' }, docket_no: { type: 'STRING' }, booking_date: { type: 'STRING' }, from_city: { type: 'STRING' }, to_city: { type: 'STRING' }, consignee: { type: 'STRING' }, pieces: { type: 'NUMBER' }, weight: { type: 'STRING' }, courier_phone: { type: 'STRING' },
+    inv_no: { type: 'STRING' }, inv_date: { type: 'STRING' }, customer_name: { type: 'STRING' }, has_customer_ack: { type: 'BOOLEAN' }, ack_by: { type: 'STRING' }, ack_mobile: { type: 'STRING' }, ack_date: { type: 'STRING' }, ack_seal: { type: 'STRING' }, ack_note: { type: 'STRING' },
+  },
+  required: ['doc_type', 'courier_name', 'docket_no', 'inv_no', 'has_customer_ack', 'ack_note'],
+};
+const KINDS: Record<string, [string, unknown]> = { supplier: [PROMPT, schema], purchase: [PURCHASE, PURCHASE_SCHEMA], dc: [DC, DC_SCHEMA], po: [PO, PO_SCHEMA], sale: [SALE, SALE_SCHEMA], dlvdoc: [DLVDOC, DLVDOC_SCHEMA] };
 
 async function ask(model: string, mime: string, data: string, ms: number, prompt = PROMPT, sch: unknown = schema) {
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
