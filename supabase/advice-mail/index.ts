@@ -81,9 +81,9 @@ Deno.serve(async (req) => {
         L.map((l, i) => `<tr><td ${td}>${i + 1}</td><td ${td}>${E(l.name)}</td><td ${td} align="right">${E(l.qty)} ${E(l.unit || '')}</td><td ${td} align="right">${n2(l.rate)}</td><td ${td} align="right">${n2(l.value)}</td><td ${td} align="right">${E(l.gst || 0)}</td></tr>`).join('') + '</table>' : '';
       const subject = `Purchase Order – ${poNo} – ${sup}${val ? ' – ₹' + n2(val) : ''}${por ? ' (' + por.no + ')' : ''}`;
       const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p(`Dear ${E(u.name || 'Sir/Madam')},`) +
-        p(por ? `Your PO request <b>${E(por.no)}</b> has been raised in Tally.` : `Please find the purchase order <b>${E(poNo)}</b> below.`) +
+        p(por ? `Your PO request <b>${E(por.no)}</b> has been raised.` : `Please find the purchase order <b>${E(poNo)}</b> below.`) +
         p([['PO Number', poNo], ['PO Date', po?.date ? po.date.split('-').reverse().join('-') : ''], ['Supplier', sup], ['PO Value (with GST)', val ? '₹' + n2(val) : ''], ['Your remarks', por?.remarks]].filter(([, v]) => v).map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
-        tbl + (files.length ? p('The Tally PO is attached.') : '') + `<p style="margin:0">Regards,<br>Hariharan<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
+        tbl + (files.length ? p('The PO is attached for your reference.') : '') + `<p style="margin:0">Regards,<br>Hariharan<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
       const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: PO_FROM, pass: PO_PASS } });
       await tr.sendMail({ from: { name: 'Accounts - Expert Corporate Solutions', address: PO_FROM }, to: [to], cc, subject, html, attachments: files });
       const key = 'po_' + ((po && po.id) || pb.id), prev = await getDoc('advmail', key);
