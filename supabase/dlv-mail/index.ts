@@ -15,7 +15,8 @@ const ok = (x: unknown) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(x || '').tri
 const low = (x: string) => String(x || '').trim().toLowerCase();
 
 const DLV_FROM = 'delivery@expertcorporatesolutions.com', DLV_PASS = (Deno.env.get('DELIVERY_APP_PASSWORD') || '').replace(/\s+/g, '');
-const FIN_FROM = 'finance@expertcorporatesolutions.com', FIN_PASS = (Deno.env.get('FINANCE_APP_PASSWORD') || '').replace(/\s+/g, '');
+// finance@ is the ID the payment mails (send-mail) already use: its app password is the GMAIL_APP_PASSWORD secret
+const FIN_FROM = 'finance@expertcorporatesolutions.com', FIN_PASS = (Deno.env.get('FINANCE_APP_PASSWORD') || ((Deno.env.get('GMAIL_USER') || FIN_FROM).toLowerCase() === FIN_FROM ? Deno.env.get('GMAIL_APP_PASSWORD') : '') || '').replace(/\s+/g, '');
 const DLV_TEAM = ['74d4815e-c232-48cd-9cea-dfaa56a21e48', 'db4498a1-51a1-460a-b24a-e58cfc0aa615'];
 const FIN_ID = '1a526353-236f-4bfe-9312-4f6e7cfc015a';
 const DOMAIN = 'expertcorporatesolutions.com';
@@ -76,7 +77,7 @@ Deno.serve(async (req) => {
 
     if (body.kind === 'inv') {
       if (!(me.role === 'Admin' || user.id === FIN_ID)) return json({ error: 'Only Accounts can send the invoice' }, 403);
-      if (!FIN_PASS) return json({ error: 'Finance mail not set up: add FINANCE_APP_PASSWORD (Gmail app password of finance@) in Supabase' }, 400);
+      if (!FIN_PASS) return json({ error: 'Finance mail not set up: the finance@ app password (GMAIL_APP_PASSWORD) was not found in Supabase' }, 400);
       const iv = d.inv || {};
       if (!iv.msgId) return json({ error: 'No invoice request mail for this delivery request' }, 400);
       const dir = 'dlvinv/' + id, { data: FL } = await admin.storage.from('pr-files').list(dir, { limit: 100 });
