@@ -377,6 +377,15 @@ tr.cfr td{padding:4px 6px;background:#fafbff}tr.cfr input{width:100%;min-width:7
 .ctiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.ctile{display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card,#fff);cursor:pointer;font:inherit;color:inherit}.ctile span{font-size:12px;color:var(--mut)}.ctile b{font-size:20px;color:#12a594}.ctile small{font-size:12px;color:var(--mut)}.ctile.on{border-color:#12a594;box-shadow:0 0 0 2px rgba(18,165,148,.25)}@media(max-width:600px){.ctiles{gap:6px}.ctile{padding:9px 8px}.ctile b{font-size:15px}.ctile span,.ctile small{font-size:11px}}
 .pill.info{background:#e0f2fe;color:#075985}
 @media(max-width:760px){tr.dsox>td{display:block!important;width:100%!important;padding:6px!important}tr.dsox>td::before{display:none!important;content:none!important}}
+.trkl{list-style:none;margin:6px 0 0;padding:0;position:relative}
+.trkl li{display:grid;grid-template-columns:104px 36px 1fr;gap:0 14px;align-items:start;padding:10px 0 14px;position:relative}
+.trkl li::before{content:'';position:absolute;left:calc(104px + 14px + 17px);top:0;bottom:0;width:2px;background:#e5e7eb}
+.trkl li:first-child::before{top:24px}.trkl li:last-child::before{bottom:auto;height:24px}
+.trkd{text-align:right;font-size:13px;line-height:1.5;color:#374151}
+.trki{position:relative;z-index:1;width:36px;height:36px;border-radius:50%;background:#4b5563;display:flex;align-items:center;justify-content:center}
+.trk-done .trki{background:#15803d}.trk-bad .trki{background:#b45309}
+.trkx{font-size:14px;line-height:1.5;color:#374151;padding-top:1px}.trks{font-weight:500;color:#111827}.trkp{white-space:pre-wrap}
+@media (max-width:640px){.trkl li{grid-template-columns:88px 32px 1fr;gap:0 8px}.trkl li::before{left:calc(88px + 8px + 15px)}.trki{width:32px;height:32px}.trkd{font-size:12px}.trkx{font-size:13px}}
 </style>
 </head>
 <body>
@@ -3834,10 +3843,25 @@ function dlvTrkLine(d){
   const last = String(t.last || '').replace(/,\s*\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?$/, '');
   return `<div style="margin-top:4px;font-size:11px;line-height:1.35;max-width:190px"><span class="pill ${trkCls(t.st)}" style="font-size:11px">📦 ${esc(t.txt || t.st)}</span> ${btn}${last ? `<div>${esc(last.length > 70 ? last.slice(0, 68) + '…' : last)}</div>` : ''}<div class="mut">${esc(trkTime(t.time))}${t.st === 'delivered' && d.status !== 'Delivered' ? ' · upload the proof to close' : ''}</div><button class="btn sm" data-act="dlvOpen" data-id="${esc(d.id)}" style="min-height:24px;padding:1px 8px;margin-top:2px">Courier details</button></div>`;
 }
+// timeline like the courier's own page: date / time · icon · status and place
+const TRK_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function trkParts(e){
+  const m = /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)/.exec(e.at || ''), h = m ? +m[4] : 0;
+  const what = String(e.what || '').trim().replace(/,\s*$/, ''), loc = String(e.loc || '').trim();
+  let st = what, pl = loc;
+  if (loc && what.endsWith(loc)) st = what.slice(0, -loc.length).replace(/[,\s-]+$/, '');
+  else { const i = what.indexOf(','); if (i > 0){ st = what.slice(0, i); pl = pl || what.slice(i + 1).trim(); } }
+  return {d:m ? `${TRK_MON[+m[2] - 1]} ${m[3]}, ${m[1]}` : '', t:m ? `${String((h % 12) || 12).padStart(2, '0')}:${m[5]} ${h < 12 ? 'AM' : 'PM'}` : '', st:st || what, loc:pl.replace(/\s+-to-\s+/g, '  -to-  ')};
+}
+const trkKind = (e, st) => { const x = (String(e.st || '') + ' ' + st).toLowerCase(); return /out for/.test(x) ? 'out' : /delivered/.test(x) && !/undeliver/.test(x) ? 'done' : /exception|undeliver|fail|return/.test(x) ? 'bad' : /book|inforeceived/.test(x) ? 'book' : 'move'; };
+const TRK_SVG = p => `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+const TRK_ICO = {done:TRK_SVG('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.5l2.5 2.5 5-5.5"/>'), out:TRK_SVG('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>'),
+  move:TRK_SVG('<path d="M2 7h11v9H2zM13 10h4l4 3v3h-8"/><circle cx="6" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>'), book:TRK_SVG('<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>'), bad:TRK_SVG('<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>')};
 function dlvTrkCard(d){
   if (d.mode !== 'Courier' || !trkNo(d)) return '';
   const t = d.trk && d.trk.no === trkNo(d) ? d.trk : null;
-  const ev = t && t.ev && t.ev.length ? `<div style="margin-top:8px">${t.ev.map((e, i) => `<div style="display:flex;gap:10px;padding:6px 0;border-top:${i ? '1px solid #e5e7eb' : '0'};font-size:13px"><div class="mut" style="min-width:118px">${esc(trkTime(e.at))}</div><div${i ? '' : ' style="font-weight:700"'}>${esc(String(e.what || '').replace(/,\s*$/, ''))}</div></div>`).join('')}</div>` : '';
+  const ev = t && t.ev && t.ev.length ? `<h3 style="margin:14px 0 4px;font-size:17px;font-weight:500">Status of AWB No. ${esc(trkNo(d))}</h3><ol class="trkl">${t.ev.map(e => { const p = trkParts(e), k = trkKind(e, p.st);
+      return `<li class="trk-${k}"><div class="trkd">${esc(p.d)}<br>${esc(p.t)}</div><div class="trki" aria-hidden="true">${TRK_ICO[k]}</div><div class="trkx"><div class="trks">${esc(p.st)}</div>${p.loc ? `<div class="trkp">${esc(p.loc)}</div>` : ''}</div></li>`; }).join('')}</ol>` : '';
   return `<div class="card" style="margin-top:12px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"><h2 style="margin:0">Courier tracking <span class="mut" style="font-weight:500;font-size:13px">${esc(d.cName || '')} · ${esc(trkNo(d))}</span></h2>${dlvCanDispatch() ? `<button class="btn sm" data-act="dlvTrk" data-id="${esc(d.id)}">🔄 Check now</button>` : ''}</div>
     ${t ? (t.st ? `<p style="margin:8px 0 0"><span class="pill ${trkCls(t.st)}">${esc(t.txt || t.st)}</span> <span class="mut" style="font-size:12px">checked ${esc(new Date(t.at).toLocaleString('en-IN', {timeZone:'Asia/Kolkata', day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit', hour12:true}))}</span></p>` : '') + (t.err ? `<p style="margin:6px 0 0;color:#b45309;font-size:13px">${esc(t.err)}</p>` : '') + ev : '<p class="mut" style="margin:8px 0 0">Not checked yet.</p>'}
     <p class="mut" style="font-size:12px;margin:8px 0 0">The status moves to In Transit / Out for Delivery by itself. Delivered still needs the invoice and the proof of delivery.</p></div>`;
