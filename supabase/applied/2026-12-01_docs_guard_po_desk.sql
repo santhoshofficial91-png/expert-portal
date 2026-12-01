@@ -1,0 +1,1 @@
+-- 2026-12-01 docs_guard_po_desk: docs_guard lets is_po_desk() write mat_po / mat_in / mat_rn and the stock masters (was 'Inventory access is not given')

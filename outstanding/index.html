@@ -512,7 +512,7 @@ const Store = {
   },
   async set(col, id, obj){
     obj = {...obj, id}; D[col].set(id, obj); schedule();
-    if (this.sb){ const {error} = await this.sb.from('docs').upsert({col, id, data:obj}); if (error){ console.error(error); toast('Could not save: ' + error.message); this.sb.from('docs').select('col,id,data').eq('col', col).then(({data}) => { if (data){ D[col] = new Map(data.map(r => [r.id, {...r.data, id:r.id}])); schedule(); } }); } return; }
+    if (this.sb){ const {error} = await this.sb.from('docs').upsert({col, id, data:obj}); if (error){ console.error(error); toast('Could not save: ' + error.message); this.sb.from('docs').select('col,id,data').eq('col', col).then(({data}) => { if (data){ D[col] = new Map(data.map(r => [r.id, {...r.data, id:r.id}])); schedule(); } }); return false; } return; }
     if (this.db) await this.db.collection(col).doc(id).set(obj);
     else { (this.L[col] = this.L[col] || {})[id] = obj; try { localStorage.setItem('cof_local_v1', JSON.stringify(this.L)); } catch(e){} }
   },
@@ -1598,7 +1598,7 @@ const POACT = {
     const id = d.id || uid('po'), clean = lines.map(l => ({name:String(l.name || '').trim() || (l.item ? D.inv_items.get(l.item)?.name || '' : ''), enq:String(l.enq || '').trim().toUpperCase() || enqOf(l.name) || '', item:l.item && l.item !== '__new' ? l.item : '', hsn:String(l.hsn || '').replace(/\D/g, ''), qty:r2(l.qty), unit:l.unit || '', rate:r2(l.rate), value:r2(l.value || (+l.qty || 0) * (+l.rate || 0)), gst:+l.gst || 0}));
     const doc = {...d, id, lines:clean, enq:[...new Set(clean.map(l => l.enq).filter(Boolean))].join(', '), value:r2(clean.reduce((a, l) => a + l.value, 0)), by:d.by || S.me, at:d.at || nowISO(), editedBy:d.id ? S.me : undefined, editedAt:d.id ? nowISO() : undefined};
     doc.co = coOf(d, 'mat_po'); doc.ship = shipClean(d); delete doc.bulk; delete doc.supAddr; delete doc.inMaster; delete doc.teamSet; delete doc.execSet; doc.execName = doc.exec ? userName(doc.exec) : ''; try { await teamItems(clean, doc.comp); await teamSupplier(doc); } catch(e){}
-    try { await Store.set('mat_po', id, doc); await logAct('Inventory', `Purchase Order ${d.id ? 'edited' : 'saved'}: ${doc.no} · ${doc.supName}`); } catch(e){ t.disabled = false; return bad('Could not save: ' + (e.message || e)); }
+    try { if (await Store.set('mat_po', id, doc) === false){ t.disabled = false; return bad('The Purchase Order was not saved (the server refused it). Nothing was added to the PO Master.'); } await logAct('Inventory', `Purchase Order ${d.id ? 'edited' : 'saved'}: ${doc.no} · ${doc.supName}`); } catch(e){ t.disabled = false; return bad('Could not save: ' + (e.message || e)); }
     let pm = ''; try { pm = d.id ? await poMasterEdit(oldNo, doc) : await poMaster(doc); } catch(e){ toast('PO saved, but it could not be added to the PO Master: ' + (e.message || e)); }
     if (d.porId && !d.id){ try { await porRaised(d.porId, doc); } catch(e){ toast('PO saved, but the PO request was not marked PO Raised: ' + (e.message || e)); } }
     if (B){ F.po = null; F.poBulkDone = {doc, pm}; return true; }
