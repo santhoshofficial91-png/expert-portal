@@ -1076,9 +1076,9 @@ function teamOfUser(u){ if (!u) return ''; const pool = ALLU.size ? ALLU : D.use
 const myTeam = () => teamOfUser(me());
 const supTeam = d => { const s = typeof supFind === 'function' ? supFind(d) : null; return s && TEAMS.includes(s.team) ? s.team : ''; };
 const teamFree = () => isAdm() || me()?.role === 'Manager';
-const teamLock = d => !!(d && d.po) && !teamFree();   // a GRN against a PO keeps the PO's team
+const teamLock = d => !!(d && d.po) && TEAMS.includes(D.mat_po.get(d.po)?.comp) && !teamFree();   // a GRN against a PO keeps the PO's team (only when that PO has a team)
 const teamSel = (m, d) => `<label class="f">Team *<select class="mdi" id="${m}_comp" data-m="${m}" data-k="comp" ${teamLock(d) ? 'disabled title="The team comes from the purchase order"' : ''}><option value="">Select team</option>${TEAMS.map(c => `<option ${d.comp === c ? 'selected' : ''}>${c}</option>`).join('')}</select>${teamLock(d) ? '<span class="mut" style="font-size:12px">From the purchase order</span>' : ''}</label>`;
-const teamFill = d => { if (!d) return; if (!TEAMS.includes(d.comp)) d.comp = (d.po && D.mat_po.get(d.po)?.comp) || supTeam(d) || myTeam() || '';
+const teamFill = d => { if (!d) return; if (!TEAMS.includes(d.comp)) d.comp = compOf(d.po && D.mat_po.get(d.po)?.comp) || supTeam(d) || myTeam() || (d.exec ? teamOfUser((ALLU.size ? ALLU : D.users).get(d.exec)) : '') || '';
   if (!d.exec && !d.execSet){ const po = d.po && D.mat_po.get(d.po), u = me(), s = typeof supFind === 'function' ? supFind(d) : null;
     const pick = [po && po.exec, isPurExec(u) ? u.id : '', s && s.exec_id].find(id => id && purExecs(d.comp).some(x => x.id === id));
     if (pick){ d.exec = pick; d.execName = userName(pick); } } };
