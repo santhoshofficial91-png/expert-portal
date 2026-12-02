@@ -2196,24 +2196,24 @@ function viewBackup(){
    Every voucher goes to its own register: Sales → Sales Invoice, Credit Note, Debit Note, Purchase → Purchase Invoice,
    Sales Order, Receipt, Payment, Journal, Receipt Note → GRN, Delivery Note → DC / Returnable DC, Rejection In → Receipt Note.
    A voucher already in the app is skipped or updated, as in each register's own XML import. */
+// On hold for now (Santhosh, 02-12-2026): Sales Invoice, Purchase Invoice, GRN (Receipt Note), Delivery Challan / Returnable DC
+// (Delivery Note) and Receipt Note (Rejection In) are NOT imported from here; only the 7 registers below.
 const ALLX = [
-  {k:'si', lab:'Sales Invoice', cnt:t => tallyXml(t, 'si').length, run:f => avXmlFile({files:[f], dataset:{m:'si'}, value:''}), res:() => F.avRes_si},
+  {k:'so', lab:'Sales Order', cnt:t => tallyXml(t, 'so').length, run:f => avXmlFile({files:[f], dataset:{m:'so'}, value:''}), res:() => F.avRes_so},
+  {k:'po', lab:'Purchase Order', cnt:t => tallyPOXml(t).length, run:f => { F.poXmlRes = null; return poXmlFile({files:[f], value:''}); }, res:() => F.poXmlRes || {msg:'All already in the Purchase Order List (skipped).'}},
   {k:'cn', lab:'Credit Note', cnt:t => tallyXml(t, 'cn').length, run:f => avXmlFile({files:[f], dataset:{m:'cn'}, value:''}), res:() => F.avRes_cn},
   {k:'dn', lab:'Debit Note', cnt:t => tallyXml(t, 'dn').length, run:f => avXmlFile({files:[f], dataset:{m:'dn'}, value:''}), res:() => F.avRes_dn},
-  {k:'pi', lab:'Purchase Invoice', cnt:t => tallyXml(t, 'pi').length, run:f => avXmlFile({files:[f], dataset:{m:'pi'}, value:''}), res:() => F.avRes_pi},
-  {k:'so', lab:'Sales Order', cnt:t => tallyXml(t, 'so').length, run:f => avXmlFile({files:[f], dataset:{m:'so'}, value:''}), res:() => F.avRes_so},
   {k:'rcpt', lab:'Receipt', cnt:t => tallyAccXml(t, 'rcpt').length, run:f => acXmlFile({files:[f], dataset:{t:'rcpt'}, value:''}), res:() => F.acRes_rcpt},
   {k:'pay', lab:'Payment', cnt:t => tallyAccXml(t, 'pay').length, run:f => acXmlFile({files:[f], dataset:{t:'pay'}, value:''}), res:() => F.acRes_pay},
-  {k:'jv', lab:'Journal', cnt:t => tallyAccXml(t, 'jv').length, run:f => acXmlFile({files:[f], dataset:{t:'jv'}, value:''}), res:() => F.acRes_jv},
-  {k:'mi', lab:'GRN (Receipt Note)', cnt:t => tallyXml(t, 'grn').length, run:f => matXmlFile({files:[f], dataset:{pg:'mi'}, value:''}), res:() => F.matXmlRes},
-  {k:'dc', lab:'Delivery Challan / Returnable DC', cnt:t => tallyXml(t, 'dcx').length, run:f => matXmlFile({files:[f], dataset:{pg:'dc'}, value:''}), res:() => F.matXmlRes},
-  {k:'rn', lab:'Receipt Note (samples back)', cnt:t => tallyXml(t, 'rnx').length, run:f => matXmlFile({files:[f], dataset:{pg:'rn'}, value:''}), res:() => F.matXmlRes}];
+  {k:'jv', lab:'Journal', cnt:t => tallyAccXml(t, 'jv').length, run:f => acXmlFile({files:[f], dataset:{t:'jv'}, value:''}), res:() => F.acRes_jv}];
+// shown so it is clear what in the file was left out
+const ALLX_HOLD = [['Sales Invoice', t => tallyXml(t, 'si').length], ['Purchase Invoice', t => tallyXml(t, 'pi').length], ['Receipt Note → GRN', t => tallyXml(t, 'grn').length], ['Delivery Note → DC / Returnable DC', t => tallyXml(t, 'dcx').length], ['Rejection In → Receipt Note', t => tallyXml(t, 'rnx').length]];
 let ALLXF = null;
 function allXmlCard(){
   const R = F.allX;
   const rows = R ? R.steps.map(x => `<tr><td>${esc(x.lab)}</td><td class="r">${x.n}</td><td>${x.st === 'done' ? '✅ ' : x.st === 'run' ? '⏳ ' : x.st === 'bad' ? '⚠️ ' : ''}${esc(x.msg || (x.st === 'wait' ? 'Waiting' : ''))}</td></tr>`).join('') : '';
   return `<div class="card" style="max-width:760px;margin-top:14px"><h2 style="margin:0 0 6px">Import all vouchers from Tally (one XML)</h2>
-    <p class="mut" style="margin:0 0 10px">In Tally: open the company → Day Book → F2 / Alt+F2 to choose the period (e.g. 3 or 4 months) → Alt+E (Export) → Format: XML (Data Interchange) → Export. Choose the file here. Each voucher goes to its own register: Sales, Credit Note, Debit Note, Purchase, Sales Order, Receipt, Payment, Journal, GRN, Delivery Challan, Receipt Note. Vouchers already in the app are skipped, or updated if Tally changed them.</p>
+    <p class="mut" style="margin:0 0 10px">In Tally: open the company → Day Book → F2 / Alt+F2 to choose the period (e.g. 3 or 4 months) → Alt+E (Export) → Format: XML (Data Interchange) → Export. Choose the file here. Imported now: Sales Order, Purchase Order, Credit Note, Debit Note, Receipt, Payment and Journal, each into its own register. On hold (not imported): Sales Invoice, Purchase Invoice, Receipt Note (GRN), Delivery Note (DC / Returnable DC), Rejection In. Vouchers already in the app are skipped, or updated if Tally changed them.</p>
     ${R && R.busy ? '' : `<label class="btn pri" for="allxml" style="cursor:pointer">📄 Import Tally XML (all vouchers)</label><input id="allxml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">`}
     ${R ? `<div class="note ${R.busy ? '' : 'good'}" style="margin-top:10px">${esc(R.msg)}</div>${rows ? `<div class="tw" style="margin-top:8px"><table><thead><tr><th>Register</th><th class="r">Vouchers</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}` : ''}</div>`;
 }
@@ -2224,11 +2224,12 @@ async function allXmlRead(inp){
   const cur = (text.match(/<SVCURRENTCOMPANY>([^<]*)</i) || [])[1] || '', co = /branditude|excoso/i.test(cur) ? 'B' : /expert/i.test(cur) ? 'E' : curCo();
   const steps = []; let bad = '';
   for (const a of ALLX){ let n = 0; try { n = a.cnt(text); } catch(e){ bad = e.message || String(e); break; } if (n) steps.push({k:a.k, lab:a.lab, n, st:'wait'}); }
-  if (bad || !steps.length){ F.allX = {msg:bad || 'No voucher found in this XML. In Tally: Day Book → Alt+E → XML (Data Interchange).', steps:[]}; forceRender = true; render(); return; }
+  const held = []; if (!bad) ALLX_HOLD.forEach(([lab, f]) => { try { const n = f(text); if (n) held.push(`${lab}: ${n}`); } catch(e){} });
+  if (bad || !steps.length){ F.allX = {msg:bad || (held.length ? 'Nothing to import: this file has only vouchers that are on hold (' + held.join(', ') + ').' : 'No voucher found in this XML. In Tally: Day Book → Alt+E → XML (Data Interchange).'), steps:[]}; forceRender = true; render(); return; }
   const tot = steps.reduce((a, x) => a + x.n, 0);
   ALLXF = {file, co, steps};
   F.allX = {busy:false, msg:`${file.name} · ${COS[co].name} · ${tot.toLocaleString('en-IN')} vouchers found. Check the list, then press Start import.`, steps}; forceRender = true; render();
-  openModal(`<h2>Import ${tot.toLocaleString('en-IN')} vouchers?</h2><p>From <b>${esc(file.name)}</b> into <b>${COS[co].name}</b>:</p><ul style="margin:6px 0 10px 18px">${steps.map(x => `<li>${esc(x.lab)}: <b>${x.n.toLocaleString('en-IN')}</b></li>`).join('')}</ul><p class="mut">Keep this page open until it finishes. Vouchers already in the app are skipped or updated.</p><div class="acts"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="allXGo">Start import</button></div>`);
+  openModal(`<h2>Import ${tot.toLocaleString('en-IN')} vouchers?</h2><p>From <b>${esc(file.name)}</b> into <b>${COS[co].name}</b>:</p><ul style="margin:6px 0 10px 18px">${steps.map(x => `<li>${esc(x.lab)}: <b>${x.n.toLocaleString('en-IN')}</b></li>`).join('')}</ul>${held.length ? `<p class="mut">On hold, not imported: ${esc(held.join(' · '))}</p>` : ''}<p class="mut">Keep this page open until it finishes. Vouchers already in the app are skipped or updated.</p><div class="acts"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="allXGo">Start import</button></div>`);
 }
 async function allXmlGo(){
   const P = ALLXF; if (!P || !isAdm()) return; closeModal(); ALLXF = null;
