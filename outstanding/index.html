@@ -1499,9 +1499,23 @@ const cfRow = (k, n, extra = 0) => `<tr class="cfr">${Array.from({length:n}, (_,
 // clearing them shows everything, changing them shows that period
 const monDef = (fk, tk) => { if (F[fk] === undefined && F[tk] === undefined){ const d = new Date(TODAY + 'T00:00:00'), y = d.getFullYear(), m = d.getMonth(); F[fk] = `${y}-${String(m + 1).padStart(2, '0')}-01`; F[tk] = `${y}-${String(m + 1).padStart(2, '0')}-${String(new Date(y, m + 1, 0).getDate()).padStart(2, '0')}`; } };
 const cfDates = k => (monDef('cff_' + k, 'cft_' + k), `<label class="sf"><span>From date</span><input id="cff_${k}" data-f="cff_${k}" type="date" value="${esc(F['cff_' + k] || '')}"></label><label class="sf"><span>To date</span><input id="cft_${k}" data-f="cft_${k}" type="date" value="${esc(F['cft_' + k] || '')}"></label>`);
+/* Monthly view of every voucher list (Santhosh, 02-12-2026): "📅 Monthly" above the filters shows one row per month
+   (vouchers, amount); clicking a month opens the list for that month (From / To dates set to it). */
+const monLast = ym => { const [y, m] = ym.split('-').map(Number); return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };
+function monHTML(key, docs, dt, amt, fk, tk){
+  const on = !!F['mon_' + key], cur = F[fk] && F[tk] && F[fk].slice(0, 7) === F[tk].slice(0, 7) && F[fk].endsWith('-01') && F[tk] === monLast(F[fk].slice(0, 7)) ? F[fk].slice(0, 7) : '';
+  const bar = `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 10px"><button class="btn${on ? ' pri' : ''}" data-act="monTog" data-k="${key}" aria-pressed="${on}">📅 Monthly</button>${!on && cur ? `<span class="mut">Showing ${MONF[+cur.slice(5) - 1]} ${cur.slice(0, 4)}</span>` : ''}${!on && (F[fk] || F[tk]) ? `<button class="btn sm" data-act="monAll" data-fk="${fk}" data-tk="${tk}">Show all dates</button>` : ''}</div>`;
+  if (!on) return bar;
+  const M = {}; docs.forEach(d => { const k = String(dt(d) || '').slice(0, 7); if (!/^\d{4}-\d{2}$/.test(k)) return; const x = M[k] || (M[k] = {n:0, a:0}); x.n++; x.a += +amt(d) || 0; });
+  const ks = Object.keys(M).sort(), tn = ks.reduce((a, k) => a + M[k].n, 0), ta = ks.reduce((a, k) => a + M[k].a, 0);
+  return bar + `<div class="tw"><table><thead><tr><th>Month</th><th class="r">Vouchers</th><th class="r">Amount</th></tr></thead><tbody>${ks.map(k => `<tr class="clk" data-act="monPick" data-k="${key}" data-ym="${k}" data-fk="${fk}" data-tk="${tk}" tabindex="0" title="Open this month"><td><b>${MONF[+k.slice(5) - 1]} ${k.slice(0, 4)}</b></td><td class="r">${M[k].n.toLocaleString('en-IN')}</td><td class="r num">${inr(r2(M[k].a))}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">No vouchers yet.</td></tr>'}</tbody>${ks.length ? `<tfoot><tr><td><b>Total</b></td><td class="r"><b>${tn.toLocaleString('en-IN')}</b></td><td class="r num"><b>${inr(r2(ta))}</b></td></tr></tfoot>` : ''}</table></div>`;
+}
+// with Monthly open, only the month table is shown (the list comes back after a month is picked)
+const monCut = (key, html) => F['mon_' + key] ? html.split('<!--monlist-->')[0] : html.replace('<!--monlist-->', '');
 const cfDateOk = (k, d) => (monDef('cff_' + k, 'cft_' + k), 1) && (!F['cff_' + k] || String(d || '') >= F['cff_' + k]) && (!F['cft_' + k] || String(d || '') <= F['cft_' + k]);
 const cfAny = k => Object.keys(F).some(x => (x.startsWith('cf_' + k + '_') || x === 'cff_' + k || x === 'cft_' + k) && F[x]);
-function viewPOReg(){
+function viewPOReg(){ return monCut('po', viewPOReg0()); }
+function viewPOReg0(){
   if (F.poView && D.mat_po.has(F.poView)) return viewPOOne(D.mat_po.get(F.poView));
   const M = poRecvMap(), q = (F.poq || '').trim().toLowerCase(), fs = F.pos || '', fp = F.pop || '', fT = F.poT || '';
   let L = [...D.mat_po.values()].filter(inCo('mat_po')).map(po => ({po, st:poStatus(po, M), X:poLinesX(po, M)}));
@@ -1514,6 +1528,7 @@ function viewPOReg(){
   const body = P.items.map(({po, st}) => `<tr class="clk${F.poLast === po.id ? ' sel' : ''}" data-act="poOpen" data-id="${esc(po.id)}" tabindex="0" title="Open this purchase order">${TK ? `<td class="c"><input type="checkbox" class="potk" data-id="${esc(po.id)}" ${SEL[po.id] ? 'checked' : ''} aria-label="Tick ${esc(po.no)} to mail it" style="width:18px;height:18px"></td>` : ''}<td class="nowrap">${esc(fmtD(po.date))}</td><td class="mono nowrap"><b>${esc(po.no)}</b></td><td class="wrap">${esc(po.supName)}</td><td>${esc(compOf(po.comp) || '—')}</td><td>${poEx(po) ? esc(poEx(po)) : '<span class="mut">Not mapped</span> ' + mapSupLink(po.supName, po.supGst)}</td><td class="mono">${esc(po.enq || '')}</td><td class="r num">${inr(poGross(po))}</td><td>${poPill(st)}</td><td class="nowrap">${poRowActs(po)}</td></tr>`).join('');
   return `<div class="head"><div><h1>Purchase Order List</h1><p class="sub">${D.mat_po.size} purchase order${D.mat_po.size === 1 ? '' : 's'} · click one to see its items</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="go" data-k="po_new">+ Create Purchase Order</button>${canPur() ? `<label class="btn" for="po_xml" style="cursor:pointer">📄 Import Tally XML</label><input id="po_xml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : ''}${XB('xPoReg')}${isAdm() ? `<label class="btn" for="po_ximp" style="cursor:pointer" title="Fill Team and Executive from the exported Excel">Import Excel</label><input id="po_ximp" type="file" accept=".xlsx,.xls,.csv" style="position:absolute;opacity:0;width:1px;height:1px">` : ''}</div></div>
   ${F.poXmlRes ? `<div class="note ${F.poXmlRes.fail.length ? '' : 'good'}" style="margin-bottom:10px">${F.poXmlRes.busy ? `Importing ${F.poXmlRes.n} PO${F.poXmlRes.n === 1 ? '' : 's'} from the XML…` : esc(F.poXmlRes.msg)}${F.poXmlRes.fail.length ? `<div style="margin-top:4px;color:#b42318">Not saved: ${esc(F.poXmlRes.fail.join(' · '))}</div>` : ''}</div>` : ''}
+  ${monHTML('po', [...D.mat_po.values()].filter(inCo('mat_po')), x => x.date, x => poGross(x), 'cff_po', 'cft_po')}<!--monlist-->
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="poq" data-f="poq" type="search" placeholder="PO no, supplier, ENQ, item" value="${esc(F.poq || '')}" autocomplete="off"></label>
    ${cfDates('po')}
    <label class="sf"><span>Team</span><select data-f="poT"><option value="">All</option>${TEAMS.map(x => `<option ${fT === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
@@ -2015,7 +2030,8 @@ function viewClosing(){
   <div class="tw"><table><thead><tr class="ttop"><td colspan="5"></td><td class="r">Total (${list.length})</td><td class="r num">${qtyF(tq)}</td><td></td><td class="r num">${inr(tv)}</td></tr><tr><th>Part no</th><th>Stock item</th><th>Category</th><th>Sub category</th><th>Brand</th><th>Team</th><th class="r">Closing qty</th><th class="r">Rate / piece</th><th class="r">Taxable value</th></tr>${cfRow('cls', 9)}</thead><tbody>${body || '<tr><td colspan="9" class="empty">No stock in hand.</td></tr>'}</tbody></table></div>${P.html}`;
 }
 // Registers: one row per document (date, number, party, taxable value) with Print / Edit / Delete
-function regHTML(m, title, sub, newBtns, opts = {}){
+function regHTML(m, title, sub, newBtns, opts = {}){ return monCut('rg' + m, regHTML0(m, title, sub, newBtns, opts)); }
+function regHTML0(m, title, sub, newBtns, opts = {}){
   const col = MATCOL[m], q = (F['rq_' + m] || '').trim().toLowerCase();
   const dt = d => m === 'mi' ? String(d.at || d.invDate || '').slice(0, 10) : d.date;
   const no = d => m === 'mi' ? (d.grnNo || '') : d.no;
@@ -2023,6 +2039,7 @@ function regHTML(m, title, sub, newBtns, opts = {}){
   const val = d => (d.lines || []).reduce((a, l) => a + (+(m === 'mi' ? l.taxable : l.value) || 0), 0);
   let docs = [...D[col].values()];
   if (opts.filter) docs = docs.filter(opts.filter);
+  const allDocs = docs;
   monDef('rf_' + m, 'rt_' + m);
   const fFrom = F['rf_' + m] || '', fTo = F['rt_' + m] || '', fParty = F['rp_' + m] || '', fEx = F['re_' + m] || '', fItem = F['ri_' + m] || '';
   const partiesAll = [...new Set(docs.map(party).filter(Boolean))].sort((a, b) => a.localeCompare(b));
@@ -2038,6 +2055,7 @@ function regHTML(m, title, sub, newBtns, opts = {}){
   const body = P.items.map(d => `<tr class="${F.justSaved === d.id ? 'pon' : ''}">${canQ ? `<td><input type="checkbox" class="qsel" data-m="${m}" value="${esc(d.id)}" ${QS.has(d.id) ? 'checked' : ''} aria-label="Select ${esc(no(d))} for QR labels"></td>` : ''}<td>${esc(fmtD(dt(d)))}</td><td class="mono">${esc(no(d))}</td>${ex.map(e => `<td>${e.v(d)}</td>`).join('')}<td class="wrap">${esc(party(d) || '')}</td><td class="r num">${inr(val(d))}</td><td class="nowrap">${m === 'ps' ? '' : `<button class="btn sm" data-act="matPrint" data-m="${m}" data-id="${esc(d.id)}">Print</button> `}${m === 'mi' || m === 'ps' ? `<button class="btn sm" data-act="qrOpen" data-m="${m}" data-id="${esc(d.id)}">QR labels</button> ` : ''}<button class="btn sm" data-act="matEdit" data-m="${m}" data-id="${esc(d.id)}">Edit</button> ${isAdm() ? `<button class="btn sm dng" data-act="matDel" data-m="${m}" data-id="${esc(d.id)}">Delete</button>` : ''}</td></tr>`).join('');
   return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${sub}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${newBtns}<button class="btn" data-act="xReg" data-m="${m}">Export Excel</button></div></div>
   ${matXmlNote(m === 'dc' ? (S.view === 'mat_rdc' ? 'rdc' : 'dc') : m)}${savedBar(m)}${opts.tabs || ''}${qbar}
+  ${monHTML('rg' + m, allDocs, dt, val, 'rf_' + m, 'rt_' + m)}<!--monlist-->
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="rq_${m}" data-f="rq_${m}" type="search" placeholder="Number, ${m === 'mi' ? 'supplier' : m === 'ps' ? 'remarks' : 'customer'}, item" value="${esc(F['rq_' + m] || '')}" autocomplete="off"></label>
    <label class="sf"><span>From date</span><input id="rf_${m}" data-f="rf_${m}" type="date" value="${esc(fFrom)}"></label><label class="sf"><span>To date</span><input id="rt_${m}" data-f="rt_${m}" type="date" value="${esc(fTo)}"></label>
    ${m === 'ps' ? '' : `<label class="sf"><span>${m === 'mi' ? 'Supplier' : 'Customer'}</span><select data-f="rp_${m}"><option value="">All</option>${partiesAll.map(p => `<option ${fParty === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></label>`}
@@ -2637,7 +2655,8 @@ function viewAvNew(m){
 function supExecName(name, gst){ loadSupl(); if (!SUPL || !SUPL.length) return null; const s = supFind({supGst:gst || '', supName:name || ''}); return s ? (s.exec_name || userName(s.exec_id) || '') : null; }
 // opens this supplier's Edit form in the Supplier List (Payment Request module), at the Executive box
 const mapSupLink = (name, gst) => `<button class="link" data-act="goSupList" data-sn="${esc(name || '')}" data-sg="${esc(gst || '')}" style="font-size:12px" title="Edit this supplier to pick the executive">Map executive</button>`;
-function viewAvReg(m){
+function viewAvReg(m){ return monCut('av' + m, viewAvReg0(m)); }
+function viewAvReg0(m){
   const K = AVK[m]; F.avView = F.avView || {};
   const one = F.avView[m] && D[K.col].get(F.avView[m]); if (one) return viewAvOne(m, one);
   const q = (F['avq_' + m] || '').trim().toLowerCase(), fp = F['avp_' + m] || '';
@@ -2650,6 +2669,7 @@ function viewAvReg(m){
   const body = P.items.map(x => `<tr class="clk${F['avLast_' + m] === x.id ? ' sel' : ''}" data-act="avOpen" data-m="${m}" data-id="${esc(x.id)}" tabindex="0"><td class="nowrap">${esc(fmtD(x.date))}</td><td class="mono nowrap"><b>${esc(x.no)}</b></td><td class="wrap">${esc(x.party)}</td>${cust ? `<td>${esc(tm(x).area || '—')}</td><td>${esc(exN(x) || '—')}</td>` : `<td>${(() => { const e = supExecName(x.party, x.gstin); return e ? esc(e) : e === '' ? '<span class="mut">Not mapped</span> ' + mapSupLink(x.party, x.gstin) : '<span class="mut">Not in Supplier List</span> ' + mapSupLink(); })()}</td>`}<td class="mono">${esc(x.ref || '')}</td><td class="mono">${esc(x.enq || '')}</td><td class="r num">${inr(avTot(x).total)}</td><td class="nowrap">${avActs(m, x)}</td></tr>`).join('');
   return `<div class="head"><div><h1>${K.reg}</h1><p class="sub">${L.length} ${K.one.toLowerCase()}${L.length === 1 ? '' : 's'} in ${COS[curCo()].name} · records only, no stock effect</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="go" data-k="${K.newK}">+ Create ${K.one}</button>${canStock() || (canPur() && ['pi', 'dn'].includes(m)) ? `<label class="btn" for="${m}_xmlr" style="cursor:pointer">📄 Import Tally XML</label><input id="${m}_xmlr" class="avxml" data-m="${m}" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : ''}<button class="btn" data-act="avExport" data-m="${m}">Export Excel</button></div></div>
   ${F['avRes_' + m] ? `<div class="note ${F['avRes_' + m].bad ? '' : 'good'}" style="margin-bottom:10px">${esc(F['avRes_' + m].msg)}</div>` : ''}
+  ${monHTML('av' + m, [...D[K.col].values()].filter(inCo(K.col)), x => x.date, x => avTot(x).total, 'cff_av' + m, 'cft_av' + m)}<!--monlist-->
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="avq_${m}" data-f="avq_${m}" type="search" placeholder="No, ${K.party.toLowerCase()}, product" value="${esc(F['avq_' + m] || '')}" autocomplete="off"></label>
    ${cfDates('av' + m)}
    <label class="sf"><span>${K.party}</span><select data-f="avp_${m}"><option value="">All</option>${parties.map(x => `<option ${fp === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label></div>
@@ -2897,7 +2917,8 @@ function acBuild(t, d){
 }
 async function acStore(t, doc){ const K = ACK[t], id = doc.id || uid(t); delete doc.bank; await Store.set(K.col, id, {...doc, id, by:doc.by || S.me, at:doc.at || nowISO(), editedAt:doc.id ? nowISO() : undefined}); return id; }
 function acParty(x){ const L = (x.lines || []).filter(l => !l.bank); return [...new Set(L.map(l => l.ledger))].join(', '); }
-function viewAcReg(t){
+function viewAcReg(t){ return monCut('ac' + t, viewAcReg0(t)); }
+function viewAcReg0(t){
   const K = ACK[t], co = curCo();
   if (F.acView && F.acView[t] && D[K.col].get(F.acView[t])) return viewAcOne(t, D[K.col].get(F.acView[t]));
   // all filters sit above the table (Santhosh, 02-12-2026): search, party, bank / cash, area (receipts), from / to date
@@ -2915,6 +2936,7 @@ function viewAcReg(t){
   const pl = t === 'jv' ? 'Ledger' : t === 'pay' ? 'Paid to' : 'Received from', bl = t === 'pay' ? 'Paid from' : 'Received in';
   return `<div class="head"><div><h1>${K.reg}</h1><p class="sub">${COS[co].name} · ${all.length} ${K.one.toLowerCase()}${all.length === 1 ? '' : 's'} · click one to see its entries</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${canAccEdit(t) ? `<button class="btn pri" data-act="go" data-k="${K.newK}">+ Create ${K.one}</button><label class="btn" for="acr_${t}" style="cursor:pointer">📄 Import Tally XML</label><input id="acr_${t}" class="acxml" data-t="${t}" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : ''}${AC && rcMatchOk() ? `<button class="btn" data-act="rcMatch" title="Mark the Outstanding invoices these receipts are against as Received (up to 2% short)">⇄ Match with Outstanding</button>` : ''}${RM ? `<button class="btn ${SEL.size ? 'pri' : ''}" data-act="rcMail" ${SEL.size ? '' : 'disabled'} title="One mail per area to the executives of that area and their manager">✉ Mail receipts${SEL.size ? ' (' + SEL.size + ')' : ''}</button>` : ''}${XB('acExport')}</div></div>
   ${R ? `<div class="note ${R.bad ? '' : 'good'}" style="margin-bottom:10px">${esc(R.msg)}</div>` : ''}${RM && F.rcMsg ? `<div class="note ${F.rcMsg.bad ? 'bad' : 'good'}" style="margin-bottom:10px;white-space:pre-line" role="status">${esc(F.rcMsg.msg)}</div>` : ''}
+  ${monHTML('ac' + t, all, x => x.date, x => +x.total || 0, 'cff_ac' + t, 'cft_ac' + t)}<!--monlist-->
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="acq_${t}" data-f="acq_${t}" type="search" placeholder="No, ledger, narration" value="${esc(F['acq_' + t] || '')}" autocomplete="off"></label>
    <label class="sf"><span>${pl}</span><input id="acp_${t}" data-f="acp_${t}" type="search" placeholder="Name" value="${esc(F['acp_' + t] || '')}" autocomplete="off"></label>
    ${AC ? `<label class="sf"><span>Area</span><select data-f="aca_${t}"><option value="">All areas</option>${areas.map(a => `<option ${fa === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}<option value="—" ${fa === '—' ? 'selected' : ''}>Area not found</option></select></label>` : ''}
@@ -3264,26 +3286,38 @@ function viewLedOut(L){
   ${P.length ? `<tfoot><tr><td colspan="2" class="r"><b>Total (${P.length})</b></td><td class="r num"><b>${drcr(r2(to))}</b></td><td class="r num"><b>${drcr(r2(tb))}</b></td><td colspan="2"></td></tr></tfoot>` : ''}</table></div>
   <p class="mut" style="font-size:12px">Opening bills (from the ledger import) and the bill-wise details of invoices, notes, receipts, payments and journals. Due on = bill date + credit period. Re-import the ledgers and vouchers from Tally to fill opening bills and credit periods.</p>`;
 }
-function viewLedger(L){
+function viewLedger(L){ const h = viewLedger0(L); return F.ledMon && !F.ledOut ? h.split('<!--ledcut-->')[0] : h; }
+function viewLedger0(L){
   if (F.ledOut) return viewLedOut(L);
   const fr = F.ledF || '', to = F.ledT || '', M = ledMoves(L);
   let bal = +L.opening || 0; M.filter(r => fr && r.date < fr).forEach(r => { bal += r.dr - r.cr; });
   const open = r2(bal), shown = M.filter(r => (!fr || r.date >= fr) && (!to || r.date <= to));
   let dr = 0, cr = 0;
-  const rows = shown.map(r => { bal += r.dr - r.cr; dr += r.dr; cr += r.cr; return `<tr class="clk" data-act="ledVch" data-m="${r.m || ''}" data-a="${r.a || ''}" data-id="${esc(r.id)}" tabindex="0"><td>${fmtD(r.date)}</td><td>${r.type}</td><td class="mono">${esc(r.no)}</td><td>${esc(r.ref)}</td><td class="r num">${r.dr ? inr(r.dr) : ''}</td><td class="r num">${r.cr ? inr(r.cr) : ''}</td><td class="r num">${drcr(bal)}</td></tr>`; }).join('');
+  const rowsA = shown.map(r => { bal += r.dr - r.cr; dr += r.dr; cr += r.cr; return `<tr class="clk" data-act="ledVch" data-m="${r.m || ''}" data-a="${r.a || ''}" data-id="${esc(r.id)}" tabindex="0"><td>${fmtD(r.date)}</td><td>${r.type}</td><td class="mono">${esc(r.no)}</td><td>${esc(r.ref)}</td><td class="r num">${r.dr ? inr(r.dr) : ''}</td><td class="r num">${r.cr ? inr(r.cr) : ''}</td><td class="r num">${drcr(bal)}</td></tr>`; });
+  const LP = pg(rowsA, 'ledst', 20), rows = LP.items.join('');   // 20 vouchers a page (Santhosh, 02-12-2026)
+  // Monthly (like Tally): debit, credit and closing balance of each month; a month opens its vouchers
+  let monB = '';
+  if (F.ledMon){ const MM = {}; let cb = +L.opening || 0; M.forEach(r => { const k = String(r.date || '').slice(0, 7); if (!k) return; const x = MM[k] || (MM[k] = {dr:0, cr:0}); x.dr += r.dr; x.cr += r.cr; });
+    monB = `<div class="tw"><table><thead><tr><th>Month</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Closing balance</th></tr></thead><tbody><tr class="mut"><td colspan="3"><i>Opening balance</i></td><td class="r num">${drcr(+L.opening || 0)}</td></tr>${Object.keys(MM).sort().map(k => { cb += MM[k].dr - MM[k].cr; return `<tr class="clk" data-act="monPick" data-k="led" data-ym="${k}" data-fk="ledF" data-tk="ledT" tabindex="0"><td><b>${MONF[+k.slice(5) - 1]} ${k.slice(0, 4)}</b></td><td class="r num">${MM[k].dr ? inr(MM[k].dr) : ''}</td><td class="r num">${MM[k].cr ? inr(MM[k].cr) : ''}</td><td class="r num">${drcr(r2(cb))}</td></tr>`; }).join('')}</tbody></table></div>`; }
   const f = (k, v) => `<div><div class="mut" style="font-size:12px">${k}</div><b>${v || '—'}</b></div>`;
   return `<div class="head"><div><h1>${esc(L.name)}</h1><p class="sub">${COS[L.co].name} · ${esc(L.group || LED_KIND[L.kind])} · Ledger statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="ledOutG">Outstanding (pending bills)</button>${XB('xLedger')}<button class="btn" data-act="ledPrint">Print</button></div></div>
   <div class="card"><div class="igrid">${f('GSTIN', esc(L.gstin))}${f('Address', esc([L.addr1, L.addr2, L.addr3].filter(Boolean).join(', ')))}${f('State', esc(L.state))}${f('Opening on 1-Apr', drcr(L.opening))}${f('Closing', drcr(r2(bal + M.filter(r => to && r.date > to).reduce((a, r) => a + r.dr - r.cr, 0))))}</div></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px"><button class="btn${F.ledMon ? ' pri' : ''}" data-act="ledMonT" aria-pressed="${!!F.ledMon}">📅 Monthly</button>${!F.ledMon && (fr || to) ? `<button class="btn sm" data-act="monAll" data-fk="ledF" data-tk="ledT">Show all dates</button>` : ''}</div>
+  ${F.ledMon ? monB + '<!--ledcut-->' : ''}
   <div class="bar sfb" style="margin-top:12px">${`<label class="sf"><span>From date</span><input id="ledF" data-f="ledF" type="date" value="${esc(fr)}"></label><label class="sf"><span>To date</span><input id="ledT" data-f="ledT" type="date" value="${esc(to)}"></label>`}</div>
   <div class="tw"><table><thead><tr><th>Date</th><th>Voucher type</th><th>Voucher no</th><th>Reference</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Balance</th></tr></thead>
   <tbody><tr class="mut"><td>${fr ? fmtD(fr) : fmtD(L.openDate || FY_START)}</td><td colspan="5"><i>Opening balance</i></td><td class="r num">${drcr(open)}</td></tr>${rows || '<tr><td colspan="7" class="empty">No vouchers in this period.</td></tr>'}</tbody>
-  <tfoot><tr><td colspan="4" class="r">Total</td><td class="r num">${inr(dr)}</td><td class="r num">${inr(cr)}</td><td></td></tr><tr><td colspan="6" class="r"><b>Closing balance</b></td><td class="r num"><b>${drcr(bal)}</b></td></tr></tfoot></table></div>
+  <tfoot><tr><td colspan="4" class="r">Total</td><td class="r num">${inr(dr)}</td><td class="r num">${inr(cr)}</td><td></td></tr><tr><td colspan="6" class="r"><b>Closing balance</b></td><td class="r num"><b>${drcr(bal)}</b></td></tr></tfoot></table></div>${LP.html}
   <p class="mut" style="font-size:12px">Opening balance, invoices, credit / debit notes, payments, receipts and journals of ${COS[L.co].name}. Click a voucher to open it.</p>`;
 }
 const LEDACT = {
-  ledOpen:t => { F.ledI = t.dataset.id; F.ledOut = false; F.ledF = ''; F.ledT = ''; forceRender = true; render(); window.scrollTo(0, 0); },
+  ledOpen:t => { F.ledI = t.dataset.id; F.ledOut = false; F.ledMon = false; F.pgs = {}; F.ledF = ''; F.ledT = ''; forceRender = true; render(); window.scrollTo(0, 0); },
   ledBack:() => { F.ledI = null; forceRender = true; render(); },
   ledPrint:() => window.print(),
+  monTog:t => { const k = 'mon_' + t.dataset.k; F[k] = !F[k]; forceRender = true; render(); },
+  monPick:t => { const ym = t.dataset.ym; F[t.dataset.fk] = ym + '-01'; F[t.dataset.tk] = monLast(ym); F['mon_' + t.dataset.k] = false; if (t.dataset.k === 'led') F.ledMon = false; F.page = 1; F.pgs = {}; forceRender = true; render(); },
+  ledMonT:() => { F.ledMon = !F.ledMon; forceRender = true; render(); },
+  monAll:t => { F[t.dataset.fk] = ''; F[t.dataset.tk] = ''; F.page = 1; F.pgs = {}; forceRender = true; render(); },
   allXGo:() => allXmlGo(),
   ledOutG:() => { F.ledOut = true; forceRender = true; render(); window.scrollTo(0, 0); },
   ledOutX:() => { F.ledOut = false; forceRender = true; render(); },
