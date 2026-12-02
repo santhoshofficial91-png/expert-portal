@@ -2453,7 +2453,7 @@ function tallyXml(text, kind){
     const ref = one(v, 'BASICORDERREF', 'OTHERREFERENCES', 'REFERENCE');
     // bill-wise details of the party (Agst Ref / New Ref / Advance), e.g. the invoice a credit note is against
     const pl = leds.find(l => /^yes$/i.test(one(l, 'ISPARTYLEDGER')) || normName(one(l, 'LEDGERNAME')) === normName(party));
-    const bills = pl ? kids(pl, 'BILLALLOCATIONS.LIST').map(b => ({type:billType(one(b, 'BILLTYPE')), ref:one(b, 'NAME'), amt:num(one(b, 'AMOUNT'))})).filter(b => b.ref || b.type === 'adv') : [];
+    const bills = pl ? kids(pl, 'BILLALLOCATIONS.LIST').map(b => ({type:billType(one(b, 'BILLTYPE')), ref:one(b, 'NAME'), amt:num(one(b, 'AMOUNT')), ...(parseInt(one(b, 'BILLCREDITPERIOD')) ? {days:parseInt(one(b, 'BILLCREDITPERIOD'))} : {})})).filter(b => b.ref || b.type === 'adv') : [];
     // credit / debit note in accounting mode (no stock items): one line from the other ledgers
     if (!lines.length && (kind === 'cn' || kind === 'dn')){
       const oth = leds.filter(l => l !== pl && !/gst|cgst|sgst|igst|tax|round/i.test(one(l, 'LEDGERNAME'))), base = oth.reduce((a, l) => a + num(one(l, 'AMOUNT')), 0);
@@ -2867,7 +2867,7 @@ function tallyAccXml(text, t){
     if (!RE.test(type) || /note/i.test(type)) return;
     if (/^yes$/i.test(one(v, 'ISCANCELLED')) || /^yes$/i.test(one(v, 'ISOPTIONAL'))) return;
     const lines = [...kids(v, 'ALLLEDGERENTRIES.LIST'), ...kids(v, 'LEDGERENTRIES.LIST')].map(e => { const a = sn(one(e, 'AMOUNT'));   // Tally: Dr is −
-      return {ledger:one(e, 'LEDGERNAME'), side:a < 0 ? 'dr' : 'cr', amt:r2(Math.abs(a)), bills:kids(e, 'BILLALLOCATIONS.LIST').map(b => ({type:billType(one(b, 'BILLTYPE')), ref:one(b, 'NAME'), amt:r2(Math.abs(sn(one(b, 'AMOUNT'))))})).filter(b => b.amt)}; }).filter(l => l.ledger && l.amt);
+      return {ledger:one(e, 'LEDGERNAME'), side:a < 0 ? 'dr' : 'cr', amt:r2(Math.abs(a)), bills:kids(e, 'BILLALLOCATIONS.LIST').map(b => ({type:billType(one(b, 'BILLTYPE')), ref:one(b, 'NAME'), amt:r2(Math.abs(sn(one(b, 'AMOUNT')))), ...(parseInt(one(b, 'BILLCREDITPERIOD')) ? {days:parseInt(one(b, 'BILLCREDITPERIOD'))} : {})})).filter(b => b.amt)}; }).filter(l => l.ledger && l.amt);
     if (lines.length) out.push({no:one(v, 'VOUCHERNUMBER'), date:ymd(one(v, 'DATE')), narration:one(v, 'NARRATION'), lines});
   });
   const cur = [...doc.getElementsByTagName('SVCURRENTCOMPANY')].map(x => x.textContent).join(' ');
@@ -3074,6 +3074,7 @@ function tallyLedgers(text){
   const co = String(doc.getElementsByTagName('SVCURRENTCOMPANY')[0]?.textContent || '').trim();
   const par = {}; [...doc.getElementsByTagName('GROUP')].forEach(g => { const n = nameOf(g); if (n) par[n.toLowerCase()] = one(g, 'PARENT'); });
   const kindOf = p => { for (let i = 0, x = p; i < 12 && x; i++){ if (/^sundry\s*creditors/i.test(x)) return 'sup'; if (/^sundry\s*debtors/i.test(x)) return 'cust'; x = par[x.toLowerCase()]; } return 'oth'; };
+  const ymdT = v => { v = String(v || '').trim(); let m; if ((m = /^(\d{4})(\d{2})(\d{2})$/.exec(v))) return `${m[1]}-${m[2]}-${m[3]}`; if ((m = /^(\d{1,2})-([A-Za-z]{3})-(\d{2,4})$/.exec(v))){ const mo = MONS.findIndex(x => x.toLowerCase() === m[2].toLowerCase()) + 1; const y = m[3].length === 2 ? '20' + m[3] : m[3]; return mo ? `${y}-${String(mo).padStart(2, '0')}-${m[1].padStart(2, '0')}` : ''; } return ''; };
   const out = [];
   [...doc.getElementsByTagName('LEDGER')].forEach(l => {
     const name = nameOf(l); if (!name) return;
@@ -3082,7 +3083,9 @@ function tallyLedgers(text){
     const parent = one(l, 'PARENT');
     out.push({name, group:parent, kind:kindOf(parent), gstin:/^\d{2}[A-Z0-9]{13}$/.test(g) ? g : '', pan:one(l, 'INCOMETAXNUMBER').toUpperCase(),
       addr1:adr[0] || '', addr2:adr[1] || '', addr3:adr.slice(2).join(', '), state:one(mail || l, 'STATE', 'LEDSTATENAME', 'STATENAME'), pincode:one(mail || l, 'PINCODE'),
-      email:one(l, 'EMAIL'), mobile:one(l, 'LEDGERMOBILE', 'LEDGERPHONE'), opening:r2(amt(one(l, 'OPENINGBALANCE')))});
+      email:one(l, 'EMAIL'), mobile:one(l, 'LEDGERMOBILE', 'LEDGERPHONE'), opening:r2(amt(one(l, 'OPENINGBALANCE'))),
+      // opening bills (bill-wise details on 1-Apr), Dr +, for the Outstanding of the ledger
+      opBills:kids(l, 'BILLALLOCATIONS.LIST').map(b => ({ref:one(b, 'NAME'), date:ymdT(one(b, 'BILLDATE')), amt:r2(amt(one(b, 'OPENINGBALANCE', 'AMOUNT'))), days:parseInt(one(b, 'BILLCREDITPERIOD')) || 0})).filter(b => b.ref && b.amt)});
   });
   return {co, list:out};
 }
@@ -3145,14 +3148,34 @@ function viewLedgers(){
   <div class="tw"><table><thead><tr><th>Ledger</th><th>Group</th><th>Type</th><th class="r">Opening (1-Apr)</th><th class="r">Closing</th></tr></thead><tbody>${body || `<tr><td colspan="5" class="empty">${all.length ? 'No ledger matches.' : 'No ledgers yet.'}</td></tr>`}</tbody>
   ${list.length ? `<tfoot><tr><td colspan="3" class="r">Total opening (${list.length})</td><td class="r num"><b>${drcr(tot)}</b></td><td></td></tr></tfoot>` : ''}</table></div>${P.html}`;
 }
+// Tally "Outstanding" of a ledger (Santhosh, 02-12-2026): pending bills = opening bills + New Ref / invoices less Agst Ref
+function ledPending(L){
+  const M = new Map(), add = (ref, date, amt, type, days) => { const k = pkc(ref) || 'adv_' + date + '_' + M.size, x = M.get(k) || {ref:ref || '(advance)', date, open:0, bal:0, days:0};
+    if (type !== 'agst'){ if (!x.open || (date && date < x.date)) x.date = date || x.date; x.open = r2(x.open + amt); if (days) x.days = days; } x.bal = r2(x.bal + amt); M.set(k, x); };
+  (L.opBills || []).forEach(b => add(b.ref, b.date || FY_START, +b.amt || 0, 'new', b.days));
+  if (!(L.opBills || []).length && +L.opening) add('Opening balance', L.openDate || FY_START, +L.opening, 'new', 0);
+  entOf(L, vchEntries(L.co)).forEach(e => (e.bills || []).forEach(b => { if (b.type === 'acc') return; add(b.ref, e.date, (e.dr ? 1 : -1) * (+b.amt || 0), b.type, b.days); }));
+  return [...M.values()].filter(x => Math.abs(x.bal) >= 0.01).map(x => { const due = x.date ? addDays(x.date, x.days || 0) : ''; return {...x, due, od:due && due < TODAY ? Math.round((new Date(TODAY) - new Date(due)) / 864e5) : 0}; })
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.ref).localeCompare(String(b.ref), undefined, {numeric:true}));
+}
+function viewLedOut(L){
+  const P = ledPending(L), to = P.reduce((a, x) => a + x.open, 0), tb = P.reduce((a, x) => a + x.bal, 0);
+  const rows = P.map(x => `<tr><td>${fmtD(x.date)}</td><td class="mono">${esc(x.ref)}</td><td class="r num">${drcr(x.open)}</td><td class="r num"><b>${drcr(x.bal)}</b></td><td>${x.due ? fmtD(x.due) : '—'}</td><td class="r">${x.od ? `<span class="pill" style="background:#fde8e8;color:#b42318">${x.od} d</span>` : ''}</td></tr>`).join('');
+  return `<div class="head"><div><h1>${esc(L.name)}</h1><p class="sub">${COS[L.co].name} · Outstanding · Pending bills as on ${fmtD(TODAY)}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="ledOutX">← Ledger statement</button><button class="btn" data-act="ledPrint">Print</button></div></div>
+  <div class="tw"><table><thead><tr><th>Date</th><th>Ref No</th><th class="r">Opening Amount</th><th class="r">Pending Amount</th><th>Due on</th><th class="r">Overdue by days</th></tr></thead>
+  <tbody>${rows || '<tr><td colspan="6" class="empty">No pending bills.</td></tr>'}</tbody>
+  ${P.length ? `<tfoot><tr><td colspan="2" class="r"><b>Total (${P.length})</b></td><td class="r num"><b>${drcr(r2(to))}</b></td><td class="r num"><b>${drcr(r2(tb))}</b></td><td colspan="2"></td></tr></tfoot>` : ''}</table></div>
+  <p class="mut" style="font-size:12px">Opening bills (from the ledger import) and the bill-wise details of invoices, notes, receipts, payments and journals. Due on = bill date + credit period. Re-import the ledgers and vouchers from Tally to fill opening bills and credit periods.</p>`;
+}
 function viewLedger(L){
+  if (F.ledOut) return viewLedOut(L);
   const fr = F.ledF || '', to = F.ledT || '', M = ledMoves(L);
   let bal = +L.opening || 0; M.filter(r => fr && r.date < fr).forEach(r => { bal += r.dr - r.cr; });
   const open = r2(bal), shown = M.filter(r => (!fr || r.date >= fr) && (!to || r.date <= to));
   let dr = 0, cr = 0;
   const rows = shown.map(r => { bal += r.dr - r.cr; dr += r.dr; cr += r.cr; return `<tr class="clk" data-act="ledVch" data-m="${r.m || ''}" data-a="${r.a || ''}" data-id="${esc(r.id)}" tabindex="0"><td>${fmtD(r.date)}</td><td>${r.type}</td><td class="mono">${esc(r.no)}</td><td>${esc(r.ref)}</td><td class="r num">${r.dr ? inr(r.dr) : ''}</td><td class="r num">${r.cr ? inr(r.cr) : ''}</td><td class="r num">${drcr(bal)}</td></tr>`; }).join('');
   const f = (k, v) => `<div><div class="mut" style="font-size:12px">${k}</div><b>${v || '—'}</b></div>`;
-  return `<div class="head"><div><h1>${esc(L.name)}</h1><p class="sub">${COS[L.co].name} · ${esc(L.group || LED_KIND[L.kind])} · Ledger statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${XB('xLedger')}<button class="btn" data-act="ledPrint">Print</button></div></div>
+  return `<div class="head"><div><h1>${esc(L.name)}</h1><p class="sub">${COS[L.co].name} · ${esc(L.group || LED_KIND[L.kind])} · Ledger statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="ledOutG">Outstanding (pending bills)</button>${XB('xLedger')}<button class="btn" data-act="ledPrint">Print</button></div></div>
   <div class="card"><div class="igrid">${f('GSTIN', esc(L.gstin))}${f('Address', esc([L.addr1, L.addr2, L.addr3].filter(Boolean).join(', ')))}${f('State', esc(L.state))}${f('Opening on 1-Apr', drcr(L.opening))}${f('Closing', drcr(r2(bal + M.filter(r => to && r.date > to).reduce((a, r) => a + r.dr - r.cr, 0))))}</div></div>
   <div class="bar sfb" style="margin-top:12px">${`<label class="sf"><span>From date</span><input id="ledF" data-f="ledF" type="date" value="${esc(fr)}"></label><label class="sf"><span>To date</span><input id="ledT" data-f="ledT" type="date" value="${esc(to)}"></label>`}</div>
   <div class="tw"><table><thead><tr><th>Date</th><th>Voucher type</th><th>Voucher no</th><th>Reference</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Balance</th></tr></thead>
@@ -3161,9 +3184,11 @@ function viewLedger(L){
   <p class="mut" style="font-size:12px">Opening balance, invoices, credit / debit notes, payments, receipts and journals of ${COS[L.co].name}. Click a voucher to open it.</p>`;
 }
 const LEDACT = {
-  ledOpen:t => { F.ledI = t.dataset.id; F.ledF = ''; F.ledT = ''; forceRender = true; render(); window.scrollTo(0, 0); },
+  ledOpen:t => { F.ledI = t.dataset.id; F.ledOut = false; F.ledF = ''; F.ledT = ''; forceRender = true; render(); window.scrollTo(0, 0); },
   ledBack:() => { F.ledI = null; forceRender = true; render(); },
   ledPrint:() => window.print(),
+  ledOutG:() => { F.ledOut = true; forceRender = true; render(); window.scrollTo(0, 0); },
+  ledOutX:() => { F.ledOut = false; forceRender = true; render(); },
   ledVch:t => { const m = t.dataset.m, a = t.dataset.a; if (a){ ACT.nav({dataset:{k:ACK[a].regK}}); ACT.acOpen({dataset:{t:a, id:t.dataset.id}}); return; } ACT.nav({dataset:{k:AVK[m].regK}}); ACT.avOpen({dataset:{m, id:t.dataset.id}}); },
   xLedgers:() => { const co = curCo(); return exportSheet(`Ledgers_${COS[co].name}`, 'Ledgers', ['Ledger', 'Group', 'Type', 'GSTIN', 'Address', 'State', 'Opening (Dr + / Cr −)', 'Closing (Dr + / Cr −)'],
     [...D.ledgers.values()].filter(x => x.co === co).sort((a, b) => a.name.localeCompare(b.name)).map(x => [x.name, x.group || '', LED_KIND[x.kind] || '', x.gstin || '', [x.addr1, x.addr2, x.addr3].filter(Boolean).join(', '), x.state || '', +x.opening || 0, ledClosing(x)])); },
