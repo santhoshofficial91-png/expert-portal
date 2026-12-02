@@ -22,7 +22,8 @@ const DLV_TEAM = ['74d4815e-c232-48cd-9cea-dfaa56a21e48', 'db4498a1-51a1-460a-b2
 const FIN_ID = '1a526353-236f-4bfe-9312-4f6e7cfc015a';
 const DOMAIN = 'expertcorporatesolutions.com';
 // internal mails: accounts@, bala@ and sam@ always in CC; invoice mails also shanmugam@ (left out only when they are the sender or already in To)
-const MUST_CC = ['accounts@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com', 'shanmugam@expertcorporatesolutions.com'];
+// accounts3@ (Hariharan, accounts team) too on the invoice request and the invoice reply (Santhosh, 02-12-2026)
+const MUST_CC = ['accounts@expertcorporatesolutions.com', 'accounts3@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com', 'shanmugam@expertcorporatesolutions.com'];
 const withMust = (to: string[], cc: string[], from: string) => { const skip = new Set([...to, from].map((x) => x.toLowerCase())); return [...new Map([...cc, ...MUST_CC].filter((x) => !skip.has(x.toLowerCase())).map((x) => [x.toLowerCase(), x])).values()]; };
 
 // ENQ numbers for internal mails (subject + body), so every mail of one enquiry can be found by searching its number:
