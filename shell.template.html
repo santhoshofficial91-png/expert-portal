@@ -728,6 +728,7 @@ function busyTyping(){
   let a = document.activeElement; if (t(a)) return true;
   try { const f = $('#frame'); if (a === f && t(f.contentDocument.activeElement)) return true; } catch(e){}
   // a pop-up open inside the page, or a form with something typed and not saved, also blocks the refresh
+  try { if ($('#frame').contentWindow.IMPBUSY) return true; } catch(e){}   // an import is still saving
   try { const d = $('#frame').contentDocument; if (d && (d.querySelector('#ov.show, [role=dialog]:not([hidden])') || [...d.querySelectorAll('form input:not([type=search]):not([type=file]):not([type=checkbox]), form textarea')].some(el => el.value !== el.defaultValue))) return true; } catch(e){}
   return popOpen || !!document.querySelector('#npop:not(.hide)');
 }

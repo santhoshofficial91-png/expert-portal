@@ -271,7 +271,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261202114115';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261202114250';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -728,6 +728,7 @@ function busyTyping(){
   let a = document.activeElement; if (t(a)) return true;
   try { const f = $('#frame'); if (a === f && t(f.contentDocument.activeElement)) return true; } catch(e){}
   // a pop-up open inside the page, or a form with something typed and not saved, also blocks the refresh
+  try { if ($('#frame').contentWindow.IMPBUSY) return true; } catch(e){}   // an import is still saving
   try { const d = $('#frame').contentDocument; if (d && (d.querySelector('#ov.show, [role=dialog]:not([hidden])') || [...d.querySelectorAll('form input:not([type=search]):not([type=file]):not([type=checkbox]), form textarea')].some(el => el.value !== el.defaultValue))) return true; } catch(e){}
   return popOpen || !!document.querySelector('#npop:not(.hide)');
 }
