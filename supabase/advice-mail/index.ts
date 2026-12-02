@@ -121,7 +121,9 @@ Deno.serve(async (req) => {
       const mgrs = [...new Set(exAll.map((u: any) => u.managerId).filter(Boolean))].map((id) => U.find((u: any) => u.id === id)).filter((m: any) => m && ok(m.email));
       const toL = ex.length ? ex : mgrs;
       // app chat goes to everyone handling the area and their managers, with or without a mail ID
-      const chatTo = [...new Set([...exAll.map((u: any) => u.id), ...exAll.map((u: any) => u.managerId)].filter((id) => id && id !== user.id && U.some((u: any) => u.id === id)))];
+      // Anbu (finance@) also gets the app chat of every receipt mail (Santhosh, 02-12-2026)
+      const finU = U.filter((u: any) => String(u.email || '').trim().toLowerCase() === 'finance@expertcorporatesolutions.com').map((u: any) => u.id);
+      const chatTo = [...new Set([...exAll.map((u: any) => u.id), ...exAll.map((u: any) => u.managerId), ...finU].filter((id) => id && id !== user.id && U.some((u: any) => u.id === id)))];
       if (!toL.length && !chatTo.length) return json({ error: `nobody handles ${area} – set the area in Admin → Users` }, 400);
       const to = [...new Set(toL.map((u: any) => String(u.email).trim()))];
       // finance@ also in CC on receipt mails (Santhosh, 02-12-2026)
