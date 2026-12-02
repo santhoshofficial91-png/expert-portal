@@ -727,15 +727,21 @@ function busyTyping(){
   const t = el => !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
   let a = document.activeElement; if (t(a)) return true;
   try { const f = $('#frame'); if (a === f && t(f.contentDocument.activeElement)) return true; } catch(e){}
+  // a pop-up open inside the page, or a form with something typed and not saved, also blocks the refresh
+  try { const d = $('#frame').contentDocument; if (d && (d.querySelector('#ov.show, [role=dialog]:not([hidden])') || [...d.querySelectorAll('form input:not([type=search]):not([type=file]):not([type=checkbox]), form textarea')].some(el => el.value !== el.defaultValue))) return true; } catch(e){}
   return popOpen || !!document.querySelector('#npop:not(.hide)');
 }
-function quietGo(){ if (!NEWBUILD) return; if (document.hidden || (Date.now() - LASTACT > 60e3 && !busyTyping())) location.replace(location.pathname + '?v=' + NEWBUILD + location.hash); }
+// Santhosh, 02-12-2026: every user's page refreshes itself every 15 minutes (also without a new build), only while idle
+// (no click / key for a minute, nothing being typed) or in the background, so no half-filled form is lost.
+const LOADED_AT = Date.now(), AUTO_REFRESH = 15 * 60e3;
+function quietGo(){ const due = NEWBUILD || Date.now() - LOADED_AT >= AUTO_REFRESH; if (!due) return; if (document.hidden || (Date.now() - LASTACT > 60e3 && !busyTyping())) location.replace(location.pathname + '?v=' + (NEWBUILD || BUILD) + '&r=' + Date.now() + location.hash); }
 async function checkBuild(){
   if (!QUIET_UPDATES || NEWBUILD) { quietGo(); return; }
   try { const r = await fetch(location.pathname + '?nocache=' + Date.now(), {cache: 'no-store'}); const m = /const BUILD = '(\d+)'/.exec(await r.text()); if (m && m[1] !== BUILD) NEWBUILD = m[1]; } catch(e){}
   quietGo();
 }
-if (QUIET_UPDATES){ setInterval(checkBuild, 120e3); setInterval(() => { watchFrameAct(); quietGo(); }, 15e3); document.addEventListener('visibilitychange', () => { if (document.hidden) checkBuild(); }); setTimeout(checkBuild, 20e3); }
+setInterval(() => { watchFrameAct(); quietGo(); }, 15e3);
+if (QUIET_UPDATES){ setInterval(checkBuild, 120e3); document.addEventListener('visibilitychange', () => { if (document.hidden) checkBuild(); }); setTimeout(checkBuild, 20e3); }
 const unreadNotes = () => NOTES.filter(n => !READS.has(n.id) && !(QUIET_UPDATES && isUpd(n)) && (n.sender !== P.id || isUpd(n)));
 const fmtWhen = t => { try { return new Date(t).toLocaleString('en-IN', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit', hour12:true}); } catch(e){ return ''; } };
 async function loadNotes(){
