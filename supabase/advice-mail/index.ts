@@ -120,7 +120,9 @@ Deno.serve(async (req) => {
       // managers of everyone who handles the area (even when that executive has no mail ID yet)
       const mgrs = [...new Set(exAll.map((u: any) => u.managerId).filter(Boolean))].map((id) => U.find((u: any) => u.id === id)).filter((m: any) => m && ok(m.email));
       const toL = ex.length ? ex : mgrs;
-      if (!toL.length) return json({ error: `no mail ID for ${exAll.map((u: any) => u.name).join(', ') || 'anyone handling ' + area}${exAll.length ? ' or their manager' : ''} – add it in Admin → Users` }, 400);
+      // app chat goes to everyone handling the area and their managers, with or without a mail ID
+      const chatTo = [...new Set([...exAll.map((u: any) => u.id), ...exAll.map((u: any) => u.managerId)].filter((id) => id && id !== user.id && U.some((u: any) => u.id === id)))];
+      if (!toL.length && !chatTo.length) return json({ error: `nobody handles ${area} – set the area in Admin → Users` }, 400);
       const to = [...new Set(toL.map((u: any) => String(u.email).trim()))];
       const cc = withMust(to, [...(ex.length ? mgrs.map((m: any) => String(m.email).trim()) : []), ...FIXED_CC], FROM);
       const party = (x: any) => ((x.lines || []).find((l: any) => !l.bank && l.side === 'cr') || {}).ledger || '';
@@ -131,20 +133,29 @@ Deno.serve(async (req) => {
       const EQ = enqOf([...(SI || []).map((x: any) => x.data?.enq), ...R.map((x: any) => x.narration)], (SI || []).flatMap((x: any) => (x.data?.lines || []).map((l: any) => l.name)));
       const total = Math.round(R.reduce((a: number, x: any) => a + (+x.total || 0), 0) * 100) / 100;
       const dd = (d: string) => d ? d.split('-').reverse().map((v, i) => i === 1 ? MON[+v - 1] : v).join('-') : '';
-      const BT: Record<string, string> = { agst: 'Agst Ref', new: 'New Ref', adv: 'Advance' };
+      // invoice column: "Agst Ref <invoice no> – ₹amount"; an advance / new ref / receipt without bill details shows "Unknown – ₹amount" (no number)
       const td = 'style="border:1px solid #ccc;padding:5px 7px;vertical-align:top"', p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
-      const rows = R.map((x: any, i: number) => `<tr><td ${td}>${i + 1}</td><td ${td}>${E(dd(x.date))}</td><td ${td}>${E(x.no)}</td><td ${td}>${E(party(x))}</td><td ${td}>${bills(x).map((b: any) => `${E(BT[b.type] || b.type || '')} ${E(b.ref || '')} – ₹${n2(b.amt)}`).join('<br>') || '—'}</td><td ${td}>${E(bank(x))}</td><td ${td} align="right">₹${n2(x.total)}</td></tr>`).join('');
+      const rows = R.map((x: any, i: number) => `<tr><td ${td}>${i + 1}</td><td ${td}>${E(dd(x.date))}</td><td ${td}>${E(x.no)}</td><td ${td}>${E(party(x))}</td><td ${td}>${(bills(x).length ? bills(x) : [{ type: '', amt: x.total }]).map((b: any) => b.type === 'agst' && b.ref ? `Agst Ref ${E(b.ref)} – ₹${n2(b.amt)}` : `Unknown – ₹${n2(b.amt)}`).join('<br>')}</td><td ${td}>${E(bank(x))}</td><td ${td} align="right">₹${n2(x.total)}</td></tr>`).join('');
       const tbl = `<table style="border-collapse:collapse;font-size:12px;margin:0 0 12px"><tr><th ${td}>Sl</th><th ${td}>Date</th><th ${td}>Receipt No</th><th ${td}>Customer</th><th ${td}>Invoices</th><th ${td}>Received in</th><th ${td}>Amount</th></tr>${rows}<tr><td ${td} colspan="6" align="right"><b>Total</b></td><td ${td} align="right"><b>₹${n2(total)}</b></td></tr></table>`;
       const subject = `Payment Received – ${area} – ${R.length} receipt${R.length === 1 ? '' : 's'} – ₹${n2(total)} – ${enqTxt(EQ)}`;
       const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p(`Dear ${E(toL.map((u: any) => u.name).join(', ') || 'Sir/Madam')},`) +
         p(`The following customer payments have been received for your area <b>${E(area)}</b>.`) + p(`ENQ: ${E(EQ.join(', ') || 'not given')}`) + tbl +
         `<p style="margin:0">Regards,<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
-      const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: FROM, pass: PASS } });
-      await tr.sendMail({ from: { name: 'Accounts Department - Expert Corporate Solutions', address: FROM }, to, cc, subject, html });
       const now = new Date().toISOString();
+      const invTxt = (x: any) => (bills(x).length ? bills(x) : [{ type: '', amt: x.total }]).map((b: any) => b.type === 'agst' && b.ref ? `Agst Ref ${b.ref} ₹${n2(b.amt)}` : `Unknown ₹${n2(b.amt)}`).join(', ');
+      const chatText = `💰 Payment received – ${area} (${R.length} receipt${R.length === 1 ? '' : 's'}, ₹${n2(total)})\n` +
+        R.map((x: any, i: number) => `${i + 1}. ${dd(x.date)} · Receipt ${x.no} · ${party(x)} · ${invTxt(x)} · ${bank(x)} · ₹${n2(x.total)}`).join('\n') + `\nENQ: ${EQ.join(', ') || 'not given'}`;
+      for (const cid of chatTo) await admin.from('docs').insert({ col: 'chats', id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), data: { from: user.id, to: cid, text: chatText, at: now } });
+      let mailed = false;
+      if (to.length) {
+        const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: FROM, pass: PASS } });
+        await tr.sendMail({ from: { name: 'Accounts Department - Expert Corporate Solutions', address: FROM }, to, cc, subject, html });
+        mailed = true;
+      }
+      const noMail = exAll.filter((u: any) => !ok(u.email)).map((u: any) => u.name);
       // the receipt remembers that it was mailed (shown as "✉ Mailed" in the Receipt List)
-      for (const x of R) { const cur = await getDoc('mat_rcpt', x.id); if (cur) await admin.from('docs').update({ data: { ...cur, mailed: { at: now, area, to, sends: ((cur.mailed && cur.mailed.sends) || 0) + 1 } } }).eq('col', 'mat_rcpt').eq('id', x.id); }
-      return json({ ok: true, to, cc, n: R.length });
+      for (const x of R) { const cur = await getDoc('mat_rcpt', x.id); if (cur) await admin.from('docs').update({ data: { ...cur, mailed: { at: now, area, to, mail: mailed, chat: chatTo.length, sends: ((cur.mailed && cur.mailed.sends) || 0) + 1 } } }).eq('col', 'mat_rcpt').eq('id', x.id); }
+      return json({ ok: true, mailed, to, cc, n: R.length, chat: chatTo.length, noMail });
     }
     if (!me || me.active === false || me.prRole !== 'admin') return json({ error: 'Only the payment admin can send payment advice mails' }, 403);
     const body = await req.json();
