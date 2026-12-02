@@ -4550,9 +4550,9 @@ function viewBilling(){
   Object.keys(BF).forEach(k => { const q = (F[k] || '').trim().toLowerCase(); if (q) rows = rows.filter(b => BF[k](b).toLowerCase().includes(q)); });
   const P = pg(rows, 'bil', 15), tAmt = sum(rows, b => b.amount || 0);
   const body = P.items.map(b => `<tr><td>${fmtD(b.date)}</td><td class="wrap">${esc(b.party)}</td><td>${esc(b.sub)}</td><td>${esc(b.vtype || '—')}</td><td>${b.inv ? `<span class="mono">${esc(b.inv)}</span>` : '<span class="mut">—</span>'}</td><td class="r"><span class="num">${inr2(b.amount)}</span></td>${isAdm() ? `<td><button class="btn sm dng" data-act="delBill" data-id="${b.id}" aria-label="Delete billing row">Delete</button></td>` : ''}</tr>`).join('');
-  return `<div class="head"><div><h1>Billing Register</h1><p class="sub">Customer billing details · ${rows.length} row${rows.length === 1 ? '' : 's'}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${canBill() ? '<button class="btn pri" data-act="addBill">+ Add billing</button><label class="btn" for="bfile" style="cursor:pointer">Import Excel</label><input id="bfile" type="file" accept=".xlsx,.xls" style="position:absolute;opacity:0;width:1px;height:1px">' : ''}${isAdm() ? '<button class="btn dng" data-act="billDelAll">Delete all bill details</button><button class="btn" data-act="billSample">Sample Excel</button>' : ''}<button class="btn" data-act="billExport">Export Excel</button></div></div>
+  return `<div class="head"><div><h1>Billing Register</h1><p class="sub">Customer billing details · ${rows.length} row${rows.length === 1 ? '' : 's'}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${canBill() ? '<button class="btn pri" data-act="addBill">+ Add billing</button><label class="btn" for="bfile" style="cursor:pointer">Import Excel</label><input id="bfile" type="file" accept=".xlsx,.xls" style="position:absolute;opacity:0;width:1px;height:1px"><label class="btn" for="bxml" style="cursor:pointer">📄 Import Tally XML</label><input id="bxml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">' : ''}${isAdm() ? '<button class="btn dng" data-act="billDelAll">Delete all bill details</button><button class="btn" data-act="billSample">Sample Excel</button>' : ''}<button class="btn" data-act="billExport">Export Excel</button></div></div>
   <div class="bar sfb" role="search" aria-label="Search the table" style="margin-top:40px">${drBtn('Date', 'b_from', 'b_to')}${[['b_party','Customer Name'],['b_sub','Area'],['b_vtype','Voucher Type'],['b_inv','Invoice No'],['b_amt','Basic Amount']].map(([k, h]) => `<label class="sf"><span>${h}</span><input id="${k}" data-f="${k}" type="search" placeholder="Search" value="${esc(F[k] || '')}" autocomplete="off"></label>`).join('')}<span id="bmsg" class="mut"></span></div>
-  <div class="tw"><table><thead><tr><th>Date</th><th>Customer Name</th><th>Area</th><th>Voucher Type</th><th>Invoice No</th><th class="r">Basic Amount</th>${isAdm() ? '<th></th>' : ''}</tr></thead><tbody>${body || `<tr><td colspan="7" class="empty">No billing yet.${canBill() ? ' Use Add billing or Import Excel.' : ''}</td></tr>`}</tbody>${rows.length ? `<tfoot><tr><td colspan="5"><b>Total</b></td><td class="r"><b class="num">${inr2(tAmt)}</b></td>${isAdm() ? '<td></td>' : ''}</tr></tfoot>` : ''}</table></div>${P.html}`;
+  <div class="tw"><table><thead><tr><th>Date</th><th>Customer Name</th><th>Area</th><th>Voucher Type</th><th>Invoice No</th><th class="r">Basic Amount</th>${isAdm() ? '<th></th>' : ''}</tr></thead><tbody>${body || `<tr><td colspan="7" class="empty">No billing yet.${canBill() ? ' Use Add billing, Import Excel or Import Tally XML.' : ''}</td></tr>`}</tbody>${rows.length ? `<tfoot><tr><td colspan="5"><b>Total</b></td><td class="r"><b class="num">${inr2(tAmt)}</b></td>${isAdm() ? '<td></td>' : ''}</tr></tfoot>` : ''}</table></div>${P.html}`;
 }
 function billModal(){
   const areas = isTop() ? allSubs() : mySubs(), parties = [...new Set([...D.billing.values()].map(b => b.party).concat([...D.entries.values()].map(e => e.party)))].sort(), vts = [...new Set(['Sales', 'Credit Note', 'Debit Note'].concat([...D.billing.values()].map(b => b.vtype).filter(Boolean)))];
@@ -4589,6 +4589,17 @@ async function parseBilling(file){
       out.push({date:parseDate(r[c.d]), party, sub:String(r[c.s] ?? '').trim() || name, vtype:String(r[c.v] ?? '').trim(), inv:String(r[c.i] ?? '').trim(), amount:a});
     }
   }
+  return out;
+}
+// Billing Register from a Tally XML export (Sales vouchers and Credit Notes; Santhosh, 02-12-2026): one row per voucher –
+// date, customer, voucher type, invoice no and the basic amount (before tax). The area comes from the Customer List,
+// else from the customer's invoices in Outstanding. Then the same new / updated / unchanged check as the Excel import.
+async function parseBillingXml(file){
+  const text = await xmlText(file), out = [];
+  const areaOf = p => { const t = typeof partyTeam === 'function' ? partyTeam(p) : null; if (t && t.area) return t.area; const c = {}, k = normName(p); D.entries.forEach(e => { if (normName(e.party) === k) c[e.sub] = (c[e.sub] || 0) + 1; }); return Object.entries(c).sort((a, b) => b[1] - a[1]).map(([x]) => x)[0] || ''; };
+  [['si', 'Sales'], ['cn', 'Credit Note']].forEach(([m, vt]) => { let L = []; try { L = tallyXml(text, m); } catch(e){ if (m === 'si') throw e; }
+    L.forEach(x => { const basic = r2((x.lines || []).reduce((a, l) => a + (+l.amount || 0), 0)) || r2(+x.total || 0), party = String(x.supplier_name || '').trim();
+      if (party && basic) out.push({date:x.po_date || '', party, sub:areaOf(party), vtype:vt, inv:String(x.po_no || '').trim(), amount:round2(basic)}); }); });
   return out;
 }
 let billImp = null;
@@ -5290,6 +5301,7 @@ document.addEventListener('change', async ev => {
   else if (t.dataset.chg === 'assign'){ const e = D.entries.get(t.dataset.id); await Store.set('entries', e.id, {...e, assignedTo:t.value}); await logEdit('Edit', e, [{f:'Assigned To', from:uname(e.assignedTo) || '—', to:uname(t.value) || '—'}]); await logAct('Assign', `${e.party} ${e.ref || ''} → ${uname(t.value) || 'Unassigned'}`); }
   else if (t.id === 'chimg' && t.files[0]){ try { S.chatImg = await compressImg(t.files[0]); } catch(e){ S.chatImg = null; } t.value = ''; chatPrev(); }
   else if (t.id === 'bfile' && t.files[0]){ const bm = $('#bmsg'); if (bm) bm.textContent = 'Reading…'; try { const rows = await parseBilling(t.files[0]); t.value = ''; if (bm) bm.textContent = ''; if (!rows.length){ if (bm) bm.textContent = 'No billing rows found. Use the sample format.'; return; } billImportModal(rows); } catch(e){ if (bm) bm.textContent = 'Could not read this file.'; } }
+  else if (t.id === 'bxml' && t.files[0]){ const bm = $('#bmsg'); if (bm) bm.textContent = 'Reading…'; try { const rows = await parseBillingXml(t.files[0]); t.value = ''; if (bm) bm.textContent = ''; if (!rows.length){ if (bm) bm.textContent = 'No Sales or Credit Note vouchers found in this XML. In Tally: Sales Register → Alt+E → XML.'; return; } billImportModal(rows); } catch(e){ if (bm) bm.textContent = 'Could not read this XML: ' + (e.message || e); } }
   else if (t.id === 'mfile' && t.files[0]){
     const box = $('#mprev'); box.innerHTML = '<span class="mut">Reading…</span>';
     try {
