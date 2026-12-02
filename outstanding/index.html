@@ -2820,18 +2820,28 @@ async function acXmlFile(inp){
   if (!L.length){ toast(`No ${K.one} voucher found in this XML.${L.types.length ? ' Voucher types in the file: ' + L.types.join(', ') + '.' : ''} In Tally: Day Book (or the ${K.one} register) → Alt+E → XML (Data Interchange).`); return; }
   const co = curCo(); if (L.co && L.co !== co){ toast(`This XML is from ${COS[L.co].name}. Open the ${COS[L.co].name} tab first, then import.`); return; }
   F['acRes_' + t] = {msg:`Importing ${L.length} ${K.one.toLowerCase()}s… keep this page open.`}; ACT.nav({dataset:{k:K.regK, keep:1}}); forceRender = true; render();
-  const nk = x => normName(x.no) + '|' + fyOf(x.date || TODAY), have = new Set([...D[K.col].values()].filter(x => x.co === co).map(nk)), now = nowISO(), docs = [], unk = new Set(); let skip = 0;
+  // a voucher already in the app (same number + financial year) is updated when Tally changed it (e.g. an advance later adjusted
+  // against invoices), and left alone when nothing changed; its id, "mailed" note and creator stay
+  const nk = x => normName(x.no) + '|' + fyOf(x.date || TODAY), have = new Map([...D[K.col].values()].filter(x => x.co === co).map(x => [nk(x), x])), now = nowISO(), docs = [], unk = new Set(); let skip = 0, upd = 0;
+  const sig = x => JSON.stringify([x.date, x.narration || '', (x.lines || []).map(l => [l.ledger, l.side, r2(+l.amt || 0), !!l.bank, (l.bills || []).map(b => [b.type, b.ref || '', r2(+b.amt || 0)])])]);
+  const seen = new Set();
   for (const x of L){
-    if (x.no && have.has(nk(x))){ skip++; continue; }
     if (t !== 'jv'){ const bs = K.bankSide, b = x.lines.find(l => l.side === bs && !isPartyLed(co, l.ledger)) || x.lines.find(l => l.side === bs); if (b) b.bank = true; }
+    if (x.no && seen.has(nk(x))) continue;
+    const old = x.no ? have.get(nk(x)) : null;
+    if (old){ seen.add(nk(x));
+      const dr0 = r2(x.lines.filter(l => l.side === 'dr').reduce((a, l) => a + l.amt, 0)), nx = {...old, date:x.date || old.date, narration:x.narration, lines:x.lines, total:dr0, pk:[...new Set(x.lines.map(l => pkc(l.ledger)))], src:'tally_xml', updAt:now, updBy:S.me};
+      if (sig(nx) === sig(old) && r2(+old.total || 0) === dr0){ skip++; continue; }
+      x.lines.forEach(l => { if (!ledOf(co, l.ledger)) unk.add(l.ledger); });
+      docs.push(nx); upd++; continue; }
     x.lines.forEach(l => { if (!ledOf(co, l.ledger)) unk.add(l.ledger); });
     const dr = r2(x.lines.filter(l => l.side === 'dr').reduce((a, l) => a + l.amt, 0));
     docs.push({id:uid(t), co, no:x.no || vno(K.col, K.pre, 'no', x.date, co), date:x.date || TODAY, narration:x.narration, lines:x.lines, total:dr, pk:[...new Set(x.lines.map(l => pkc(l.ledger)))], src:'tally_xml', by:S.me, at:now});
-    have.add(nk(x));
+    seen.add(nk(x));
   }
   try { if (docs.length) await Store.setMany(K.col, docs); } catch(e){ F['acRes_' + t] = {bad:1, msg:'Could not save: ' + e.message}; forceRender = true; render(); return; }
-  F['acRes_' + t] = {bad:unk.size ? 1 : 0, msg:`Saved ${docs.length} of ${L.length} ${K.one.toLowerCase()}s from ${file.name} in ${COS[co].name}${skip ? ` · ${skip} already saved (skipped)` : ''}.${unk.size ? ` ${unk.size} ledger${unk.size === 1 ? ' is' : 's are'} not in the Ledgers list yet (import the Tally ledgers again): ${[...unk].slice(0, 15).join(', ')}${unk.size > 15 ? ' …' : ''}` : ''}`};
-  await logAct('Accounts', `Tally XML import (${K.one}): ${docs.length} saved in ${COS[co].name}`);
+  F['acRes_' + t] = {bad:unk.size ? 1 : 0, msg:`${file.name} (${COS[co].name}): ${docs.length - upd} new · ${upd} updated (changed in Tally) · ${skip} unchanged.${unk.size ? ` ${unk.size} ledger${unk.size === 1 ? ' is' : 's are'} not in the Ledgers list yet (import the Tally ledgers again): ${[...unk].slice(0, 15).join(', ')}${unk.size > 15 ? ' …' : ''}` : ''}`};
+  await logAct('Accounts', `Tally XML import (${K.one}): ${docs.length - upd} new, ${upd} updated in ${COS[co].name}`);
   if (t === 'rcpt'){ try { const m = await rcptMatch(); F['acRes_' + t].msg += ` Outstanding: ${m.paid} invoice${m.paid === 1 ? '' : 's'} moved to Collection${m.short ? ` · ${m.short} received more than 2% short (highlighted in Outstanding)` : ''}.`; if (m.paid || m.short) await logAct('Outstanding', `Receipts matched: ${m.paid} moved to Collection, ${m.short} short by more than 2%`); } catch(e){ F['acRes_' + t].msg += ' Could not match with Outstanding: ' + (e.message || e); } }
   forceRender = true; render();
 }
