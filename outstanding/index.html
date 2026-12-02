@@ -1976,12 +1976,13 @@ function viewClosing(){
     .filter(r => cfOk('cls', [r.x.part, r.x.name, nm('inv_cats', r.x.cat), nm('inv_subs', r.x.sub), nm('inv_brands', r.x.brand), compOf(r.x.comp) || '—', qtyF(r.s.q) + ' ' + (D.inv_units.get(r.x.unit)?.unit || '') + ' ' + r.s.q, inr(r.s.q > 0 ? r.s.v / r.s.q : r.s.rate), inr(r.s.v) + ' ' + Math.round(r.s.v)]))
     .sort((a, b) => String(a.x.part).localeCompare(String(b.x.part)));
   const tq = list.reduce((a, r) => a + r.s.q, 0), tv = list.reduce((a, r) => a + r.s.v, 0), unit = x => D.inv_units.get(x.unit)?.unit || '';
-  const body = list.map(({x, s}) => `<tr class="clk${F.csLast === x.id ? ' sel' : ''}" data-act="csOpen" data-id="${esc(x.id)}" tabindex="0" title="Show month-wise in / out" ${s.q ? '' : 'style="opacity:.55"'}><td class="mono">${esc(x.part)}</td><td class="wrap">${esc(x.name)}</td><td>${esc(nm('inv_cats', x.cat))}</td><td>${esc(nm('inv_subs', x.sub))}</td><td>${esc(nm('inv_brands', x.brand))}</td><td>${esc(compOf(x.comp) || '—')}</td><td class="r num">${qtyF(s.q)} ${esc(unit(x))}</td><td class="r num">${inr(s.q > 0 ? s.v / s.q : s.rate)}</td><td class="r num">${inr(s.v)}</td></tr>`).join('');
+  const P = pg(list, 'cls', 20); // 20 items a page (Santhosh, 02-12-2026)
+  const body = P.items.map(({x, s}) => `<tr class="clk${F.csLast === x.id ? ' sel' : ''}" data-act="csOpen" data-id="${esc(x.id)}" tabindex="0" title="Show month-wise in / out" ${s.q ? '' : 'style="opacity:.55"'}><td class="mono">${esc(x.part)}</td><td class="wrap">${esc(x.name)}</td><td>${esc(nm('inv_cats', x.cat))}</td><td>${esc(nm('inv_subs', x.sub))}</td><td>${esc(nm('inv_brands', x.brand))}</td><td>${esc(compOf(x.comp) || '—')}</td><td class="r num">${qtyF(s.q)} ${esc(unit(x))}</td><td class="r num">${inr(s.q > 0 ? s.v / s.q : s.rate)}</td><td class="r num">${inr(s.v)}</td></tr>`).join('');
   return `<div class="head"><div><h1>Closing Stock Details</h1><p class="sub">Stock we hold now · Physical Stock + GRN − Delivery Challan + Receipt Note</p></div>${XB('xClosing')}</div>
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="csq" data-f="csq" type="search" placeholder="Part no, stock, category, brand, team" value="${esc(F.csq || '')}" autocomplete="off"></label><label class="sf"><span>Category</span><select data-f="cscat"><option value="">All</option>${invList('inv_cats').map(c => `<option value="${esc(c.id)}" ${F.cscat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><label class="sf"><span>Brand</span><select data-f="csbr"><option value="">All</option>${invList('inv_brands').map(c => `<option value="${esc(c.id)}" ${F.csbr === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><label class="sf"><span>Team</span><select data-f="cscomp"><option value="">All</option>${COMPS.map(c => `<option ${F.cscomp === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label><button class="btn sm" style="align-self:end;margin-bottom:6px" data-act="csAll" aria-pressed="${!!F.csall}">${F.csall ? 'Hide items with no stock' : 'Show items with no stock'}</button></div>
   ${teamCards(TEAMS.map(t => { const L = list.filter(r => compOf(r.x.comp) === t && r.s.q > 0); return [t, L.length + ' item' + (L.length === 1 ? '' : 's') + ' · ' + qtyF(L.reduce((a, r) => a + r.s.q, 0)) + ' qty', inr(L.reduce((a, r) => a + r.s.v, 0))]; }), list.some(r => !compOf(r.x.comp) && r.s.q > 0) ? 'Items with no team yet: open Create Stock Item, press Edit and pick the team.' : '')}
   <h2 style="margin:12px 0 6px">Closing Stock</h2>
-  <div class="tw"><table><thead><tr class="ttop"><td colspan="5"></td><td class="r">Total (${list.length})</td><td class="r num">${qtyF(tq)}</td><td></td><td class="r num">${inr(tv)}</td></tr><tr><th>Part no</th><th>Stock item</th><th>Category</th><th>Sub category</th><th>Brand</th><th>Team</th><th class="r">Closing qty</th><th class="r">Rate / piece</th><th class="r">Taxable value</th></tr>${cfRow('cls', 9)}</thead><tbody>${body || '<tr><td colspan="9" class="empty">No stock in hand.</td></tr>'}</tbody></table></div>`;
+  <div class="tw"><table><thead><tr class="ttop"><td colspan="5"></td><td class="r">Total (${list.length})</td><td class="r num">${qtyF(tq)}</td><td></td><td class="r num">${inr(tv)}</td></tr><tr><th>Part no</th><th>Stock item</th><th>Category</th><th>Sub category</th><th>Brand</th><th>Team</th><th class="r">Closing qty</th><th class="r">Rate / piece</th><th class="r">Taxable value</th></tr>${cfRow('cls', 9)}</thead><tbody>${body || '<tr><td colspan="9" class="empty">No stock in hand.</td></tr>'}</tbody></table></div>${P.html}`;
 }
 // Registers: one row per document (date, number, party, taxable value) with Print / Edit / Delete
 function regHTML(m, title, sub, newBtns, opts = {}){
@@ -3549,7 +3550,10 @@ function drDraw(){
   for (let d = 1; d <= dim; d++){ const x = ymd(o.vy, o.vm + 1, d); const c = [x === TODAY ? 'td' : '', x === o.from || x === o.to ? 'sel' : '', o.from && o.to && x > o.from && x < o.to ? 'in' : ''].join(' ').trim(); cells += `<button type="button" class="${c}" data-act="drDay" data-d="${x}" aria-label="${fmtD(x)}">${d}</button>`; }
   const y0 = Math.min(2020, o.vy), y1 = Math.max(+TODAY.slice(0, 4) + 2, o.vy);
   const yo = []; for (let y = y0; y <= y1; y++) yo.push(`<option ${y === o.vy ? 'selected' : ''}>${y}</option>`);
-  p.innerHTML = `<div class="drh">${o.step === 'from' ? 'Select From date' : 'Select To date'}</div>
+  p.innerHTML = o.single ? `<div class="drh">Select ${esc(o.lb)}</div>
+    <div class="drn"><button type="button" data-act="drNav" data-n="-1" aria-label="Previous month">‹</button><select id="drm" aria-label="Month">${MONF.map((m, i) => `<option value="${i}" ${i === o.vm ? 'selected' : ''}>${m}</option>`).join('')}</select><select id="dry" aria-label="Year">${yo.join('')}</select><button type="button" data-act="drNav" data-n="1" aria-label="Next month">›</button></div>
+    <div class="drg">${cells}</div>
+    <div class="drf"><button type="button" class="btn sm" data-act="drClear">Clear</button><span><button type="button" class="btn sm" data-act="drToday">Today</button> <button type="button" class="btn sm" data-act="drClose">Cancel</button></span></div>` : `<div class="drh">${o.step === 'from' ? 'Select From date' : 'Select To date'}</div>
     <div class="drc"><button type="button" class="${o.step === 'from' ? 'act' : ''}" data-act="drStep" data-s="from"><small>From</small>${o.from ? fmtD(o.from) : 'dd-mm-yyyy'}</button><button type="button" class="${o.step === 'to' ? 'act' : ''}" data-act="drStep" data-s="to"><small>To</small>${o.to ? fmtD(o.to) : 'dd-mm-yyyy'}</button></div>
     <div class="drn"><button type="button" data-act="drNav" data-n="-1" aria-label="Previous month">‹</button><select id="drm" aria-label="Month">${MONF.map((m, i) => `<option value="${i}" ${i === o.vm ? 'selected' : ''}>${m}</option>`).join('')}</select><select id="dry" aria-label="Year">${yo.join('')}</select><button type="button" data-act="drNav" data-n="1" aria-label="Next month">›</button></div>
     <div class="drg">${cells}</div>
@@ -3559,11 +3563,20 @@ function drDraw(){
   if (fresh || o.reposition){ o.reposition = false; const r = o.btn.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight; let l = Math.max(8, Math.min(r.left, innerWidth - w - 8)), t = r.bottom + 6; if (t + h > innerHeight - 8) t = Math.max(8, r.top - h - 6); p.style.left = l + 'px'; p.style.top = t + 'px'; }
 }
 function drApply(){
-  const o = DR.o; if (!o) return; let a = o.from, b = o.to; if (a && !b) b = a; if (a && b && b < a) [a, b] = [b, a];
+  const o = DR.o; if (!o) return;
+  if (o.single){ F[o.kf] = o.from || ''; F.page = 1; F.pgs = {}; S.editRow = null; drClose(); render(); return; } let a = o.from, b = o.to; if (a && !b) b = a; if (a && b && b < a) [a, b] = [b, a];
   F[o.kf] = a || ''; F[o.kt] = b || ''; if (o.kf === 'exp_f') F.fromWeek = false;
   F.page = 1; F.pgs = {}; S.editRow = null; drClose(); render();
 }
-document.addEventListener('click', ev => { if (DR.o && !ev.target.closest('#drpop') && !ev.target.closest('.drb')) drClose(); });
+document.addEventListener('click', ev => { if (DR.o && !ev.target.closest('#drpop') && !ev.target.closest('.drb') && !ev.target.closest('input[type=date][data-f]')) drClose(); });
+/* Santhosh, 02-12-2026: the browser's own calendar on a From / To date filter changed the date (and closed) when the month
+   arrow was pressed. Filter date boxes now open our calendar: the arrows only move between months, a day is picked by clicking it. */
+const dpIn = t => t && t.matches && t.matches('input[type=date][data-f]');
+function dpOpen(t){ if (DR.o && DR.o.btn === t){ drClose(); return; } drClose(); const v = t.value || F[t.dataset.f] || '', base = v || TODAY, lb = (t.closest('label')?.querySelector('span')?.textContent || t.getAttribute('aria-label') || 'Date').trim();
+  DR.o = {single:true, kf:t.dataset.f, lb, btn:t, from:v, to:'', step:'from', vy:+base.slice(0, 4), vm:+base.slice(5, 7) - 1}; drDraw(); }
+['pointerdown', 'mousedown', 'touchstart'].forEach(e => document.addEventListener(e, ev => { if (dpIn(ev.target)){ ev.target.readOnly = true; ev.preventDefault(); } }, {capture:true, passive:false}));
+document.addEventListener('click', ev => { if (dpIn(ev.target)){ ev.preventDefault(); ev.stopPropagation(); dpOpen(ev.target); } }, true);
+document.addEventListener('keydown', ev => { if (dpIn(ev.target) && (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'ArrowDown')){ ev.preventDefault(); dpOpen(ev.target); } }, true);
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && DR.o){ drClose(); ev.stopPropagation(); } }, true);
 window.addEventListener('resize', () => { if (DR.o) drClose(); });
 const DRS = {date:['Date','date_f','date_t', e => e.date], due:['Due on','due_f','due_t', e => e.due], exp:['Expected Date','exp_f','exp_t', e => e.expectedDate]};
@@ -4944,7 +4957,8 @@ const ACT = {
   drOpen:t => { if (DR.o && DR.o.btn === t){ drClose(); return; } drClose(); const kf = t.dataset.kf, kt = t.dataset.kt, a = F[kf] || '', b = F[kt] || '', base = a || b || TODAY; DR.o = {kf, kt, lb:t.dataset.lb || 'Date', btn:t, from:a, to:b, step:'from', vy:+base.slice(0, 4), vm:+base.slice(5, 7) - 1}; drDraw(); },
   drStep:t => { const o = DR.o; if (!o) return; if (t.dataset.s === 'to' && !o.from) return; o.step = t.dataset.s; drDraw(); },
   drNav:t => { const o = DR.o; if (!o) return; o.vm += +t.dataset.n; if (o.vm < 0){ o.vm = 11; o.vy--; } if (o.vm > 11){ o.vm = 0; o.vy++; } drDraw(); },
-  drDay:t => { const o = DR.o; if (!o) return; const d = t.dataset.d; if (o.step === 'from'){ o.from = d; o.to = ''; o.step = 'to'; drDraw(); } else { o.to = d; if (o.from && o.to < o.from) [o.from, o.to] = [o.to, o.from]; drApply(); } },
+  drToday:() => { const o = DR.o; if (!o) return; o.from = TODAY; drApply(); },
+  drDay:t => { const o = DR.o; if (!o) return; const d = t.dataset.d; if (o.single){ o.from = d; drApply(); return; } if (o.step === 'from'){ o.from = d; o.to = ''; o.step = 'to'; drDraw(); } else { o.to = d; if (o.from && o.to < o.from) [o.from, o.to] = [o.to, o.from]; drApply(); } },
   drClear:() => { const o = DR.o; if (!o) return; o.from = ''; o.to = ''; drApply(); },
   drClose:() => drClose(),
   drApply:() => drApply(),
