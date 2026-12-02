@@ -517,10 +517,11 @@ const Store = {
     } else { this.apply(col, Object.values(this.L[col] || {})); }
   },
   // many docs of one collection in batches (imports)
-  async setMany(col, list){
+  async setMany(col, list, prog){
     list = [...new Map(list.map(o => [o.id, o])).values()];   // one row per id (the database refuses the same id twice in one batch)
     list.forEach(o => D[col].set(o.id, o)); schedule();
-    if (this.sb){ for (let i = 0; i < list.length; i += 200){ const {error} = await this.sb.from('docs').upsert(list.slice(i, i + 200).map(o => ({col, id:o.id, data:o}))); if (error) throw new Error(error.message); } return; }
+    if (this.sb){ for (let i = 0; i < list.length; i += 200){ const {error} = await this.sb.from('docs').upsert(list.slice(i, i + 200).map(o => ({col, id:o.id, data:o}))); if (error) throw new Error(error.message); prog && prog(Math.min(i + 200, list.length), list.length); } return; }
+    prog && prog(list.length, list.length);
     (this.L[col] = this.L[col] || {}); list.forEach(o => this.L[col][o.id] = o); try { localStorage.setItem('cof_local_v1', JSON.stringify(this.L)); } catch(e){}
   },
   async set(col, id, obj){
@@ -2649,7 +2650,8 @@ async function avXmlFile(t){
   // Purchase Invoice: a supplier not in the Supplier List is created (name, GST number, address). Products, HSN, GST %,
   // qty and value stay only inside the voucher: no stock items are created and stock does not change.
   if (m === 'pi' && SB){ try { const r = await Store.sb.from('pr_suppliers').select('id,name,gstin,addr1,addr2,addr3,state,pincode,mobile,email,exec_id,exec_name,mgr_id,mgr_name,team'); if (!r.error) SUPL = r.data || []; } catch(e){} }
-  for (const x of L){
+  let ai = 0; impProg(`Importing ${K.one}s`, 0, L.length);
+  for (const x of L){ impProg(`Importing ${K.one}s`, ai++, L.length);
     const old = avDup(m, x.po_no, null, null, x.po_date, x.supplier_name);
     if (old){ if (x.xi && Object.keys(x.xi).length && JSON.stringify(old.xi || {}) !== JSON.stringify(x.xi)){ try { await Store.set(AVK[m].col, old.id, {...old, xi:x.xi}); nXi++; } catch(e){} } else skip++; continue; }
     if (m === 'pi'){
@@ -2663,6 +2665,7 @@ async function avXmlFile(t){
       lines:x.lines.map(l => ({name:l.name, item:l.item || undefined, hsn:l.hsn, qty:l.qty, unit:l.unit, rate:l.rate, value:l.amount, gst:l.gst})), src:'tally_xml'});
     try { await avStore(m, doc); n++; } catch(e){ bad.push(x.po_no + ': ' + (e.message || e)); }
   }
+  impProg(`Importing ${K.one}s`, L.length, L.length);
   F['avRes_' + m] = {bad:bad.length, msg:`Saved ${n} of ${L.length} ${K.one.toLowerCase()}${L.length === 1 ? '' : 's'} from ${file.name} in ${COS[curCo()].name}${skip ? ` · ${skip} already in the register (skipped)` : ''}${nXi ? ` · ${nXi} already in the register: e-invoice / print details added` : ''}${m === 'pi' ? ` · new suppliers created: ${nSup}` : ''}${bad.length ? ' · Problems: ' + bad.join(' · ') : ''}.`};
   if (m === 'pi' && nSup) await logAct('Inventory', `Purchase Invoice XML import: ${n} saved, ${nSup} suppliers created`);
   F.avView = {}; ACT.nav({dataset:{k:K.regK, keep:1}}); forceRender = true; render();
@@ -2712,7 +2715,8 @@ async function poXmlFile(t){
   const fresh = L.filter(x => !poRegDup(x.po_no)), skip = L.length - fresh.length;
   if (!fresh.length){ toast(`${L.map(x => x.po_no).join(', ')} ${L.length === 1 ? 'is' : 'are'} already in the ${COS[curCo()].name} Purchase Order List.`); return; }
   F.poQueue = []; F.poXmlRes = {busy:true, n:fresh.length, done:[], fail:[], skip}; ACT.nav({dataset:{k:'mat_po'}});
-  for (const x of fresh){
+  let pi_ = 0; impProg('Importing Purchase Orders', 0, fresh.length);
+  for (const x of fresh){ impProg('Importing Purchase Orders', pi_++, fresh.length);
     F.po = null; F.poBadMsg = ''; F.poBulkDone = null;
     try { const ok = await poFill(x, () => {}, true); if (ok === false){ F.poXmlRes.fail.push(x.po_no + ': already in the register'); continue; }
       F.po.bulk = true; await ACT.poSave({disabled:false, dataset:{}});
@@ -2720,7 +2724,7 @@ async function poXmlFile(t){
       else F.poXmlRes.fail.push(x.po_no + ': ' + (F.poBadMsg || 'not saved'));
     } catch(e){ F.poXmlRes.fail.push(x.po_no + ': ' + (e.message || e)); }
   }
-  F.po = null; F.poXmlRes.busy = false;
+  F.po = null; F.poXmlRes.busy = false; impProg('Importing Purchase Orders', fresh.length, fresh.length);
   const R = F.poXmlRes, miss = [...D.inv_items.values()].filter(x => R.done.some(r => (D.mat_po.get(r.id)?.lines || []).some(l => l.item === x.id)) && (!x.brand || !x.cat || !x.sub || !x.unit)).length;
   const pmN = k => R.done.filter(r => r.pm === k).length;
   R.msg = `Saved ${R.done.length} of ${R.n} PO${R.n === 1 ? '' : 's'} from ${file.name}${skip ? ` · ${skip} already in the register (skipped)` : ''}.` +
@@ -2955,7 +2959,7 @@ async function acXmlFile(inp){
     docs.push({id:uid(t), co, no:x.no || vno(K.col, K.pre, 'no', x.date, co), date:x.date || TODAY, narration:x.narration, lines:x.lines, total:dr, pk:[...new Set(x.lines.map(l => pkc(l.ledger)))], src:'tally_xml', by:S.me, at:now});
     seen.add(nk(x));
   }
-  try { if (docs.length) await Store.setMany(K.col, docs); } catch(e){ F['acRes_' + t] = {bad:1, msg:'Could not save: ' + e.message}; forceRender = true; render(); return; }
+  try { impProg(`Importing ${K.one}s`, 0, docs.length || 1); if (docs.length) await Store.setMany(K.col, docs, (d, n) => impProg(`Importing ${K.one}s`, d, n)); else impProg(`Importing ${K.one}s`, 1, 1); } catch(e){ F['acRes_' + t] = {bad:1, msg:'Could not save: ' + e.message}; forceRender = true; render(); return; }
   F['acRes_' + t] = {bad:unk.size ? 1 : 0, msg:`${file.name} (${COS[co].name}): ${docs.length - upd} new · ${upd} updated (changed in Tally) · ${skip} unchanged.${unk.size ? ` ${unk.size} ledger${unk.size === 1 ? ' is' : 's are'} not in the Ledgers list yet (import the Tally ledgers again): ${[...unk].slice(0, 15).join(', ')}${unk.size > 15 ? ' …' : ''}` : ''}`};
   await logAct('Accounts', `Tally XML import (${K.one}): ${docs.length - upd} new, ${upd} updated in ${COS[co].name}`);
   if (t === 'rcpt'){ try { const m = await rcptMatch(); F['acRes_' + t].msg += ` Outstanding: ${m.paid} invoice${m.paid === 1 ? '' : 's'} moved to Collection${m.short ? ` · ${m.short} part paid: received amount moved to Collection, balance stays pending (highlighted)` : ''}.`; if (m.paid || m.short) await logAct('Outstanding', `Receipts matched: ${m.paid} moved to Collection, ${m.short} short by more than 2%`); } catch(e){ F['acRes_' + t].msg += ' Could not match with Outstanding: ' + (e.message || e); } }
@@ -3163,10 +3167,12 @@ async function ledXmlFile(t){
     seenId.set(id, x.name); const old = D.ledgers.get(id) || {};
     return {...old, ...x, id, co, openDate:FY_START, by:me()?.id || '', at:now}; }).filter(Boolean);
   let nSup = 0, nCust = 0; const bad = [];
-  try { await Store.setMany('ledgers', docs); } catch(e){ F.ledRes = {msg:'Could not save the ledgers: ' + e.message, bad:1}; forceRender = true; render(); return; }
+  const supL = docs.filter(d => d.kind === 'sup'), TOT = docs.length + supL.length + 1, lp = d => impProg(`Importing ledgers (${cname})`, d, TOT); lp(0);
+  try { await Store.setMany('ledgers', docs, d => lp(d)); } catch(e){ F.ledRes = {msg:'Could not save the ledgers: ' + e.message, bad:1}; forceRender = true; render(); return; }
   // suppliers: add the missing Sundry Creditors to the Supplier List (name, GST, address)
   if (SB){ try { const r = await Store.sb.from('pr_suppliers').select('id,name,gstin,addr1,addr2,addr3,state,pincode,mobile,email,exec_id,exec_name,mgr_id,mgr_name,team'); if (!r.error) SUPL = r.data || []; } catch(e){} }
-  for (const x of docs.filter(d => d.kind === 'sup')){
+  let si = 0;
+  for (const x of supL){ lp(docs.length + (++si));
     const sd = {supName:x.name, supGst:x.gstin, supAddr:{addr1:x.addr1, addr2:x.addr2, addr3:x.addr3}};
     if (!Array.isArray(SUPL) || supFind(sd)) continue;
     try { await poSupplier(sd, 'Tally ledgers'); nSup++; } catch(e){ if (!/already in the (supplier )?list/i.test(e.message || '')) bad.push(x.name + ': ' + (e.message || e)); }
@@ -3174,6 +3180,7 @@ async function ledXmlFile(t){
   // customers: add the missing Sundry Debtors to the Customer List
   const newC = docs.filter(d => d.kind === 'cust' && !custKnown(d.name)).map(d => ({id:mapKey(d.name), party:d.name, addr1:d.addr1, addr2:d.addr2, addr3:d.addr3, gstin:d.gstin, email:d.email, mobile:d.mobile, by:me()?.id || '', at:now}));
   if (newC.length){ try { await Store.setMany('cust_addr', newC); nCust = newC.length; } catch(e){ bad.push('customers: ' + e.message); } }
+  lp(TOT);
   const k = n => docs.filter(d => d.kind === n).length;
   F.ledRes = {bad:bad.length, msg:`Imported ${docs.length} ledgers into ${cname}: ${k('sup')} suppliers, ${k('cust')} customers, ${k('oth')} others. New in Supplier List: ${nSup} · new in Customer List: ${nCust}.${bad.length ? ' Problems: ' + bad.slice(0, 20).join(' · ') : ''}`};
   await logAct('Accounts', `Tally ledgers imported (${cname}): ${docs.length} ledgers, ${nSup} suppliers and ${nCust} customers added`);
@@ -3268,7 +3275,8 @@ async function matXmlFile(t){
   if (!L.length){ toast(`No ${NAME} voucher found in this XML file. In Tally open the Day Book or the voucher register, press Alt+E, pick XML (Data Interchange) and export.`); return; }
   const m = pg === 'mi' ? 'mi' : pg === 'rn' ? 'rn' : 'dc', R = F.matXmlRes = {pg, busy:true, n:L.length, done:[], fail:[], skip:0};
   ACT.nav({dataset:{k:MX_REG[pg]}}); forceRender = true; render();
-  for (const x of L){
+  let mx = 0; impProg('Importing vouchers', 0, L.length);
+  for (const x of L){ impProg('Importing vouchers', mx++, L.length);
     const vn = String(x.vno || x.po_no || '').trim(), party = String(x.supplier_name || '').replace(/\s+/g, ' ').trim(), say = s => R.fail.push((vn || party || 'voucher') + ': ' + s);
     try {
       F.matBadMsg = ''; F.matBulkDone = null; let d;
@@ -3306,7 +3314,7 @@ async function matXmlFile(t){
     } catch(e){ say(e.message || String(e)); }
     F[m] = null;
   }
-  R.busy = false;
+  R.busy = false; impProg('Importing vouchers', L.length, L.length);
   const lab = {mi:'GRN', dc:'DC', rdc:'DC', rn:'receipt note'}[pg], nt = R.done.filter(r => r.noTeam || (pg !== 'rn' && pg !== 'dc' && r.noExec)).length, ne = R.done.filter(r => r.rdc && r.noExec).length;
   R.msg = `Saved ${R.done.length} of ${R.n} ${lab}${R.n === 1 ? '' : 's'} from ${file.name}${R.skip ? ` · ${R.skip} already saved (skipped)` : ''}.` +
     (pg === 'mi' && nt ? ` ${nt} without team / executive: open the GRN and press Edit.` : '') + (ne ? ` ${ne} returnable DC${ne === 1 ? '' : 's'} without executive: open it and press Edit.` : '');
@@ -4818,7 +4826,20 @@ function importPreview(){
   ${pl.missing.length ? `<label style="display:block;margin-bottom:10px"><input type="checkbox" id="clrmiss" checked> Clear the ${pl.missing.length} invoice${pl.missing.length === 1 ? '' : 's'} not in this file (payment received): they leave the outstanding and show as Paid</label>` : ''}
   <button class="btn pri" data-act="applyImport">Apply import</button> <button class="btn" data-act="cancelImport">Cancel</button><div id="impmsg" class="mut" style="margin-top:8px"></div>`;
 }
-async function pool(tasks, n, prog){ let i = 0, done = 0; await Promise.all(Array.from({length:n}, async () => { while (i < tasks.length){ const t = tasks[i++]; await t(); prog && prog(++done, tasks.length); } })); }
+/* Import progress with % (Santhosh, 02-12-2026): a bar at the top of the page while any import saves; it says 100% · Done
+   when everything is saved, so the page can be closed after that. */
+let IMPP = null;
+function impProg(label, done, total){
+  let b = document.getElementById('impbar');
+  if (!b){ b = document.createElement('div'); b.id = 'impbar'; b.setAttribute('role', 'status'); b.setAttribute('aria-live', 'polite');
+    b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);top:10px;z-index:9999;width:min(520px,calc(100vw - 20px));background:#fff;border:1px solid #d0d5dd;border-radius:12px;box-shadow:0 6px 24px rgba(16,24,40,.18);padding:10px 14px;font:600 14px/1.3 inherit';
+    document.body.appendChild(b); }
+  clearTimeout(IMPP); const pc = total ? Math.min(100, Math.floor(done * 100 / total)) : 0, fin = total && done >= total;
+  b.innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px"><span>${esc(label)}</span><b style="color:${fin ? '#067647' : '#5b3df5'}">${pc}%${fin ? ' · Done' : ''}</b></div><div style="height:8px;background:#eef0f4;border-radius:6px;margin-top:6px;overflow:hidden"><div style="height:100%;width:${pc}%;background:${fin ? '#12b76a' : '#5b3df5'};transition:width .2s"></div></div><div style="font-weight:400;font-size:12px;color:#667085;margin-top:4px">${done.toLocaleString('en-IN')} of ${total.toLocaleString('en-IN')}${fin ? ' saved · you can close the page now' : ' · keep this page open'}</div>`;
+  b.style.display = '';
+  if (fin) IMPP = setTimeout(() => { b.style.display = 'none'; }, 15000);
+}
+async function pool(tasks, n, prog, label = 'Importing'){ let i = 0, done = 0; if (tasks.length > 1) impProg(label, 0, tasks.length); await Promise.all(Array.from({length:n}, async () => { while (i < tasks.length){ const t = tasks[i++]; await t(); ++done; prog && prog(done, tasks.length); if (tasks.length > 1 && (done % 5 === 0 || done === tasks.length)) impProg(label, done, tasks.length); } })); }
 async function applyImport(){
   const p = pendingImport, pl = p.plan, clr = $('#clrmiss')?.checked, msg = $('#impmsg'), tasks = [];
   pl.add.forEach(r => tasks.push(() => Store.set('entries', uid('e'), {...r, status:'Open'})));
