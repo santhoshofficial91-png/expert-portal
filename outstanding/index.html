@@ -2189,8 +2189,63 @@ function viewBackup(){
     <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn pri" data-act="bkGo" data-k="xlsx">Download backup (Excel)</button><button class="btn" data-act="bkGo" data-k="json">Download full backup (JSON)</button></div>
     <p id="bkst" role="status" aria-live="polite" class="mut" style="margin:12px 0 0">${F.bkMsg ? esc(F.bkMsg) + (L ? ` · Last backup: ${esc(new Date(L.at).toLocaleString('en-IN'))}` : '') : L ? `Last backup: ${esc(new Date(L.at).toLocaleString('en-IN'))} by ${esc(L.by || '')}` : 'No backup taken yet.'}</p>
     <p class="mut" style="margin:10px 0 0;font-size:12px">Excel: one sheet per register, easy to read. JSON: the complete copy, kept for restoring if ever needed.</p>
-  </div>`;
+  </div>
+  ${isAdm() ? allXmlCard() : ''}`;
 }
+/* ---------- Import all vouchers from one Tally XML (Day Book of a few months) – Admin (Santhosh, 02-12-2026) ----------
+   Every voucher goes to its own register: Sales → Sales Invoice, Credit Note, Debit Note, Purchase → Purchase Invoice,
+   Sales Order, Receipt, Payment, Journal, Receipt Note → GRN, Delivery Note → DC / Returnable DC, Rejection In → Receipt Note.
+   A voucher already in the app is skipped or updated, as in each register's own XML import. */
+const ALLX = [
+  {k:'si', lab:'Sales Invoice', cnt:t => tallyXml(t, 'si').length, run:f => avXmlFile({files:[f], dataset:{m:'si'}, value:''}), res:() => F.avRes_si},
+  {k:'cn', lab:'Credit Note', cnt:t => tallyXml(t, 'cn').length, run:f => avXmlFile({files:[f], dataset:{m:'cn'}, value:''}), res:() => F.avRes_cn},
+  {k:'dn', lab:'Debit Note', cnt:t => tallyXml(t, 'dn').length, run:f => avXmlFile({files:[f], dataset:{m:'dn'}, value:''}), res:() => F.avRes_dn},
+  {k:'pi', lab:'Purchase Invoice', cnt:t => tallyXml(t, 'pi').length, run:f => avXmlFile({files:[f], dataset:{m:'pi'}, value:''}), res:() => F.avRes_pi},
+  {k:'so', lab:'Sales Order', cnt:t => tallyXml(t, 'so').length, run:f => avXmlFile({files:[f], dataset:{m:'so'}, value:''}), res:() => F.avRes_so},
+  {k:'rcpt', lab:'Receipt', cnt:t => tallyAccXml(t, 'rcpt').length, run:f => acXmlFile({files:[f], dataset:{t:'rcpt'}, value:''}), res:() => F.acRes_rcpt},
+  {k:'pay', lab:'Payment', cnt:t => tallyAccXml(t, 'pay').length, run:f => acXmlFile({files:[f], dataset:{t:'pay'}, value:''}), res:() => F.acRes_pay},
+  {k:'jv', lab:'Journal', cnt:t => tallyAccXml(t, 'jv').length, run:f => acXmlFile({files:[f], dataset:{t:'jv'}, value:''}), res:() => F.acRes_jv},
+  {k:'mi', lab:'GRN (Receipt Note)', cnt:t => tallyXml(t, 'grn').length, run:f => matXmlFile({files:[f], dataset:{pg:'mi'}, value:''}), res:() => F.matXmlRes},
+  {k:'dc', lab:'Delivery Challan / Returnable DC', cnt:t => tallyXml(t, 'dcx').length, run:f => matXmlFile({files:[f], dataset:{pg:'dc'}, value:''}), res:() => F.matXmlRes},
+  {k:'rn', lab:'Receipt Note (samples back)', cnt:t => tallyXml(t, 'rnx').length, run:f => matXmlFile({files:[f], dataset:{pg:'rn'}, value:''}), res:() => F.matXmlRes}];
+let ALLXF = null;
+function allXmlCard(){
+  const R = F.allX;
+  const rows = R ? R.steps.map(x => `<tr><td>${esc(x.lab)}</td><td class="r">${x.n}</td><td>${x.st === 'done' ? '✅ ' : x.st === 'run' ? '⏳ ' : x.st === 'bad' ? '⚠️ ' : ''}${esc(x.msg || (x.st === 'wait' ? 'Waiting' : ''))}</td></tr>`).join('') : '';
+  return `<div class="card" style="max-width:760px;margin-top:14px"><h2 style="margin:0 0 6px">Import all vouchers from Tally (one XML)</h2>
+    <p class="mut" style="margin:0 0 10px">In Tally: open the company → Day Book → F2 / Alt+F2 to choose the period (e.g. 3 or 4 months) → Alt+E (Export) → Format: XML (Data Interchange) → Export. Choose the file here. Each voucher goes to its own register: Sales, Credit Note, Debit Note, Purchase, Sales Order, Receipt, Payment, Journal, GRN, Delivery Challan, Receipt Note. Vouchers already in the app are skipped, or updated if Tally changed them.</p>
+    ${R && R.busy ? '' : `<label class="btn pri" for="allxml" style="cursor:pointer">📄 Import Tally XML (all vouchers)</label><input id="allxml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">`}
+    ${R ? `<div class="note ${R.busy ? '' : 'good'}" style="margin-top:10px">${esc(R.msg)}</div>${rows ? `<div class="tw" style="margin-top:8px"><table><thead><tr><th>Register</th><th class="r">Vouchers</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}` : ''}</div>`;
+}
+async function allXmlRead(inp){
+  const file = inp.files[0]; if (!file) return; inp.value = ''; if (!isAdm()) return;
+  F.allX = {busy:true, msg:`Reading ${file.name}…`, steps:[]}; forceRender = true; render();
+  let text; try { text = await xmlText(file); } catch(e){ F.allX = {msg:'Could not read this file: ' + (e.message || e), steps:[]}; forceRender = true; render(); return; }
+  const cur = (text.match(/<SVCURRENTCOMPANY>([^<]*)</i) || [])[1] || '', co = /branditude|excoso/i.test(cur) ? 'B' : /expert/i.test(cur) ? 'E' : curCo();
+  const steps = []; let bad = '';
+  for (const a of ALLX){ let n = 0; try { n = a.cnt(text); } catch(e){ bad = e.message || String(e); break; } if (n) steps.push({k:a.k, lab:a.lab, n, st:'wait'}); }
+  if (bad || !steps.length){ F.allX = {msg:bad || 'No voucher found in this XML. In Tally: Day Book → Alt+E → XML (Data Interchange).', steps:[]}; forceRender = true; render(); return; }
+  const tot = steps.reduce((a, x) => a + x.n, 0);
+  ALLXF = {file, co, steps};
+  F.allX = {busy:false, msg:`${file.name} · ${COS[co].name} · ${tot.toLocaleString('en-IN')} vouchers found. Check the list, then press Start import.`, steps}; forceRender = true; render();
+  openModal(`<h2>Import ${tot.toLocaleString('en-IN')} vouchers?</h2><p>From <b>${esc(file.name)}</b> into <b>${COS[co].name}</b>:</p><ul style="margin:6px 0 10px 18px">${steps.map(x => `<li>${esc(x.lab)}: <b>${x.n.toLocaleString('en-IN')}</b></li>`).join('')}</ul><p class="mut">Keep this page open until it finishes. Vouchers already in the app are skipped or updated.</p><div class="acts"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="allXGo">Start import</button></div>`);
+}
+async function allXmlGo(){
+  const P = ALLXF; if (!P || !isAdm()) return; closeModal(); ALLXF = null;
+  if (P.co !== curCo()){ F.co = P.co; try { localStorage.setItem('eo_co', F.co); } catch(e){} }
+  const R = F.allX = {busy:true, msg:'Importing… keep this page open.', steps:P.steps}, nav = ACT.nav;
+  ACT.nav = () => {};   // stay on this page while each register imports
+  try {
+    for (const x of R.steps){ const a = ALLX.find(y => y.k === x.k); x.st = 'run'; x.msg = 'Importing…'; R.msg = `Importing ${x.lab}… keep this page open.`; forceRender = true; render();
+      try { await a.run(P.file); const r = a.res() || {}; x.msg = r.msg || 'Done'; if (r.fail && r.fail.length) x.msg += ' · Not saved: ' + r.fail.slice(0, 5).join(' · ') + (r.fail.length > 5 ? ` … (+${r.fail.length - 5})` : ''); x.st = r.bad || (r.fail && r.fail.length) ? 'bad' : 'done'; }
+      catch(e){ x.st = 'bad'; x.msg = 'Stopped: ' + (e.message || e); }
+      forceRender = true; render(); }
+  } finally { ACT.nav = nav; }
+  R.busy = false; R.msg = `Finished · ${R.steps.filter(x => x.st === 'done').length} of ${R.steps.length} registers imported without problems.`;
+  logAct('Backup', `All-voucher XML import: ${R.steps.map(x => x.lab + ' ' + x.n).join(', ')}`).catch(() => {});
+  forceRender = true; render();
+}
+document.addEventListener('change', ev => { if (ev.target.id === 'allxml') allXmlRead(ev.target); });
 /* ---------- QR labels for GRN and Physical Stock (3 labels across, thermal label printer) ---------- */
 const QRDEF = {w:32, h:25, gap:3, cols:3, side:1};   // mm — TVS LP 46 Neo (203 DPI, 108 mm head), 32×25 mm 3-up roll (104 mm). Change in the label window, kept on this computer
 const qrSet = () => { try { return {...QRDEF, ...JSON.parse(localStorage.getItem('qr_label') || '{}')}; } catch(e){ return {...QRDEF}; } };
@@ -3187,6 +3242,7 @@ const LEDACT = {
   ledOpen:t => { F.ledI = t.dataset.id; F.ledOut = false; F.ledF = ''; F.ledT = ''; forceRender = true; render(); window.scrollTo(0, 0); },
   ledBack:() => { F.ledI = null; forceRender = true; render(); },
   ledPrint:() => window.print(),
+  allXGo:() => allXmlGo(),
   ledOutG:() => { F.ledOut = true; forceRender = true; render(); window.scrollTo(0, 0); },
   ledOutX:() => { F.ledOut = false; forceRender = true; render(); },
   ledVch:t => { const m = t.dataset.m, a = t.dataset.a; if (a){ ACT.nav({dataset:{k:ACK[a].regK}}); ACT.acOpen({dataset:{t:a, id:t.dataset.id}}); return; } ACT.nav({dataset:{k:AVK[m].regK}}); ACT.avOpen({dataset:{m, id:t.dataset.id}}); },
