@@ -63,6 +63,22 @@ input:focus,select:focus{outline:2px solid #12a59455;border-color:#12a594}
 .si .chev{margin-left:auto;width:12px;height:12px;stroke:#7b8697;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s}
 .si .bdg{margin-left:auto;background:#c0392b;color:#fff;border-radius:99px;font-size:11px;padding:1px 7px;font-weight:700}
 .sl-note{padding:6px 12px 6px 46px;font-size:12px;color:#8a94a6}
+/* colourful panel (Santhosh, 02-12-2026): each group has its own colour; icon in a soft colour tile, open group and chosen page in that colour */
+#nav .gh{--fg:#0c7d70;--bg:#e3f5f2}
+#nav .gh[data-k=dashboard]{--fg:#4f46e5;--bg:#eef2ff}
+#nav .gh[data-g=sales],#nav .gh[data-g=sales]+.sub-l{--fg:#0f766e;--bg:#e6f6f3}
+#nav .gh[data-g=purchase],#nav .gh[data-g=purchase]+.sub-l{--fg:#c2410c;--bg:#fff1e7}
+#nav .gh[data-g=delivery],#nav .gh[data-g=delivery]+.sub-l{--fg:#1d4ed8;--bg:#e8f0fe}
+#nav .gh[data-g=expenses],#nav .gh[data-g=expenses]+.sub-l{--fg:#9333ea;--bg:#f5ecff}
+#nav .gh[data-g=inventory],#nav .gh[data-g=inventory]+.sub-l{--fg:#b45309;--bg:#fff7e0}
+#nav .gh[data-g=accounts],#nav .gh[data-g=accounts]+.sub-l{--fg:#be185d;--bg:#fdeaf3}
+#nav .gh[data-g=admin],#nav .gh[data-g=admin]+.sub-l{--fg:#475569;--bg:#eef1f5}
+#nav .gh svg.gi{box-sizing:content-box;width:18px;height:18px;padding:6px;border-radius:9px;background:var(--bg);color:var(--fg)}
+#nav .gh{padding:8px 10px;gap:12px}
+#nav .gh.cur,#nav .gh.tl.on{background:var(--bg);color:var(--fg)}
+#nav .si.on{background:var(--bg);color:var(--fg);position:relative}
+#nav .si.on::before{content:'';position:absolute;left:34px;top:9px;bottom:9px;width:3px;border-radius:3px;background:var(--fg)}
+.sidehide{background:linear-gradient(90deg,#0c7d70,#18a083)}
 #me{padding:12px 16px;border-top:1px solid #e3e7ee;font-size:12px}
 #me b{display:block;color:#1c2330;font-size:13px}
 #me .btn{margin-top:8px;width:100%}
@@ -255,7 +271,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261202085254';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261202085621';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
