@@ -255,7 +255,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261202083752';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261202085254';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -393,52 +393,34 @@ function groupHTML(id, title, inner, active){
   const op = openG[id] === undefined ? active : openG[id];
   return `<button class="gh ${op ? 'open' : ''} ${active ? 'cur' : ''}" data-g="${id}" data-op="${op ? 1 : 0}">${GICON[id]}<span>${esc(title)}</span>${CHEV}</button><div class="sub-l">${inner}</div>`;
 }
+// panel order (Santhosh, 02-12-2026): Dashboard, Sales, Purchase, Delivery Request, Payment Request, Inventory, Accounts, Admin.
+// Only one group is open at a time. Chat sits next to the bell at the top of every page, not in the panel.
+let CHAT_N = 0, CHAT_ON = false;
 function buildNav(){
   const mods = myMods(), hasOut = mods.includes('out'), hasPay = mods.includes('pay');
   const oi = !hasOut ? [] : (MOD_NAV.outstanding && MOD_NAV.outstanding.items.length ? MOD_NAV.outstanding.items : outFallback());
   const used = new Set(), get = k => { const it = oi.find(i => i.k === k); if (it) used.add(k); return it; };
   const on = (m, it) => it && (isOn(m, it) || (it.children || []).some(c => isOn(m, c)));
-  let h = '';
-  const dash = get('dashboard'); if (dash) h += topBtn('outstanding', dash);
-  // Admin: Create + Users & Access
-  const cr = get('create'); let ai = '';
-  if (cr) ai += itemHTML('outstanding', cr);
-  if (isAdmin()) ai += `<button class="si ${current === 'access' ? 'on' : ''}" data-v="access">Users &amp; Access</button>`;
-  const bk = get('backup'); if (bk) ai += itemHTML('outstanding', bk);
-  if (ai) h += groupHTML('admin', 'Admin', ai, on('outstanding', cr) || on('outstanding', bk) || current === 'access');
-  // Send Alert: WhatsApp + payment mail
-  const al = ['wa', 'mail'].map(get).filter(Boolean);
-  if (al.length) h += groupHTML('alert', 'Send Alert', al.map(it => itemHTML('outstanding', it)).join(''), al.some(it => on('outstanding', it)));
-  // one item per voucher type: its register opens (Create button on top); the create page lights up the same item.
-  // Both keys are taken, so neither shows again lower down. Only the create page allowed → that one.
   const vch = (reg, nw, nw2) => { const r = get(reg), c = get(nw); if (nw2) get(nw2); return r || c; };
   const sub = list => list.map(it => itemHTML('outstanding', it)).join(''), anyOn = list => list.some(it => on('outstanding', it));
-  // Inventory: create stock item, stock list, closing stock, physical stock, then the masters
-  const inv = [get('inv_item'), get('inv_stock'), get('cls_stock'), vch('mat_ps', 'ps_new'), ...['inv_brand', 'inv_cat', 'inv_sub', 'inv_unit', 'inv_gst'].map(get)].filter(Boolean);
-  if (inv.length) h += groupHTML('inventory', 'Inventory', sub(inv), anyOn(inv));
-  // Sales: sales order, sales invoice, delivery challan, returnable DC, billing register, customers
-  const sal = [vch('mat_so', 'so_new'), vch('mat_si', 'si_new'), vch('mat_cn', 'cn_new'), vch('mat_rcpt', 'rcpt_new'), vch('mat_jv', 'jv_new'), vch('mat_dc', 'dc_new'), vch('mat_rdc', 'rdc_new'), get('billing'), get('contacts'), get('cust_list')].filter(Boolean);
+  const view = (MOD_NAV.outstanding || {}).view || '';
+  let h = '';
+  // 1 Dashboard
+  const dash = get('dashboard'); if (dash) h += topBtn('outstanding', dash);
+  // 2 Sales: sales order, sales invoice, credit note, delivery challan, returnable DC, pending samples, contacts, customers
+  const sal = [vch('mat_so', 'so_new'), vch('mat_si', 'si_new'), vch('mat_cn', 'cn_new'), vch('mat_dc', 'dc_new'), vch('mat_rdc', 'rdc_new'), get('smp_pend'), get('contacts'), get('cust_list')].filter(Boolean);
   if (sal.length) h += groupHTML('sales', 'Sales', sub(sal), anyOn(sal));
-  // Delivery Request: pending SO, my / all requests, pending delivery (delivery team), delivered
-  const dlv = [vch('dlv_so', 'dlv_new'), get('dlv_my'), get('dlv_all'), get('dlv_done'), get('dlv_inv')].filter(Boolean);
-  if (dlv.length) h += groupHTML('delivery', 'Delivery Request', sub(dlv), anyOn(dlv) || (current === 'outstanding' && /^dlv_/.test((MOD_NAV.outstanding || {}).view || '')));
-  // Purchase: supplier list, PO Master, purchase order, purchase invoice, GRN, receipt note, PO vs received, PO details
-  const purV = [vch('mat_po', 'po_new'), vch('mat_pi', 'pi_new'), vch('mat_dn', 'dn_new'), vch('mat_pay', 'pay_new'), vch('mat_in', 'mat_in_new'), vch('mat_rn', 'rn_new'), get('po_rep')].filter(Boolean), purVH = purV.map(it => subBtn('outstanding', it, false)).join(''), purVOn = anyOn(purV);
-  // Outstanding: customer outstanding + collection (after Purchase)
-  const ost = ['outstanding', 'collection'].map(get).filter(Boolean), acc = ['ledgers'].map(get).filter(Boolean),
-    ostH = (ost.length ? groupHTML('outst', 'Outstanding', sub(ost), anyOn(ost)) : '') + (acc.length ? groupHTML('accounts', 'Accounts', sub(acc), anyOn(acc)) : '');
-  // Raise PO Request (after Purchase): Request Received first (Hariharan / Admin), then raise / pending / raised
-  const por = ['por_recv', 'por_new', 'por_mine'].map(get).filter(Boolean), porH = sub(por), porOn = anyOn(por) || (current === 'outstanding' && /^por_/.test((MOD_NAV.outstanding || {}).view || ''));
-  const rrG = (extra, extraOn) => (por.length || extra) ? groupHTML('raisereq', 'Raise PO Request', porH + (extra || ''), porOn || extraOn) : '';
-  if (!hasPay){ if (purV.length) h += groupHTML('purchase', 'Purchase', purVH, purVOn); h += rrG('', false) + ostH; }
-  // Purchase + Payment Request (from the Payment Request module)
-  if (hasPay){
+  // 3 Purchase: the purchase pages of the Payment Request module, PO, purchase invoice, debit note, GRN, receipt note, PO vs received, then the PO requests
+  const purV = [vch('mat_po', 'po_new'), vch('mat_pi', 'pi_new'), vch('mat_dn', 'dn_new'), vch('mat_in', 'mat_in_new'), vch('mat_rn', 'rn_new'), get('po_rep')].filter(Boolean), purVH = purV.map(it => subBtn('outstanding', it, false)).join(''), purVOn = anyOn(purV);
+  const por = ['por_recv', 'por_new', 'por_mine'].map(get).filter(Boolean), porH = sub(por), porOn = anyOn(por) || (current === 'outstanding' && /^por_/.test(view));
+  let prG = '';
+  if (!hasPay){ if (purV.length || por.length) h += groupHTML('purchase', 'Purchase', purVH + porH, purVOn || porOn); }
+  else {
     const info = MOD_NAV.payments;
     if (!info || !info.items.length){
       const note = !info ? (current === 'payments' ? 'Loading…' : 'Click to open') : (info.cached ? 'Click to open' : 'No Purchase access for this account — ask the Admin');
-      h += groupHTML('purchase', 'Purchase', `<div class="sl-note">${note}</div>` + purVH, current === 'payments' || purVOn) + rrG('', false) + ostH;
+      h += groupHTML('purchase', 'Purchase', `<div class="sl-note">${note}</div>` + purVH + porH, current === 'payments' || purVOn || porOn);
     } else {
-      // Payment Request: pending request, supplier + expense requests, the paid lists, then "Request Sent"
       const pur = [], pr = [], ORD = ['dash', 'pay', 'exp', 'paid', 'expaid', 'sent', 'esent'];
       const PRL = {paid:'Supplier Paid Request', expaid:'Expenses Paid Request', sent:'Supplier Request Sent', esent:'Expenses Request Sent'};
       info.items.forEach(it => (it.children || [it]).forEach(c => (ORD.includes(c.k) ? pr : pur).push(c)));
@@ -446,22 +428,41 @@ function buildNav(){
       const prL = pr.map(c => ({...c, label:PRL[c.k] || (c.k === 'dash' ? c.label : c.k === 'pay' && !/^Create/.test(c.label) ? 'Supplier Request' : c.k === 'exp' && !/^Create/.test(c.label) ? 'Expenses Request' : c.label)}));
       const act = list => list.some(it => isOn('payments', it));
       const pod = pur.filter(c => c.k === 'pod'), pur1 = pur.filter(c => c.k !== 'pod');
-      if (pur.length || purV.length) h += groupHTML('purchase', 'Purchase', pur1.map(it => subBtn('payments', it, false)).join('') + purVH + pod.map(it => subBtn('payments', it, false)).join(''), act(pur) || purVOn);
-      h += rrG('', false) + ostH;
-      if (prL.length) h += groupHTML('expenses', 'Payment Request', prL.map(it => subBtn('payments', it, false)).join(''), act(prL));
+      if (pur.length || purV.length || por.length) h += groupHTML('purchase', 'Purchase', pur1.map(it => subBtn('payments', it, false)).join('') + purVH + pod.map(it => subBtn('payments', it, false)).join('') + porH, act(pur) || purVOn || porOn);
+      if (prL.length) prG = groupHTML('expenses', 'Payment Request', prL.map(it => subBtn('payments', it, false)).join(''), act(prL));
     }
   }
-  ['smp_pend'].forEach(k => { const it = get(k); if (it) h += topBtn('outstanding', it); });
-  ['chat', 'edits', 'activity'].forEach(k => { const it = get(k); if (it) h += topBtn('outstanding', it); });
+  // 4 Delivery Request
+  const dlv = [vch('dlv_so', 'dlv_new'), get('dlv_my'), get('dlv_all'), get('dlv_done'), get('dlv_inv')].filter(Boolean);
+  if (dlv.length) h += groupHTML('delivery', 'Delivery Request', sub(dlv), anyOn(dlv) || (current === 'outstanding' && /^dlv_/.test(view)));
+  // 5 Payment Request
+  h += prG;
+  // 6 Inventory: create stock item, stock list, closing stock, physical stock, then the masters
+  const inv = [get('inv_item'), get('inv_stock'), get('cls_stock'), vch('mat_ps', 'ps_new'), ...['inv_brand', 'inv_cat', 'inv_sub', 'inv_unit', 'inv_gst'].map(get)].filter(Boolean);
+  if (inv.length) h += groupHTML('inventory', 'Inventory', sub(inv), anyOn(inv));
+  // 7 Accounts: customer outstanding, collection, billing, receipt, payment, journal, ledgers
+  const acc = [get('outstanding'), get('collection'), get('billing'), vch('mat_rcpt', 'rcpt_new'), vch('mat_pay', 'pay_new'), vch('mat_jv', 'jv_new'), get('ledgers')].filter(Boolean);
+  if (acc.length) h += groupHTML('accounts', 'Accounts', sub(acc), anyOn(acc));
+  // 8 Admin: create, users & access, backup, send alert (WhatsApp + payment mail), edit history, activity log
+  const cr = get('create'), bk = get('backup'), al = ['wa', 'mail'].map(get).filter(Boolean), lg = ['edits', 'activity'].map(get).filter(Boolean);
+  let ai = cr ? itemHTML('outstanding', cr) : '';
+  if (isAdmin()) ai += `<button class="si ${current === 'access' ? 'on' : ''}" data-v="access">Users &amp; Access</button>`;
+  ai += (bk ? itemHTML('outstanding', bk) : '') + sub(al) + sub(lg);
+  if (ai) h += groupHTML('admin', 'Admin', ai, on('outstanding', cr) || on('outstanding', bk) || anyOn(al) || anyOn(lg) || current === 'access');
+  // Chat: shown as an icon next to the bell on every page (the module draws it; the count comes from here)
+  const ch = get('chat'); CHAT_ON = !!ch; CHAT_N = ch ? (+ch.badge || 0) : 0; sendChat();
   oi.filter(it => !used.has(it.k)).forEach(it => { h += it.children ? itemHTML('outstanding', it) : topBtn('outstanding', it); });
   $('#nav').innerHTML = h;
 }
+function sendChat(){ try { const f = $('#frame'); if (f && f.contentWindow) f.contentWindow.postMessage({type:'portal-chat', n: CHAT_N, on: CHAT_ON}, location.origin); } catch(e){} }
 function sendGo(){ if (!pendingGo || !frameReady) return; try { $('#frame').contentWindow.postMessage({type:'portal-go', k: pendingGo.k, role: pendingGo.role || '', ...(pendingGo.sup ? {sup: pendingGo.sup} : {})}, location.origin); } catch(e){} pendingGo = null; }
 function goSub(m, k, role, sup){ pendingGo = {k, role, ...(sup ? {sup} : {})}; if (current !== m) openView(m); sendGo(); }
 $('#nav').addEventListener('click', ev => {
   const g = ev.target.closest('.gh[data-g]');
   if (g){
-    const id = g.dataset.g, was = g.dataset.op === '1'; openG[id] = !was;
+    const id = g.dataset.g, was = g.dataset.op === '1';
+    if (!was) document.querySelectorAll('#nav .gh[data-g]').forEach(x => { openG[x.dataset.g] = false; });   // one group open at a time
+    openG[id] = !was;
     if (!was && id === 'purchase' && current !== 'payments' && !(MOD_NAV.payments && MOD_NAV.payments.items.length)) openView('payments'); else buildNav();
     return;
   }
@@ -509,7 +510,7 @@ window.addEventListener('message', ev => {
   const f = $('#frame'); if (!f || ev.source !== f.contentWindow) return;
   const d = ev.data;
   if (d && d.type === 'portal-bell'){ if (P) togglePanel(); return; }
-  if (d && d.type === 'portal-ready'){ updateBadge(); return; }
+  if (d && d.type === 'portal-ready'){ updateBadge(); sendChat(); return; }
   // a module asks to open another module's page (e.g. Supplier List in Payment Request)
   if (d && d.type === 'portal-go-sub' && d.mod && d.k && Object.values(MODULES).some(m => m.key === d.mod) && viewAllowed(d.mod)){ goSub(d.mod, d.k, '', d.sup && typeof d.sup === 'object' ? {name: String(d.sup.name || '').slice(0, 200), gst: String(d.sup.gst || '').slice(0, 20)} : null); return; }
   // the frame changed module by itself (browser Back / Forward between modules): follow it
