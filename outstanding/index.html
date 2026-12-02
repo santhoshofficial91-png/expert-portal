@@ -2860,7 +2860,7 @@ async function acXmlFile(inp){
   try { if (docs.length) await Store.setMany(K.col, docs); } catch(e){ F['acRes_' + t] = {bad:1, msg:'Could not save: ' + e.message}; forceRender = true; render(); return; }
   F['acRes_' + t] = {bad:unk.size ? 1 : 0, msg:`${file.name} (${COS[co].name}): ${docs.length - upd} new · ${upd} updated (changed in Tally) · ${skip} unchanged.${unk.size ? ` ${unk.size} ledger${unk.size === 1 ? ' is' : 's are'} not in the Ledgers list yet (import the Tally ledgers again): ${[...unk].slice(0, 15).join(', ')}${unk.size > 15 ? ' …' : ''}` : ''}`};
   await logAct('Accounts', `Tally XML import (${K.one}): ${docs.length - upd} new, ${upd} updated in ${COS[co].name}`);
-  if (t === 'rcpt'){ try { const m = await rcptMatch(); F['acRes_' + t].msg += ` Outstanding: ${m.paid} invoice${m.paid === 1 ? '' : 's'} moved to Collection${m.short ? ` · ${m.short} received more than 2% short (highlighted in Outstanding)` : ''}.`; if (m.paid || m.short) await logAct('Outstanding', `Receipts matched: ${m.paid} moved to Collection, ${m.short} short by more than 2%`); } catch(e){ F['acRes_' + t].msg += ' Could not match with Outstanding: ' + (e.message || e); } }
+  if (t === 'rcpt'){ try { const m = await rcptMatch(); F['acRes_' + t].msg += ` Outstanding: ${m.paid} invoice${m.paid === 1 ? '' : 's'} moved to Collection${m.short ? ` · ${m.short} part paid: received amount moved to Collection, balance stays pending (highlighted)` : ''}.`; if (m.paid || m.short) await logAct('Outstanding', `Receipts matched: ${m.paid} moved to Collection, ${m.short} short by more than 2%`); } catch(e){ F['acRes_' + t].msg += ' Could not match with Outstanding: ' + (e.message || e); } }
   forceRender = true; render();
 }
 /* ---------- Receipts (Tally import) → Outstanding (Santhosh, 02-12-2026) ----------
@@ -2875,14 +2875,22 @@ function rcptBills(){
 }
 async function rcptMatch(){
   const M = rcptBills(); let paid = 0, short = 0; const jobs = [];
+  // Santhosh, 02-12-2026: more than 2% short (e.g. GST not paid yet) → the received part goes to Collection as a copy of the
+  // invoice and the invoice stays in Outstanding with only the balance. Receipt bills already used are kept on the invoice
+  // (rcptUsed) so a later match does not count them again.
+  const bk = b => b.no + '|' + b.amt;
   [...D.entries.values()].filter(e => e.status !== 'Paid' && e.ref && M[refKey(e.ref)]).forEach(e => {
-    const R = M[refKey(e.ref)], got = r2(R.reduce((a, b) => a + b.amt, 0)), amt = +e.amount || 0, diff = r2(amt - got), last = R.map(b => b.date).filter(Boolean).sort().pop() || TODAY;
+    const used = new Set(e.rcptUsed || []), R = M[refKey(e.ref)].filter(b => !used.has(bk(b))); if (!R.length) return;
+    const got = r2(R.reduce((a, b) => a + b.amt, 0)), amt = +e.amount || 0, diff = r2(amt - got), last = R.map(b => b.date).filter(Boolean).sort().pop() || TODAY;
     const info = {nos:[...new Set(R.map(b => b.no))], got, diff, pct:amt ? r2(diff / amt * 100) : 0, date:last};
     if (amt > 0 && diff <= r2(amt * RC_TOL) + 0.5){
       paid++; jobs.push(async () => { await Store.set('entries', e.id, {...e, status:'Paid', paidOn:last, nextFu:'', promiseDate:'', rcpt:{...info, auto:true, at:nowISO()}, rcptShort:null});
         await logEdit('Edit', e, [{f:'Status', from:sLbl(sKey(e.status)), to:`Received – receipt ${info.nos.join(', ')}${diff > 0.5 ? ` (₹${diff} less, ${info.pct}%)` : ''}`}]); });
     } else if (got > 0){
-      short++; const o = e.rcptShort; if (!o || o.got !== got || o.nos.join() !== info.nos.join()) jobs.push(() => Store.set('entries', e.id, {...e, rcptShort:{...info, at:nowISO()}}));
+      short++; jobs.push(async () => { const c = {...e, amount:got, status:'Paid', paidOn:last, nextFu:'', promiseDate:'', rcptPart:e.id, rcptUsed:null, rcptShort:null, rcpt:{...info, auto:true, part:true, of:amt, at:nowISO()}}; delete c.id;
+        await Store.set('entries', uid('e'), c);
+        await Store.set('entries', e.id, {...e, amount:diff, rcptUsed:[...used, ...R.map(bk)], rcptShort:{...info, of:amt, at:nowISO()}});
+        await logEdit('Edit', e, [{f:'Pending Amount', from:money(amt), to:`${money(diff)} – receipt ${info.nos.join(', ')}: ${money(got)} received, moved to Collection`}]); });
     }
   });
   for (const j of jobs) await j();
@@ -2891,12 +2899,13 @@ async function rcptMatch(){
 const rcMatchOk = () => isAdm() || (isTop() && canStat());
 async function rcMatchRun(auto){
   try { const m = await rcptMatch();
-    if (!auto || m.paid) F.acRes_rcpt = {msg:`Outstanding: ${m.paid} invoice${m.paid === 1 ? '' : 's'} moved to Collection${m.short ? ` · ${m.short} received more than 2% short (highlighted in Outstanding)` : ''}.`};
-    if (m.paid) logAct('Outstanding', `Receipts matched: ${m.paid} moved to Collection, ${m.short} short by more than 2%`).catch(() => {});
+    if (!auto || m.paid || m.short) F.acRes_rcpt = {msg:`Outstanding: ${m.paid} invoice${m.paid === 1 ? '' : 's'} moved to Collection${m.short ? ` · ${m.short} part paid: received amount moved to Collection, balance stays pending (highlighted)` : ''}.`};
+    if (m.paid || m.short) logAct('Outstanding', `Receipts matched: ${m.paid} moved to Collection, ${m.short} short by more than 2%`).catch(() => {});
   } catch(e){ if (!auto) F.acRes_rcpt = {bad:1, msg:'Could not match with Outstanding: ' + (e.message || e)}; }
   forceRender = true; render();
 }
 const rcShort = e => e.status !== 'Paid' && e.rcptShort && e.rcptShort.got > 0;
+const rcShortTxt = e => { const o = e.rcptShort; return o.of ? `Receipt ${o.nos.join(', ')}: ${money(o.got)} received (moved to Collection) · balance of ${money(o.of)}` : `Receipt ${o.nos.join(', ')}: ${money(o.got)} received · ${money(o.diff)} (${o.pct}%) short`; };
 /* Receipt mails (Santhosh, 02-12-2026): tick receipts → one mail per area from accounts@ to the executives of that area + their manager,
    CC management. A mail carries only its own area's receipts. The area comes from the invoices the receipt is against (Outstanding),
    else from the customer's invoices in Outstanding. */
@@ -3383,7 +3392,7 @@ const COLS = {
   date:{h:'Date', s:e=>e.date||'', c:e=>S.editRow === e.id && isTop() ? `<input class="ie" type="date" data-ie="date" value="${e.date || ''}" aria-label="Date">` : fmtD(e.date)},
   ref:{h:'Ref No', s:e=>e.ref||'', c:e=>S.editRow === e.id && isTop() ? `<input class="ie" data-ie="ref" value="${esc(e.ref || '')}" aria-label="Ref No" style="width:130px">` : e.ref ? `<span class="mono">${esc(e.ref)}</span>` : '<span class="mut">—</span>'},
   party:{h:'Party Name', s:e=>e.party.toLowerCase(), c:e=>S.editRow === e.id && isTop() ? `<input class="ie" data-ie="party" value="${esc(e.party)}" aria-label="Party Name" style="width:210px">` : esc(e.party) + (issuesOf(e).length ? ` <span class="flag" data-tip="${esc(issuesOf(e).join('; '))}">⚠</span>` : '')},
-  amount:{h:'Pending Amount', r:1, s:e=>e.amount, c:e=>S.editRow === e.id && isTop() ? `<input class="ie" type="number" step="0.01" data-ie="amount" value="${e.amount}" aria-label="Pending Amount" style="width:110px;text-align:right">` : `<span class="num">${money(e.amount)}</span>${rcShort(e) ? `<div class="rcs">Receipt ${esc(e.rcptShort.nos.join(', '))}: ${money(e.rcptShort.got)} received · ${money(e.rcptShort.diff)} (${e.rcptShort.pct}%) short</div>` : ''}`},
+  amount:{h:'Pending Amount', r:1, s:e=>e.amount, c:e=>S.editRow === e.id && isTop() ? `<input class="ie" type="number" step="0.01" data-ie="amount" value="${e.amount}" aria-label="Pending Amount" style="width:110px;text-align:right">` : `<span class="num">${money(e.amount)}</span>${rcShort(e) ? `<div class="rcs">${esc(rcShortTxt(e))}</div>` : ''}`},
   due:{h:'Due on', s:e=>e.due||'', c:e=>S.editRow === e.id ? `<input class="ie" type="date" data-ie="due" value="${e.due || ''}" aria-label="Due on">` : fmtD(e.due)},
   od:{h:'Overdue Days', r:1, s:e=>od(e) ?? -99999, c:e=>{ const o = od(e); if (e.status === 'Paid') return '<span class="mut">—</span>'; if (o == null) return '<span class="mut">no due date</span>'; return o >= 0 ? `<span class="pill ${o > 60 ? 'bad' : o > 0 ? 'warn' : 'info'} num">${o} d</span>` : `<span class="mut num">due in ${-o} d</span>`; }},
   status:{h:'Status', s:e=>sLbl(sKey(e.status)), c:e=>(F.sub === 'All' || !canStat()) ? `<span class="pill ${STATUS_CLS[sKey(e.status)] || ''}">${sLbl(sKey(e.status))}</span>` : `<select class="stsel st-${sKey(e.status) === 'Open' ? 'p' : sKey(e.status) === 'Paid' ? 'g' : 'w'}" data-chg="status" data-id="${e.id}" aria-label="Status for ${esc(e.party)}">${STAT3.map(([v, l]) => `<option value="${v}" ${sKey(e.status) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`},
@@ -4653,7 +4662,7 @@ async function parseWorkbook(file){
 const ikey = e => [e.sub.toLowerCase(), (e.ref || '').toLowerCase(), e.party.toLowerCase(), e.ref ? '' : (e.date || '') + '|' + e.amount].join('|');
 function planImport(rows, sheets){
   if (!isAdm()){ const known = new Set(allSubs()); rows = rows.filter(r => known.has(r.sub)); sheets = sheets.filter(s => known.has(s)); }
-  const ex = new Map([...D.entries.values()].map(e => [ikey(e), e])); const seen = new Set(), plan = {add:[], upd:[], same:0, missing:[]};
+  const ex = new Map([...D.entries.values()].filter(e => !e.rcptPart).map(e => [ikey(e), e])); const seen = new Set(), plan = {add:[], upd:[], same:0, missing:[]};
   // an invoice already in the app keeps everything (due date, expected date, executive, follow-ups, Paid status); only a changed pending amount is taken
   rows.forEach(r => { const k = ikey(r), o = ex.get(k); seen.add(k); if (!o) plan.add.push(r); else if (o.status !== 'Paid' && round2(o.amount) !== round2(r.amount)) plan.upd.push({o, r}); else plan.same++; });
   const subSet = new Set(rows.map(r => r.sub).concat(sheets));
