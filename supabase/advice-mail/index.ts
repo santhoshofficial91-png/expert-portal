@@ -124,7 +124,8 @@ Deno.serve(async (req) => {
       const chatTo = [...new Set([...exAll.map((u: any) => u.id), ...exAll.map((u: any) => u.managerId)].filter((id) => id && id !== user.id && U.some((u: any) => u.id === id)))];
       if (!toL.length && !chatTo.length) return json({ error: `nobody handles ${area} – set the area in Admin → Users` }, 400);
       const to = [...new Set(toL.map((u: any) => String(u.email).trim()))];
-      const cc = withMust(to, [...(ex.length ? mgrs.map((m: any) => String(m.email).trim()) : []), ...FIXED_CC], FROM);
+      // finance@ also in CC on receipt mails (Santhosh, 02-12-2026)
+      const cc = withMust(to, [...(ex.length ? mgrs.map((m: any) => String(m.email).trim()) : []), ...FIXED_CC, 'finance@expertcorporatesolutions.com'], FROM);
       const party = (x: any) => ((x.lines || []).find((l: any) => !l.bank && l.side === 'cr') || {}).ledger || '';
       const bank = (x: any) => ((x.lines || []).find((l: any) => l.bank) || {}).ledger || '';
       const bills = (x: any) => (x.lines || []).filter((l: any) => !l.bank && l.side === 'cr').flatMap((l: any) => l.bills || []);
