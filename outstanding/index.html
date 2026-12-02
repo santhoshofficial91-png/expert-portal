@@ -2927,7 +2927,8 @@ function viewAcReg0(t){
   const all = [...D[K.col].values()].filter(x => x.co === co), banks = [...new Set(all.map(bankOf).filter(Boolean))].sort(), areas = t === 'rcpt' ? [...new Set(all.map(AR).filter(Boolean))].sort() : [];
   const L = all.filter(x => cfDateOk('ac' + t, x.date) && (!fp || acParty(x).toLowerCase().includes(fp)) && (!fb || bankOf(x) === fb) && (!fa || (fa === '—' ? !AR(x) : AR(x) === fa)) && (!q || [x.no, acParty(x), x.narration, bankOf(x), AR(x)].join(' ').toLowerCase().includes(q))).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.no).localeCompare(String(a.no), undefined, {numeric:true}));
   const P = pg(L, 'acreg_' + t, 15), tot = r2(L.reduce((a, x) => a + (+x.total || 0), 0)), R = F['acRes_' + t];
-  const RM = t === 'rcpt' && isTop(), SEL = F.rcSel || (F.rcSel = new Set()), AC = t === 'rcpt';
+  // mailing receipts: Admin only (Santhosh, 02-12-2026)
+  const RM = t === 'rcpt' && isAdm(), SEL = F.rcSel || (F.rcSel = new Set()), AC = t === 'rcpt';
   if (RM) F.rcList = L.map(x => x.id);
   // receipts → Outstanding: also checked once when the Receipt List opens (catches receipts imported from an older app version or typed by hand)
   if (AC && rcMatchOk() && !F.rcAuto){ F.rcAuto = 1; setTimeout(() => rcMatchRun(true), 300); }
@@ -3084,6 +3085,7 @@ function rcptArea(x){
   return Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([k]) => k)[0] || '';
 }
 async function rcMailRun(){
+  if (!isAdm()){ toast('Only the Admin can mail receipts.'); return; }
   const ids = [...(F.rcSel || [])].filter(id => D.mat_rcpt.has(id)); if (!ids.length) return;
   const G = {}, none = [];
   ids.forEach(id => { const x = D.mat_rcpt.get(id), a = rcptArea(x); if (a) (G[a] = G[a] || []).push(x); else none.push(x); });

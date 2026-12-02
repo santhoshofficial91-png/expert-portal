@@ -107,7 +107,7 @@ Deno.serve(async (req) => {
     // sends one mail per area from accounts@. To = the executives who handle that area, CC = their managers + management
     // (Bala, Sam, Shanmugam) + accounts@ rules. A mail carries only that area's receipts.
     if (pb.kind === 'rcpt') {
-      if (!me || me.active === false || !(me.role === 'Admin' || me.role === 'Sub Admin')) return json({ error: 'Only Admin / Sub Admin can mail receipts' }, 403);
+      if (!me || me.active === false || me.role !== 'Admin') return json({ error: 'Only the Admin can mail receipts' }, 403);   // Admin only (Santhosh, 02-12-2026)
       if (!PASS) return json({ error: 'mail not set up (add ACCOUNTS_APP_PASSWORD in Supabase)' }, 400);
       const area = String(pb.area || '').trim(), ids = (Array.isArray(pb.ids) ? pb.ids : []).map(String).slice(0, 200);
       if (!area || !ids.length) return json({ error: 'area and receipts are needed' }, 400);
