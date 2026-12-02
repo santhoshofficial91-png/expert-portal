@@ -698,7 +698,28 @@ function addUserModal(mgrs){
 const BELL_SVG = '<svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 1112 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 21a1.94 1.94 0 003.4 0"/></svg>';
 let NOTES = [], READS = new Set(), popOpen = false, ntCh = null, ntPoll = null, PEOPLE = null;
 const isUpd = n => /^latest update/i.test(n.title || '');
-const unreadNotes = () => NOTES.filter(n => !READS.has(n.id) && (n.sender !== P.id || isUpd(n)));
+/* Quiet updates (Santhosh, 02-12-2026, until he says otherwise): no "Latest update" pop-up for anyone.
+   The app checks for a new version by itself every 2 minutes and reloads quietly at a safe moment:
+   when the tab is in the background, or after 1 minute without any typing / clicking and no text box in use. */
+const QUIET_UPDATES = true;
+let NEWBUILD = '', LASTACT = Date.now();
+const markAct = () => { LASTACT = Date.now(); };
+['keydown', 'pointerdown', 'input', 'wheel', 'touchstart'].forEach(e => document.addEventListener(e, markAct, {capture: true, passive: true}));
+function watchFrameAct(){ const f = $('#frame'); try { const d = f && f.contentDocument; if (d && !d.__act){ d.__act = 1; ['keydown', 'pointerdown', 'input', 'wheel', 'touchstart'].forEach(e => d.addEventListener(e, markAct, {capture: true, passive: true})); } } catch(e){} }
+function busyTyping(){
+  const t = el => !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
+  let a = document.activeElement; if (t(a)) return true;
+  try { const f = $('#frame'); if (a === f && t(f.contentDocument.activeElement)) return true; } catch(e){}
+  return popOpen || !!document.querySelector('#npop:not(.hide)');
+}
+function quietGo(){ if (!NEWBUILD) return; if (document.hidden || (Date.now() - LASTACT > 60e3 && !busyTyping())) location.replace(location.pathname + '?v=' + NEWBUILD + location.hash); }
+async function checkBuild(){
+  if (!QUIET_UPDATES || NEWBUILD) { quietGo(); return; }
+  try { const r = await fetch(location.pathname + '?nocache=' + Date.now(), {cache: 'no-store'}); const m = /const BUILD = '(\d+)'/.exec(await r.text()); if (m && m[1] !== BUILD) NEWBUILD = m[1]; } catch(e){}
+  quietGo();
+}
+if (QUIET_UPDATES){ setInterval(checkBuild, 120e3); setInterval(() => { watchFrameAct(); quietGo(); }, 15e3); document.addEventListener('visibilitychange', () => { if (document.hidden) checkBuild(); }); setTimeout(checkBuild, 20e3); }
+const unreadNotes = () => NOTES.filter(n => !READS.has(n.id) && !(QUIET_UPDATES && isUpd(n)) && (n.sender !== P.id || isUpd(n)));
 const fmtWhen = t => { try { return new Date(t).toLocaleString('en-IN', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit', hour12:true}); } catch(e){ return ''; } };
 async function loadNotes(){
   if (!P) return;
@@ -725,7 +746,7 @@ async function markRead(ids){
 function nextPop(){
   if (popOpen || !P) return;
   // app-update notices: show only the newest one; its button clears the older ones too (someone away for days sees one, not ten)
-  const all = unreadNotes().filter(n => n.kind === 'push').sort((a, b) => a.id - b.id), ups = all.filter(isUpd), oldUps = ups.slice(0, -1).map(x => x.id);
+  const all = unreadNotes().filter(n => n.kind === 'push' && !(QUIET_UPDATES && isUpd(n))).sort((a, b) => a.id - b.id), ups = all.filter(isUpd), oldUps = ups.slice(0, -1).map(x => x.id);
   const q = [...all.filter(n => !isUpd(n)), ...ups.slice(-1)];
   if (!q.length) return;
   const n = q[0]; popOpen = true;
