@@ -103,6 +103,49 @@ Deno.serve(async (req) => {
       await admin.from('docs').upsert({ col: 'advmail', id: key, data: { id: (po && po.id) || pb.id, at: new Date().toISOString(), by: user.id, to, cc: cc2, subject, pdf: !!files.length, sends: ((prev && prev.sends) || 0) + 1, firstAt: (prev && prev.firstAt) || new Date().toISOString() } });
       return json({ ok: true, to, cc: cc2, pdf: files.length > 0 });
     }
+    // Customer receipt mails (kind 'rcpt'): the accounts team ticks receipts in the Receipt List; the app groups them by area and
+    // sends one mail per area from accounts@. To = the executives who handle that area, CC = their managers + management
+    // (Bala, Sam, Shanmugam) + accounts@ rules. A mail carries only that area's receipts.
+    if (pb.kind === 'rcpt') {
+      if (!me || me.active === false || !(me.role === 'Admin' || me.role === 'Sub Admin')) return json({ error: 'Only Admin / Sub Admin can mail receipts' }, 403);
+      if (!PASS) return json({ error: 'mail not set up (add ACCOUNTS_APP_PASSWORD in Supabase)' }, 400);
+      const area = String(pb.area || '').trim(), ids = (Array.isArray(pb.ids) ? pb.ids : []).map(String).slice(0, 200);
+      if (!area || !ids.length) return json({ error: 'area and receipts are needed' }, 400);
+      const { data: RD } = await admin.from('docs').select('id, data').eq('col', 'mat_rcpt').in('id', ids);
+      const R = (RD || []).map((x: any) => x.data).filter(Boolean).sort((a: any, b: any) => String(a.date).localeCompare(String(b.date)) || String(a.no).localeCompare(String(b.no), undefined, { numeric: true }));
+      if (!R.length) return json({ error: 'receipts not found' }, 404);
+      const { data: UD } = await admin.from('docs').select('data').eq('col', 'users');
+      const U = (UD || []).map((x: any) => x.data).filter((u: any) => u && u.active !== false);
+      const exAll = U.filter((u: any) => (u.subs || []).includes(area) && u.role !== 'Admin' && u.role !== 'Sub Admin'), ex = exAll.filter((u: any) => ok(u.email));
+      // managers of everyone who handles the area (even when that executive has no mail ID yet)
+      const mgrs = [...new Set(exAll.map((u: any) => u.managerId).filter(Boolean))].map((id) => U.find((u: any) => u.id === id)).filter((m: any) => m && ok(m.email));
+      const toL = ex.length ? ex : mgrs;
+      if (!toL.length) return json({ error: `no mail ID for ${exAll.map((u: any) => u.name).join(', ') || 'anyone handling ' + area}${exAll.length ? ' or their manager' : ''} – add it in Admin → Users` }, 400);
+      const to = [...new Set(toL.map((u: any) => String(u.email).trim()))];
+      const cc = withMust(to, [...(ex.length ? mgrs.map((m: any) => String(m.email).trim()) : []), ...FIXED_CC], FROM);
+      const party = (x: any) => ((x.lines || []).find((l: any) => !l.bank && l.side === 'cr') || {}).ledger || '';
+      const bank = (x: any) => ((x.lines || []).find((l: any) => l.bank) || {}).ledger || '';
+      const bills = (x: any) => (x.lines || []).filter((l: any) => !l.bank && l.side === 'cr').flatMap((l: any) => l.bills || []);
+      const refs = [...new Set(R.flatMap((x: any) => bills(x).filter((b: any) => b.type === 'agst' && b.ref).map((b: any) => String(b.ref))))];
+      const { data: SI } = refs.length ? await admin.from('docs').select('data').eq('col', 'mat_si').in('data->>no', refs) : { data: [] };
+      const EQ = enqOf([...(SI || []).map((x: any) => x.data?.enq), ...R.map((x: any) => x.narration)], (SI || []).flatMap((x: any) => (x.data?.lines || []).map((l: any) => l.name)));
+      const total = Math.round(R.reduce((a: number, x: any) => a + (+x.total || 0), 0) * 100) / 100;
+      const dd = (d: string) => d ? d.split('-').reverse().map((v, i) => i === 1 ? MON[+v - 1] : v).join('-') : '';
+      const BT: Record<string, string> = { agst: 'Agst Ref', new: 'New Ref', adv: 'Advance' };
+      const td = 'style="border:1px solid #ccc;padding:5px 7px;vertical-align:top"', p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
+      const rows = R.map((x: any, i: number) => `<tr><td ${td}>${i + 1}</td><td ${td}>${E(dd(x.date))}</td><td ${td}>${E(x.no)}</td><td ${td}>${E(party(x))}</td><td ${td}>${bills(x).map((b: any) => `${E(BT[b.type] || b.type || '')} ${E(b.ref || '')} – ₹${n2(b.amt)}`).join('<br>') || '—'}</td><td ${td}>${E(bank(x))}</td><td ${td} align="right">₹${n2(x.total)}</td></tr>`).join('');
+      const tbl = `<table style="border-collapse:collapse;font-size:12px;margin:0 0 12px"><tr><th ${td}>Sl</th><th ${td}>Date</th><th ${td}>Receipt No</th><th ${td}>Customer</th><th ${td}>Invoices</th><th ${td}>Received in</th><th ${td}>Amount</th></tr>${rows}<tr><td ${td} colspan="6" align="right"><b>Total</b></td><td ${td} align="right"><b>₹${n2(total)}</b></td></tr></table>`;
+      const subject = `Payment Received – ${area} – ${R.length} receipt${R.length === 1 ? '' : 's'} – ₹${n2(total)} – ${enqTxt(EQ)}`;
+      const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p(`Dear ${E(toL.map((u: any) => u.name).join(', ') || 'Sir/Madam')},`) +
+        p(`The following customer payments have been received for your area <b>${E(area)}</b>.`) + p(`ENQ: ${E(EQ.join(', ') || 'not given')}`) + tbl +
+        `<p style="margin:0">Regards,<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
+      const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: FROM, pass: PASS } });
+      await tr.sendMail({ from: { name: 'Accounts Department - Expert Corporate Solutions', address: FROM }, to, cc, subject, html });
+      const now = new Date().toISOString();
+      // the receipt remembers that it was mailed (shown as "✉ Mailed" in the Receipt List)
+      for (const x of R) { const cur = await getDoc('mat_rcpt', x.id); if (cur) await admin.from('docs').update({ data: { ...cur, mailed: { at: now, area, to, sends: ((cur.mailed && cur.mailed.sends) || 0) + 1 } } }).eq('col', 'mat_rcpt').eq('id', x.id); }
+      return json({ ok: true, to, cc, n: R.length });
+    }
     if (!me || me.active === false || me.prRole !== 'admin') return json({ error: 'Only the payment admin can send payment advice mails' }, 403);
     const body = await req.json();
     if (body.action === 'status') return json({ ready: !!PASS, from: FROM });
