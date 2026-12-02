@@ -1749,7 +1749,11 @@ document.addEventListener('keydown', ev => { const t = ev.target; if (!t.classLi
 /* ---------- companies on our documents ---------- */
 const COINFO = {
   Excoso:{name:'BRANDITUDE CORPORATE PRIVATE LIMITED', lines:['Plot No.1,2,3,4, First Floor', 'Sree Mahalakshmi Nagar', 'Noombal, Chennai - 600077'], mob:'9994699776', gstin:'33AAHCB4086D1ZX', state:'Tamil Nadu', code:'33', cin:'U74999TN2017PTC118273', email:'sales@branditude.in', pan:'AAHCB4086D'},
-  Expert:{name:'EXPERT CORPORATE SOLUTIONS', lines:['Plot No 1, 2, 3 & 4', 'Sree Mahalakshmi Nagar', 'Noombal, Chennai - 600077'], mob:'', gstin:'33AAEFE2799Q1ZS', state:'Tamil Nadu', code:'33', cin:'', email:'sales@expertcorporatesolutions.com', pan:'AAEFE2799Q'}
+  Expert:{name:'EXPERT CORPORATE SOLUTIONS', lines:['Plot No 1, 2, 3 & 4', 'Sree Mahalakshmi Nagar', 'Noombal, Chennai - 600077'], mob:'', gstin:'33AAEFE2799Q1ZS', state:'Tamil Nadu', code:'33', cin:'', email:'sales@expertcorporatesolutions.com', pan:'AAEFE2799Q',
+    // printed on the Sales Invoice, as in the Tally invoice (Santhosh, 02-12-2026)
+    bank:[['Bank Name', 'UNION BANK OF INDIA (Cash Credit)'], ['A/c No.', '533105080000018'], ['Branch & IFS Code', 'Vadapalani & UBIN0553310']],
+    decl:'CERTFIED THAT THE ABOE PARTICULARS ARE TRUE AND CORRECT AND THE AMOUNT INDICATED REPRESENTS THE PRICE ACTUALLY CHARGED AND THAT THERE IS NO ADDITIONAL CONSIDERATION DIRECTLY OR INDIRECTLY FROM THE BUYER.',
+    tnc:'TERMS & CONDITIONS : PRODUCTS WHICH ARE BURNT,PHYSICALLY DAMAGED AND TRACK CUT TIMES WILL NOT COME UNDER WARRANTY NO REPLACEMENT WOULD BE GIVEN FOR SUCH PRODUCTS ALL PRODUCTS WILL CARRY DIRECT COMPANY WARRANTY AS PER THEIR STANDARD INDUSTRIAL WARRANTY NORMS'}
 };
 const dcKind = d => d.kind || 'rdc';   // older challans were all returnable samples
 const DCT = {dc:'Delivery Challan', rdc:'Returnable Delivery Challan'};
@@ -1873,12 +1877,14 @@ function docHTML(M){
   .row{padding:3px 6px;border-top:1px solid #000}.aw{display:flex;justify-content:space-between}.aw i{font-size:10.5px}
   .hs{width:100%;border-collapse:collapse;border-top:1px solid #000}.hs th{font-weight:400;font-size:10.5px}.hs th,.hs td{border-right:1px solid #000;border-bottom:1px solid #000;padding:1px 5px}.hs tr>*:last-child{border-right:0}.hs tr.b td{font-weight:700;border-bottom:0}
   .ft{display:flex;border-top:1px solid #000}.ft>div{width:50%;padding:3px 6px}.ft>div:first-child{border-right:1px solid #000}.sig{text-align:right;display:flex;flex-direction:column;justify-content:space-between;min-height:62px}
-  .pan{padding:10px 6px 3px;border-top:1px solid #000}.cg{text-align:center;font-size:10.5px;margin-top:5px}
+  .pan{padding:10px 6px 3px;border-top:1px solid #000}
+  .ein{display:flex;justify-content:space-between;align-items:flex-end;padding-bottom:6px}.eil{flex:1;min-width:0}.eil .et{display:block;text-align:center;font-size:15px;margin:0 0 30px 130px}.eil table{border-collapse:collapse}.eil td{padding:0 4px 0 0;vertical-align:top;font-size:10.5px}.eil td b{word-break:break-all}
+  .eir{text-align:center;width:130px;flex:0 0 130px}.eir b{font-size:12px}.qr{width:120px;height:120px;margin:3px auto 0}.qr svg{width:100%;height:100%}.cg{text-align:center;font-size:10.5px;margin-top:5px}
   @media screen{body{background:#e9e9e9}.wrap{background:#fff;width:210mm;margin:12px auto;padding:9mm;box-shadow:0 2px 12px rgba(0,0,0,.2)}.pbar{text-align:center;margin:12px}.pbar button{font:14px Arial;padding:8px 24px;cursor:pointer}}
   @media print{.pbar{display:none}}</style></head><body>
   <div class="pbar"><button onclick="window.print()">Print</button></div>
   <div class="wrap"><div class="page">
-   <div class="ttl"><b>${esc(M.title)}</b>${M.copy ? `<i>(${esc(M.copy)})</i>` : ''}</div>
+   ${M.einv ? `<div class="ein"><div class="eil"><b class="et">${esc(M.title)}</b><table><tr><td>IRN</td><td>:</td><td><b>${esc(M.einv.irn)}</b></td></tr><tr><td>Ack No.</td><td>:</td><td><b>${esc(M.einv.ackNo)}</b></td></tr><tr><td>Ack Date</td><td>:</td><td><b>${esc(M.einv.ackDate)}</b></td></tr></table></div><div class="eir"><b>e-Invoice</b>${M.qrSvg ? `<div class="qr">${M.qrSvg}</div>` : ''}</div></div>` : `<div class="ttl"><b>${esc(M.title)}</b>${M.copy ? `<i>(${esc(M.copy)})</i>` : ''}</div>`}
    <div class="doc">
     <div class="top"><div class="lft"><div class="blk co">${logo}<div><div class="pt">${esc(M.co.title)}</div>${M.co.lines.map(x => `<div>${esc(x)}</div>`).join('')}</div></div>${M.parties.map(p => blk(p.label, p)).join('')}</div>
      <div class="rgt"><table class="meta">${metaRows}</table><div class="tod"><div class="lab">${esc(M.todLabel || '')}</div><div class="mv">${esc(M.tod || '')}</div></div></div></div>
@@ -1889,9 +1895,9 @@ function docHTML(M){
     ${hsnTab}
     ${M.remarks ? `<div class="row"><span>Remarks :</span> ${esc(M.remarks)}</div>` : ''}
     <div class="pan">Company's PAN &nbsp;&nbsp;: &nbsp;<b>${esc(M.co.pan)}</b></div>
-    <div class="ft"><div>${M.leftHtml || esc(M.leftFoot || '')}</div><div class="sig"><b>for ${esc(M.co.title)}</b><span>Authorised Signatory</span></div></div>
+    <div class="ft"><div>${M.leftHtml || esc(M.leftFoot || '')}</div><div class="sig">${M.bankHtml || ''}<b>for ${esc(M.co.title)}</b><span>Authorised Signatory</span></div></div>
    </div>
-   <div class="cg">This is a Computer Generated Document</div>
+   ${M.foot ? M.foot.map(t => `<div class="cg">${esc(t)}</div>`).join('') : '<div class="cg">This is a Computer Generated Document</div>'}
   </div></div></body></html>`;
 }
 function docModel(m, d){
@@ -1914,6 +1920,21 @@ function docModel(m, d){
     const g = d.gstin || '', pty = {title:d.party, lines:[d.addr1, d.addr2, d.addr3, g ? 'GSTIN/UIN : ' + g : '', stName(g) ? 'State Name : ' + stName(g) : ''].filter(Boolean)};
     const T = {pi:['PURCHASE INVOICE', 'PI', 'Supplier (Bill from)', 'Consignee (Ship to)'], so:['SALES ORDER', 'SO', 'Buyer (Bill to)', 'Consignee (Ship to)'], si:['TAX INVOICE', 'SI', 'Buyer (Bill to)', 'Consignee (Ship to)'], cn:['CREDIT NOTE', 'CN', 'Party', 'Party'], dn:['DEBIT NOTE', 'DN', 'Party', 'Party']}[m];
     const parties = m === 'pi' ? [us(T[3]), {label:T[2], ...pty}] : m === 'cn' || m === 'dn' ? [{label:T[2], ...pty}] : [{label:T[3], ...pty}, {label:T[2], ...pty}];
+    if (m === 'si'){
+      const X = d.xi || {}, sh = X.ship, stLine = st => st ? `State Name : ${st}${Object.keys(STCODE).find(c => STCODE[c] === st) ? ', Code : ' + Object.keys(STCODE).find(c => STCODE[c] === st) : ''}` : '';
+      const bill = {label:'Buyer (Bill to)', title:d.party, lines:[d.addr1, d.addr2, d.addr3, g ? 'GSTIN/UIN : ' + g : '', stName(g) ? 'State Name : ' + stName(g) : stLine(X.state)].filter(Boolean)};
+      const ship = sh && sh.name ? {label:'Consignee (Ship to)', title:sh.name, lines:[...(sh.lines || []), sh.gstin ? 'GSTIN/UIN : ' + sh.gstin : '', stName(sh.gstin) ? 'State Name : ' + stName(sh.gstin) : stLine(sh.state)].filter(Boolean)} : {...bill, label:'Consignee (Ship to)'};
+      const cb = X.from && X.from.length ? {...coBlock, lines:[...X.from, 'GSTIN/UIN: ' + co.gstin, `State Name : ${co.state}, Code : ${co.code}`, co.email ? 'E-Mail : ' + co.email : ''].filter(Boolean)} : coBlock;
+      const bank = co.bank ? `<div style="text-align:left;margin-bottom:6px">Company's Bank Details${co.bank.map(([k, v]) => `<div style="display:flex"><span style="width:112px">${esc(k)}</span>: <b>&nbsp;${esc(v)}</b></div>`).join('')}</div>` : '';
+      return {kind:m, title:'Tax Invoice', tag:'SI', no:d.no, co:cb, parties:[ship, bill], inter:isInter(g), inputTax:false, hsnSummary:true,
+        einv:X.irn ? {irn:X.irn, ackNo:X.ackNo || '', ackDate:X.ackDate ? fd(X.ackDate) : '', qr:X.qr || ''} : null,
+        meta:[['Invoice No.', d.no, 'Dated', fd(d.date)], ['e-Way Bill No.', X.ewb || '', 'Mode/Terms of Payment', X.terms || ''], ['Delivery Note', X.delNote || '', 'Delivery Note Date', X.delNoteDate ? fd(X.delNoteDate) : ''],
+          ['Reference No. & Date.', (X.refNo || d.ref || '') + (X.refNo && X.refDate ? ' dt. ' + fd(X.refDate) : ''), 'Other References', X.other || d.enq || ''], ["Buyer's Order No.", X.orderNo || '', 'Dated', X.orderDate ? fd(X.orderDate) : ''],
+          ['Dispatch Doc No.', X.dispDoc || '', 'Dispatched through', X.dispatch || ''], ['Destination', X.dest || '', '', '']],
+        todLabel:'Terms of Delivery', tod:X.tod || '', remarks:d.remarks || '', other:{label:d.otherLabel || 'Other amount', amt:+d.other || 0},
+        lines:(d.lines || []).map(l => ({name:l.name || '', hsn:l.hsn || '', gst:+l.gst || 0, qty:+l.qty || 0, unit:String(l.unit || 'nos').toLowerCase(), rate:+l.rate || 0, amt:+l.value || r2((+l.qty || 0) * (+l.rate || 0))})),
+        leftHtml:co.decl ? `<u>Declaration</u><div style="margin-top:6px">${esc(co.decl)}</div>${co.tnc ? `<div style="font-size:9.5px;margin-top:4px">${esc(co.tnc)}</div>` : ''}` : '', bankHtml:bank, foot:['SUBJECT TO TAMILNADU JURISDICTION', 'This is a Computer Generated Invoice']};
+    }
     return {kind:m, title:T[0], tag:T[1], no:d.no, co:coBlock, parties, inter:isInter(g), inputTax:m === 'pi' || m === 'dn', hsnSummary:m !== 'so',
       meta:[['Voucher No.', d.no, 'Dated', fd(d.date)], [AVK[m].ref, d.ref || '', 'Other References', d.enq || '']],
       todLabel:'Remarks', tod:d.remarks || '', other:{label:d.otherLabel || 'Other amount', amt:+d.other || 0},
@@ -1941,10 +1962,12 @@ function docModel(m, d){
     meta:[[rdc ? 'Returnable DC No.' : 'Delivery Note No.', d.no, 'Dated', fd(d.date)], ['Executive', ex, 'Mode/Terms of Payment', d.terms || ''], ['Reference No. & Date.', d.refNo || '', 'Other References', d.otherRef || (mg ? 'Manager: ' + mg : '')], ["Buyer's Order No.", d.orderNo || '', 'Dated', d.orderDate ? fd(d.orderDate) : ''], ['Dispatch Doc No.', d.dispDoc || '', '', ''], ['Dispatched through', d.dispatch || '', 'Destination', d.dest || '']],
     todLabel:'Terms of Delivery', tod:d.tod || (rdc ? 'Returnable samples - not for sale. To be returned in good condition.' : ''), lines, remarks:d.remarks || '', leftFoot:'Recd. in Good Condition'};
 }
-function printDoc(m, id){
+async function printDoc(m, id){
   const d = D[AVK[m] ? AVK[m].col : MATCOL[m]].get(id); if (!d) return;
   const w = window.open('', '_blank'); if (!w){ toast('Allow pop-ups for this site to print.'); return; }
-  w.document.open(); w.document.write(docHTML(docModel(m, d))); w.document.close(); w.focus(); setTimeout(() => { try { w.print(); } catch(e){} }, 400);
+  const M = docModel(m, d);
+  if (M.einv && M.einv.qr){ try { await loadQR(); const q = window.qrcode(0, 'L'); q.addData(M.einv.qr); q.make(); M.qrSvg = q.createSvgTag({cellSize:2, margin:0, scalable:true}); } catch(e){ toast(e.message || 'Could not make the QR code.'); } }
+  w.document.open(); w.document.write(docHTML(M)); w.document.close(); w.focus(); setTimeout(() => { try { w.print(); } catch(e){} }, 400);
 }
 // Physical Stock: register stock we already have (opening / counted stock); it adds to the closing stock like a GRN
 function psFormHTML(){
@@ -2430,7 +2453,18 @@ function tallyXml(text, kind){
       const oth = leds.filter(l => l !== pl && !/gst|cgst|sgst|igst|tax|round/i.test(one(l, 'LEDGERNAME'))), base = oth.reduce((a, l) => a + num(one(l, 'AMOUNT')), 0);
       if (base) lines.push({name:oth.map(l => one(l, 'LEDGERNAME')).join(', '), qty:0, unit:'', rate:0, amount:r2(base), gst:Math.round(tax / base * 100) || 0, hsn:''});
     }
-    out.push({fromXml:true, bills, vtype:type, vno:one(v, 'VOUCHERNUMBER'), ref_no:one(v, 'REFERENCE'), ref_date:ymd(one(v, 'REFERENCEDATE')), po_no:one(v, 'VOUCHERNUMBER', 'REFERENCE'), po_date:ymd(one(v, 'DATE')), supplier_name:party, supplier_gstin:one(v, 'PARTYGSTIN', 'GSTREGISTRATIONNUMBER'),
+    // e-invoice (IRN, Ack No / Date, signed QR, e-Way Bill) and the other Tally print details (Santhosh, 02-12-2026)
+    const deep = (el, tag) => { const c = el.getElementsByTagName(tag)[0]; return c ? c.textContent.trim() : ''; };
+    const lst = tag => [...v.getElementsByTagName(tag + '.LIST')].filter(a => a.parentElement === v).flatMap(a => kids(a, tag).map(x => x.textContent.trim())).filter(Boolean);
+    const ord = kids(v, 'INVOICEORDERLIST.LIST')[0], dln = kids(v, 'INVOICEDELNOTES.LIST')[0], ewbL = kids(v, 'EWAYBILLDETAILS.LIST')[0];
+    const shipName = one(v, 'BASICBUYERNAME', 'CONSIGNEEMAILINGNAME'), shipLines = lst('BASICBUYERADDRESS');
+    const xi = {irn:one(v, 'IRN'), ackNo:one(v, 'IRNACKNO'), ackDate:ymd(one(v, 'IRNACKDATE')), qr:one(v, 'IRNQRCODE'), ewb:ewbL ? (one(ewbL, 'BILLNUMBER') || deep(ewbL, 'BILLNUMBER')) : '', ewbDate:ewbL ? ymd(one(ewbL, 'BILLDATE')) : '',
+      terms:one(v, 'BASICDUEDATEOFPYMT'), refNo:one(v, 'REFERENCE'), refDate:ymd(one(v, 'REFERENCEDATE')), other:one(v, 'BASICORDERREF'), orderNo:ord ? one(ord, 'BASICPURCHASEORDERNO') : '', orderDate:ord ? ymd(one(ord, 'BASICORDERDATE')) : '',
+      delNote:dln ? one(dln, 'BASICSHIPDELIVERYNOTE') : '', delNoteDate:dln ? ymd(one(dln, 'BASICSHIPPINGDATE')) : '', dispDoc:one(v, 'BASICSHIPDOCUMENTNO'), dispatch:one(v, 'BASICSHIPPEDBY'), dest:one(v, 'BASICFINALDESTINATION'), tod:lst('BASICORDERTERMS').join('\n'),
+      state:one(v, 'STATENAME', 'PLACEOFSUPPLY'), from:lst('DISPATCHFROMADDRESS'),
+      ship:shipName ? {name:shipName, lines:shipLines, gstin:one(v, 'CONSIGNEEGSTIN'), state:one(v, 'CONSIGNEESTATENAME')} : null};
+    Object.keys(xi).forEach(k => { if (xi[k] === '' || xi[k] == null || (Array.isArray(xi[k]) && !xi[k].length)) delete xi[k]; });
+    out.push({fromXml:true, xi, bills, vtype:type, vno:one(v, 'VOUCHERNUMBER'), ref_no:one(v, 'REFERENCE'), ref_date:ymd(one(v, 'REFERENCEDATE')), po_no:one(v, 'VOUCHERNUMBER', 'REFERENCE'), po_date:ymd(one(v, 'DATE')), supplier_name:party, supplier_gstin:one(v, 'PARTYGSTIN', 'GSTREGISTRATIONNUMBER'),
       supplier_addr1:addr[0] || '', supplier_addr2:addr[1] || '', supplier_addr3:addr.slice(2).join(', ') + (one(v, 'PARTYPINCODE') && !addr.join(' ').includes(one(v, 'PARTYPINCODE')) ? ' ' + one(v, 'PARTYPINCODE') : ''),
       enq:(String(ref).match(/\d{3,6}(?:-[A-Za-z]{1,3})?/) || [''])[0], notes:one(v, 'NARRATION'), total:partyAmt || r2(taxable + tax), lines});
   });
@@ -2548,13 +2582,14 @@ async function avXmlFile(t){
   let L; try { L = tallyXml(await xmlText(file), m); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
   if (!L.length){ toast(`No ${K.one} found in this XML.${L.types && L.types.length ? ' Voucher types in the file: ' + L.types.join(', ') + '.' : ''} In Tally open the voucher, press Alt+E, pick XML (Data Interchange).`); return; }
   if (L[0].co && L[0].co !== curCo()){ F.co = L[0].co; try { localStorage.setItem('eo_co', F.co); } catch(e){} }
-  let n = 0, skip = 0, nSup = 0, nIt = 0; const bad = [], made = new Map();
+  let n = 0, skip = 0, nSup = 0, nIt = 0, nXi = 0; const bad = [], made = new Map();
   F['avRes_' + m] = {bad:0, msg:`Importing ${L.length} ${K.one.toLowerCase()}${L.length === 1 ? '' : 's'} from ${file.name}… keep this page open.`}; ACT.nav({dataset:{k:K.regK, keep:1}}); forceRender = true; render();
   // Purchase Invoice: a supplier not in the Supplier List is created (name, GST number, address). Products, HSN, GST %,
   // qty and value stay only inside the voucher: no stock items are created and stock does not change.
   if (m === 'pi' && SB){ try { const r = await Store.sb.from('pr_suppliers').select('id,name,gstin,addr1,addr2,addr3,state,pincode,mobile,email,exec_id,exec_name,mgr_id,mgr_name,team'); if (!r.error) SUPL = r.data || []; } catch(e){} }
   for (const x of L){
-    if (avDup(m, x.po_no, null, null, x.po_date, x.supplier_name)){ skip++; continue; }
+    const old = avDup(m, x.po_no, null, null, x.po_date, x.supplier_name);
+    if (old){ if (x.xi && Object.keys(x.xi).length && JSON.stringify(old.xi || {}) !== JSON.stringify(x.xi)){ try { await Store.set(AVK[m].col, old.id, {...old, xi:x.xi}); nXi++; } catch(e){} } else skip++; continue; }
     if (m === 'pi'){
       let g = String(x.supplier_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); if (OUR_GSTS.includes(g) || !/^\d{2}[A-Z0-9]{13}$/.test(g)) g = '';
       const sd = {supName:String(x.supplier_name || '').replace(/\s+/g, ' ').trim(), supGst:g, supAddr:{addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || ''}};
@@ -2562,11 +2597,11 @@ async function avXmlFile(t){
       if (sm) x.supplier_name = sm.name;
       else if (sd.supName && Array.isArray(SUPL)){ try { await poSupplier(sd, 'Purchase Invoice'); x.supplier_name = sd.supName; nSup++; } catch(e){ if (!/already in the (supplier )?list/i.test(e.message || '')) bad.push(x.po_no + ': supplier ' + sd.supName + ' not created (' + (e.message || e) + ')'); } }
     }
-    const doc = avClean(m, {co:curCo(), no:x.po_no, date:x.po_date || TODAY, party:x.supplier_name, gstin:x.supplier_gstin || '', addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || '', ref:(m === 'cn' || m === 'dn') ? ((x.bills || []).find(b => b.type === 'agst') || {}).ref || x.ref_no || '' : '', bills:x.bills || [], enq:x.enq || '', remarks:String(x.notes || '').trim().slice(0, 300), total:x.total || 0, ...xmlOther(x),
+    const doc = avClean(m, {co:curCo(), no:x.po_no, date:x.po_date || TODAY, party:x.supplier_name, gstin:x.supplier_gstin || '', addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || '', ref:(m === 'cn' || m === 'dn') ? ((x.bills || []).find(b => b.type === 'agst') || {}).ref || x.ref_no || '' : '', bills:x.bills || [], enq:x.enq || '', remarks:String(x.notes || '').trim().slice(0, 300), total:x.total || 0, ...xmlOther(x), ...(x.xi && Object.keys(x.xi).length ? {xi:x.xi} : {}),
       lines:x.lines.map(l => ({name:l.name, item:l.item || undefined, hsn:l.hsn, qty:l.qty, unit:l.unit, rate:l.rate, value:l.amount, gst:l.gst})), src:'tally_xml'});
     try { await avStore(m, doc); n++; } catch(e){ bad.push(x.po_no + ': ' + (e.message || e)); }
   }
-  F['avRes_' + m] = {bad:bad.length, msg:`Saved ${n} of ${L.length} ${K.one.toLowerCase()}${L.length === 1 ? '' : 's'} from ${file.name} in ${COS[curCo()].name}${skip ? ` · ${skip} already in the register (skipped)` : ''}${m === 'pi' ? ` · new suppliers created: ${nSup}` : ''}${bad.length ? ' · Problems: ' + bad.join(' · ') : ''}.`};
+  F['avRes_' + m] = {bad:bad.length, msg:`Saved ${n} of ${L.length} ${K.one.toLowerCase()}${L.length === 1 ? '' : 's'} from ${file.name} in ${COS[curCo()].name}${skip ? ` · ${skip} already in the register (skipped)` : ''}${nXi ? ` · ${nXi} already in the register: e-invoice / print details added` : ''}${m === 'pi' ? ` · new suppliers created: ${nSup}` : ''}${bad.length ? ' · Problems: ' + bad.join(' · ') : ''}.`};
   if (m === 'pi' && nSup) await logAct('Inventory', `Purchase Invoice XML import: ${n} saved, ${nSup} suppliers created`);
   F.avView = {}; ACT.nav({dataset:{k:K.regK, keep:1}}); forceRender = true; render();
 }
