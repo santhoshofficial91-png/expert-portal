@@ -239,6 +239,7 @@ tbody tr[data-act]:hover{background:var(--info-bg)}
 .tw tr.editing{background:#f4f2ff}.ie{height:30px;font:inherit;font-size:12.5px;border:1.5px solid #8b8fd8;border-radius:6px;padding:0 6px;background:var(--surface);color:var(--ink);max-width:100%}
 .btn.sv{background:linear-gradient(135deg,#12a594,#0e8a7d);color:#fff;border:0;font-weight:700}
 
+.tw tr.rshort td{background:#fff4d6}.tw tr.rshort td:first-child{box-shadow:inset 4px 0 0 #f59e0b}.rcs{font-size:11px;color:#92400e;font-weight:600;white-space:normal;max-width:220px;margin-left:auto}
 .tw tr.miss td{background:#fde8ea}.tw tr.miss:hover td{background:#fbd9dd}.tw tr.miss td:first-child{box-shadow:inset 4px 0 0 #e5484d}
 .tw tr.editing td{background:#f4f2ff}.mm{color:#c0262d;font-weight:700}
 .mcard{border:1.5px solid #f4b3b8;background:linear-gradient(135deg,#fff5f6,#ffe9ec);margin-bottom:14px}.mcard h2{color:#a31d25;margin:0 0 4px}
@@ -2827,8 +2828,35 @@ async function acXmlFile(inp){
   try { if (docs.length) await Store.setMany(K.col, docs); } catch(e){ F['acRes_' + t] = {bad:1, msg:'Could not save: ' + e.message}; forceRender = true; render(); return; }
   F['acRes_' + t] = {bad:unk.size ? 1 : 0, msg:`Saved ${docs.length} of ${L.length} ${K.one.toLowerCase()}s from ${file.name} in ${COS[co].name}${skip ? ` · ${skip} already saved (skipped)` : ''}.${unk.size ? ` ${unk.size} ledger${unk.size === 1 ? ' is' : 's are'} not in the Ledgers list yet (import the Tally ledgers again): ${[...unk].slice(0, 15).join(', ')}${unk.size > 15 ? ' …' : ''}` : ''}`};
   await logAct('Accounts', `Tally XML import (${K.one}): ${docs.length} saved in ${COS[co].name}`);
+  if (t === 'rcpt'){ try { const m = await rcptMatch(); F['acRes_' + t].msg += ` Outstanding: ${m.paid} invoice${m.paid === 1 ? '' : 's'} moved to Collection${m.short ? ` · ${m.short} received more than 2% short (highlighted in Outstanding)` : ''}.`; if (m.paid || m.short) await logAct('Outstanding', `Receipts matched: ${m.paid} moved to Collection, ${m.short} short by more than 2%`); } catch(e){ F['acRes_' + t].msg += ' Could not match with Outstanding: ' + (e.message || e); } }
   forceRender = true; render();
 }
+/* ---------- Receipts (Tally import) → Outstanding (Santhosh, 02-12-2026) ----------
+   Every Agst Ref bill in the receipts is matched to the open Outstanding invoice with the same invoice number.
+   Received ≥ 98% of the pending amount (up to 2% short = TDS) → the invoice is marked Received (moves to Collection) on the receipt date.
+   More than 2% short → it stays in Outstanding, highlighted, with what was received and how much is short. */
+const RC_TOL = 0.02, refKey = r => String(r || '').toUpperCase().replace(/\s+/g, '');
+function rcptBills(){
+  const m = {};
+  [...D.mat_rcpt.values()].forEach(x => (x.lines || []).filter(l => !l.bank && l.side === 'cr').forEach(l => (l.bills || []).filter(b => b.type === 'agst' && b.ref && +b.amt).forEach(b => { (m[refKey(b.ref)] = m[refKey(b.ref)] || []).push({no:x.no, date:x.date, amt:+b.amt}); })));
+  return m;
+}
+async function rcptMatch(){
+  const M = rcptBills(); let paid = 0, short = 0; const jobs = [];
+  [...D.entries.values()].filter(e => e.status !== 'Paid' && e.ref && M[refKey(e.ref)]).forEach(e => {
+    const R = M[refKey(e.ref)], got = r2(R.reduce((a, b) => a + b.amt, 0)), amt = +e.amount || 0, diff = r2(amt - got), last = R.map(b => b.date).filter(Boolean).sort().pop() || TODAY;
+    const info = {nos:[...new Set(R.map(b => b.no))], got, diff, pct:amt ? r2(diff / amt * 100) : 0, date:last};
+    if (amt > 0 && diff <= r2(amt * RC_TOL) + 0.5){
+      paid++; jobs.push(async () => { await Store.set('entries', e.id, {...e, status:'Paid', paidOn:last, nextFu:'', promiseDate:'', rcpt:{...info, auto:true, at:nowISO()}, rcptShort:null});
+        await logEdit('Edit', e, [{f:'Status', from:sLbl(sKey(e.status)), to:`Received – receipt ${info.nos.join(', ')}${diff > 0.5 ? ` (₹${diff} less, ${info.pct}%)` : ''}`}]); });
+    } else if (got > 0){
+      short++; const o = e.rcptShort; if (!o || o.got !== got || o.nos.join() !== info.nos.join()) jobs.push(() => Store.set('entries', e.id, {...e, rcptShort:{...info, at:nowISO()}}));
+    }
+  });
+  for (const j of jobs) await j();
+  return {paid, short};
+}
+const rcShort = e => e.status !== 'Paid' && e.rcptShort && e.rcptShort.got > 0;
 const ACACT = {
   acLineAdd:() => { const A = F.acv; if (!A) return; A.d.lines.push({ledger:'', side:A.t === 'jv' ? 'dr' : ACK[A.t].lineSide, amt:'', bills:[]}); forceRender = true; render(); },
   acLineDel:t => { const A = F.acv; if (!A) return; A.d.lines.splice(+t.dataset.l, 1); if (!A.d.lines.length) A.d.lines.push({ledger:'', side:A.t === 'jv' ? 'dr' : ACK[A.t].lineSide, amt:'', bills:[]}); forceRender = true; render(); },
@@ -3273,7 +3301,7 @@ const COLS = {
   date:{h:'Date', s:e=>e.date||'', c:e=>S.editRow === e.id && isTop() ? `<input class="ie" type="date" data-ie="date" value="${e.date || ''}" aria-label="Date">` : fmtD(e.date)},
   ref:{h:'Ref No', s:e=>e.ref||'', c:e=>S.editRow === e.id && isTop() ? `<input class="ie" data-ie="ref" value="${esc(e.ref || '')}" aria-label="Ref No" style="width:130px">` : e.ref ? `<span class="mono">${esc(e.ref)}</span>` : '<span class="mut">—</span>'},
   party:{h:'Party Name', s:e=>e.party.toLowerCase(), c:e=>S.editRow === e.id && isTop() ? `<input class="ie" data-ie="party" value="${esc(e.party)}" aria-label="Party Name" style="width:210px">` : esc(e.party) + (issuesOf(e).length ? ` <span class="flag" data-tip="${esc(issuesOf(e).join('; '))}">⚠</span>` : '')},
-  amount:{h:'Pending Amount', r:1, s:e=>e.amount, c:e=>S.editRow === e.id && isTop() ? `<input class="ie" type="number" step="0.01" data-ie="amount" value="${e.amount}" aria-label="Pending Amount" style="width:110px;text-align:right">` : `<span class="num">${money(e.amount)}</span>`},
+  amount:{h:'Pending Amount', r:1, s:e=>e.amount, c:e=>S.editRow === e.id && isTop() ? `<input class="ie" type="number" step="0.01" data-ie="amount" value="${e.amount}" aria-label="Pending Amount" style="width:110px;text-align:right">` : `<span class="num">${money(e.amount)}</span>${rcShort(e) ? `<div class="rcs">Receipt ${esc(e.rcptShort.nos.join(', '))}: ${money(e.rcptShort.got)} received · ${money(e.rcptShort.diff)} (${e.rcptShort.pct}%) short</div>` : ''}`},
   due:{h:'Due on', s:e=>e.due||'', c:e=>S.editRow === e.id ? `<input class="ie" type="date" data-ie="due" value="${e.due || ''}" aria-label="Due on">` : fmtD(e.due)},
   od:{h:'Overdue Days', r:1, s:e=>od(e) ?? -99999, c:e=>{ const o = od(e); if (e.status === 'Paid') return '<span class="mut">—</span>'; if (o == null) return '<span class="mut">no due date</span>'; return o >= 0 ? `<span class="pill ${o > 60 ? 'bad' : o > 0 ? 'warn' : 'info'} num">${o} d</span>` : `<span class="mut num">due in ${-o} d</span>`; }},
   status:{h:'Status', s:e=>sLbl(sKey(e.status)), c:e=>(F.sub === 'All' || !canStat()) ? `<span class="pill ${STATUS_CLS[sKey(e.status)] || ''}">${sLbl(sKey(e.status))}</span>` : `<select class="stsel st-${sKey(e.status) === 'Open' ? 'p' : sKey(e.status) === 'Paid' ? 'g' : 'w'}" data-chg="status" data-id="${e.id}" aria-label="Status for ${esc(e.party)}">${STAT3.map(([v, l]) => `<option value="${v}" ${sKey(e.status) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`},
@@ -3304,7 +3332,7 @@ function table(rows, keys, opts = {}){
   const cap = 400;
   const PG = 10, pages = Math.max(1, Math.ceil(sorted.length / PG)); if (opts.page){ F.page = Math.min(Math.max(1, F.page || 1), pages); }
   const shown = opts.page ? sorted.slice((F.page - 1) * PG, F.page * PG) : sorted.slice(0, cap);
-  const body = shown.map(e => `<tr class="${S.editRow === e.id ? 'editing' : ''}${missed(e) ? ' miss' : ''}">${keys.map(k => `<td class="${COLS[k].r ? 'r' : ''}${k === 'party' || k === 'remark' ? ' wrap' : ''}">${COLS[k].c(e)}</td>`).join('')}</tr>`).join('');
+  const body = shown.map(e => `<tr class="${S.editRow === e.id ? 'editing' : ''}${missed(e) ? ' miss' : ''}${rcShort(e) ? ' rshort' : ''}">${keys.map(k => `<td class="${COLS[k].r ? 'r' : ''}${k === 'party' || k === 'remark' ? ' wrap' : ''}">${COLS[k].c(e)}</td>`).join('')}</tr>`).join('');
   const total = sum(rows);
   const ai = keys.indexOf('amount');
   const foot = opts.foot === false ? '' : `<tfoot><tr>${keys.map((k,i) => k === (keys.includes('party') ? 'party' : keys[0]) ? `<td>${rows.length} invoice${rows.length === 1 ? '' : 's'}</td>` : (k === 'amount' ? `<td class="r num">${money(total)}</td>` : '<td></td>')).join('')}</tr></tfoot>`;
@@ -3479,6 +3507,7 @@ function viewOutstanding(){
   return `<div class="head"><div><h1>Outstanding</h1><p class="sub">All areas on one screen. Pick an area to filter the list.</p></div>
     <div class="bar" style="margin:0">${XB('exportOut')}<button class="btn" data-act="toggleAreas" aria-expanded="${!S.hideAreas}">${S.hideAreas ? 'Show areas' : 'Hide areas'}</button>${canInv() ? '<button class="btn pri" data-act="addEntry">+ Add invoice</button>' : ''}</div></div>
     ${isTop() && F.sub === 'All' && !F.c_sub && [...scoped()].some(missed) ? `<div class="note bad" style="margin-bottom:10px" role="alert">${scoped().filter(missed).length} invoice(s) missed their Expected Date. They are highlighted in red.</div>` : ''}
+    ${scoped().some(rcShort) ? `<div class="note" style="margin-bottom:10px;background:#fff4d6;border-color:#f59e0b" role="status">${scoped().filter(rcShort).length} invoice(s) got a payment more than 2% short of the pending amount. They are highlighted in orange; check them and set the status yourself.</div>` : ''}
     ${S.hideAreas ? '' : `<div class="areas">${tabs}</div>`}
     <div class="bar sfb" role="search" aria-label="Search the table">${SF.map(([k, h]) => DRS[k] ? drBtn(h, DRS[k][1], DRS[k][2]) : `<label class="sf"><span>${h}</span><input id="c_${k}" data-f="c_${k}" type="search" placeholder="Search" value="${esc(F['c_' + k] || '')}" autocomplete="off"></label>`).join('')}
       ${S.hideAreas ? `<label class="sf"><span>Area list</span><select data-f="sub" aria-label="Area"><option value="All">All areas</option>${subs.map(s => `<option ${F.sub === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>` : ''}
