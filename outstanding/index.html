@@ -1751,6 +1751,7 @@ const COINFO = {
   Excoso:{name:'BRANDITUDE CORPORATE PRIVATE LIMITED', lines:['Plot No.1,2,3,4, First Floor', 'Sree Mahalakshmi Nagar', 'Noombal, Chennai - 600077'], mob:'9994699776', gstin:'33AAHCB4086D1ZX', state:'Tamil Nadu', code:'33', cin:'U74999TN2017PTC118273', email:'sales@branditude.in', pan:'AAHCB4086D'},
   Expert:{name:'EXPERT CORPORATE SOLUTIONS', lines:['Plot No 1, 2, 3 & 4', 'Sree Mahalakshmi Nagar', 'Noombal, Chennai - 600077'], mob:'', gstin:'33AAEFE2799Q1ZS', state:'Tamil Nadu', code:'33', cin:'', email:'sales@expertcorporatesolutions.com', pan:'AAEFE2799Q',
     // printed on the Sales Invoice, as in the Tally invoice (Santhosh, 02-12-2026)
+    sign:'img/expert_sign.png', seal:'img/expert_seal.png',
     bank:[['Bank Name', 'UNION BANK OF INDIA (Cash Credit)'], ['A/c No.', '533105080000018'], ['Branch & IFS Code', 'Vadapalani & UBIN0553310']],
     decl:'CERTFIED THAT THE ABOE PARTICULARS ARE TRUE AND CORRECT AND THE AMOUNT INDICATED REPRESENTS THE PRICE ACTUALLY CHARGED AND THAT THERE IS NO ADDITIONAL CONSIDERATION DIRECTLY OR INDIRECTLY FROM THE BUYER.',
     tnc:'TERMS & CONDITIONS : PRODUCTS WHICH ARE BURNT,PHYSICALLY DAMAGED AND TRACK CUT TIMES WILL NOT COME UNDER WARRANTY NO REPLACEMENT WOULD BE GIVEN FOR SUCH PRODUCTS ALL PRODUCTS WILL CARRY DIRECT COMPANY WARRANTY AS PER THEIR STANDARD INDUSTRIAL WARRANTY NORMS'}
@@ -1878,6 +1879,7 @@ function docHTML(M){
   .hs{width:100%;border-collapse:collapse;border-top:1px solid #000}.hs th{font-weight:400;font-size:10.5px}.hs th,.hs td{border-right:1px solid #000;border-bottom:1px solid #000;padding:1px 5px}.hs tr>*:last-child{border-right:0}.hs tr.b td{font-weight:700;border-bottom:0}
   .ft{display:flex;border-top:1px solid #000}.ft>div{width:50%;padding:3px 6px}.ft>div:first-child{border-right:1px solid #000}.sig{text-align:right;display:flex;flex-direction:column;justify-content:space-between;min-height:62px}
   .pan{padding:10px 6px 3px;border-top:1px solid #000}
+  .sgn{position:relative;height:74px}.sgn .seal{position:absolute;right:118px;top:-6px;height:84px}.sgn .sgi{position:absolute;right:28px;top:2px;height:68px}
   .ein{display:flex;justify-content:space-between;align-items:flex-end;padding-bottom:6px}.eil{flex:1;min-width:0}.eil .et{display:block;text-align:center;font-size:15px;margin:0 0 30px 130px}.eil table{border-collapse:collapse}.eil td{padding:0 4px 0 0;vertical-align:top;font-size:10.5px}.eil td b{word-break:break-all}
   .eir{text-align:center;width:130px;flex:0 0 130px}.eir b{font-size:12px}.qr{width:120px;height:120px;margin:3px auto 0}.qr svg{width:100%;height:100%}.cg{text-align:center;font-size:10.5px;margin-top:5px}
   @media screen{body{background:#e9e9e9}.wrap{background:#fff;width:210mm;margin:12px auto;padding:9mm;box-shadow:0 2px 12px rgba(0,0,0,.2)}.pbar{text-align:center;margin:12px}.pbar button{font:14px Arial;padding:8px 24px;cursor:pointer}}
@@ -1895,7 +1897,7 @@ function docHTML(M){
     ${hsnTab}
     ${M.remarks ? `<div class="row"><span>Remarks :</span> ${esc(M.remarks)}</div>` : ''}
     <div class="pan">Company's PAN &nbsp;&nbsp;: &nbsp;<b>${esc(M.co.pan)}</b></div>
-    <div class="ft"><div>${M.leftHtml || esc(M.leftFoot || '')}</div><div class="sig">${M.bankHtml || ''}<b>for ${esc(M.co.title)}</b><span>Authorised Signatory</span></div></div>
+    <div class="ft"><div>${M.leftHtml || esc(M.leftFoot || '')}</div><div class="sig">${M.bankHtml || ''}<b>for ${esc(M.co.title)}</b>${M.sign || M.seal ? `<div class="sgn">${M.seal ? `<img class="seal" src="${M.seal}" alt="">` : ''}${M.sign ? `<img class="sgi" src="${M.sign}" alt="">` : ''}</div>` : ''}<span>Authorised Signatory</span></div></div>
    </div>
    ${M.foot ? M.foot.map(t => `<div class="cg">${esc(t)}</div>`).join('') : '<div class="cg">This is a Computer Generated Document</div>'}
   </div></div></body></html>`;
@@ -1933,7 +1935,7 @@ function docModel(m, d){
           ['Dispatch Doc No.', X.dispDoc || '', 'Dispatched through', X.dispatch || ''], ['Destination', X.dest || '', '', '']],
         todLabel:'Terms of Delivery', tod:X.tod || '', remarks:d.remarks || '', other:{label:d.otherLabel || 'Other amount', amt:+d.other || 0},
         lines:(d.lines || []).map(l => ({name:l.name || '', hsn:l.hsn || '', gst:+l.gst || 0, qty:+l.qty || 0, unit:String(l.unit || 'nos').toLowerCase(), rate:+l.rate || 0, amt:+l.value || r2((+l.qty || 0) * (+l.rate || 0))})),
-        leftHtml:co.decl ? `<u>Declaration</u><div style="margin-top:6px">${esc(co.decl)}</div>${co.tnc ? `<div style="font-size:9.5px;margin-top:4px">${esc(co.tnc)}</div>` : ''}` : '', bankHtml:bank, foot:['SUBJECT TO TAMILNADU JURISDICTION', 'This is a Computer Generated Invoice']};
+        leftHtml:co.decl ? `<u>Declaration</u><div style="margin-top:6px">${esc(co.decl)}</div>${co.tnc ? `<div style="font-size:9.5px;margin-top:4px">${esc(co.tnc)}</div>` : ''}` : '', bankHtml:bank, sign:co.sign ? new URL(co.sign, location.href).href : '', seal:co.seal ? new URL(co.seal, location.href).href : '', foot:['SUBJECT TO TAMILNADU JURISDICTION', 'This is a Computer Generated Invoice']};
     }
     return {kind:m, title:T[0], tag:T[1], no:d.no, co:coBlock, parties, inter:isInter(g), inputTax:m === 'pi' || m === 'dn', hsnSummary:m !== 'so',
       meta:[['Voucher No.', d.no, 'Dated', fd(d.date)], [AVK[m].ref, d.ref || '', 'Other References', d.enq || '']],
@@ -1967,7 +1969,10 @@ async function printDoc(m, id){
   const w = window.open('', '_blank'); if (!w){ toast('Allow pop-ups for this site to print.'); return; }
   const M = docModel(m, d);
   if (M.einv && M.einv.qr){ try { await loadQR(); const q = window.qrcode(0, 'L'); q.addData(M.einv.qr); q.make(); M.qrSvg = q.createSvgTag({cellSize:2, margin:0, scalable:true}); } catch(e){ toast(e.message || 'Could not make the QR code.'); } }
-  w.document.open(); w.document.write(docHTML(M)); w.document.close(); w.focus(); setTimeout(() => { try { w.print(); } catch(e){} }, 400);
+  w.document.open(); w.document.write(docHTML(M)); w.document.close(); w.focus();
+  // wait for the seal / signature pictures before the print dialog opens
+  const imgs = [...w.document.images].filter(i => !i.complete); await Promise.race([Promise.all(imgs.map(i => new Promise(ok => { i.onload = i.onerror = ok; }))), new Promise(ok => setTimeout(ok, 4000))]);
+  setTimeout(() => { try { w.print(); } catch(e){} }, 300);
 }
 // Physical Stock: register stock we already have (opening / counted stock); it adds to the closing stock like a GRN
 function psFormHTML(){
