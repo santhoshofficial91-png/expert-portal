@@ -518,6 +518,7 @@ const Store = {
   },
   // many docs of one collection in batches (imports)
   async setMany(col, list){
+    list = [...new Map(list.map(o => [o.id, o])).values()];   // one row per id (the database refuses the same id twice in one batch)
     list.forEach(o => D[col].set(o.id, o)); schedule();
     if (this.sb){ for (let i = 0; i < list.length; i += 200){ const {error} = await this.sb.from('docs').upsert(list.slice(i, i + 200).map(o => ({col, id:o.id, data:o}))); if (error) throw new Error(error.message); } return; }
     (this.L[col] = this.L[col] || {}); list.forEach(o => this.L[col][o.id] = o); try { localStorage.setItem('cof_local_v1', JSON.stringify(this.L)); } catch(e){}
@@ -3095,8 +3096,13 @@ async function ledXmlFile(t){
   const fileCo = /branditude|excoso/i.test(R.co) ? 'B' : /expert/i.test(R.co) ? 'E' : '';
   if (fileCo && fileCo !== co){ toast(`This XML is from "${R.co}". Open the ${COS[fileCo].name} tab first, then import.`); return; }
   F.ledRes = {busy:true, msg:`Importing ${R.list.length} ledgers into ${cname}… keep this page open.`}; forceRender = true; render();
-  const now = new Date().toISOString(), docs = R.list.map(x => { const id = ledId(co, x.name), old = D.ledgers.get(id) || {};
-    return {...old, ...x, id, co, openDate:FY_START, by:me()?.id || '', at:now}; });
+  // two ledgers can give the same id (same name twice in the file, or names that differ only in spaces / dots / case, e.g.
+  // "ABC Pvt. Ltd" and "ABC Pvt Ltd"): the same name is kept once, a different name gets its own id (…_2, _3)
+  const seenId = new Map();
+  const now = new Date().toISOString(), docs = R.list.map(x => { let id = ledId(co, x.name);
+    if (seenId.has(id)){ if (seenId.get(id) === x.name) return null; let k = 2; while (seenId.has(id + '_' + k) && seenId.get(id + '_' + k) !== x.name) k++; if (seenId.get(id + '_' + k) === x.name) return null; id = id + '_' + k; }
+    seenId.set(id, x.name); const old = D.ledgers.get(id) || {};
+    return {...old, ...x, id, co, openDate:FY_START, by:me()?.id || '', at:now}; }).filter(Boolean);
   let nSup = 0, nCust = 0; const bad = [];
   try { await Store.setMany('ledgers', docs); } catch(e){ F.ledRes = {msg:'Could not save the ledgers: ' + e.message, bad:1}; forceRender = true; render(); return; }
   // suppliers: add the missing Sundry Creditors to the Supplier List (name, GST, address)
