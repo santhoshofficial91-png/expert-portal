@@ -3173,7 +3173,11 @@ const ACACT = {
 /* ---------- browser Back / Forward ----------
    Every screen change (menu item, opening a voucher, a ledger, a stock item, a month …) becomes a browser history entry,
    so Chrome's ← / → (and Alt+←, the mouse back button, Backspace outside a text box) move between screens like web pages. */
-const navKey = () => JSON.stringify({v:S.view, po:F.poView || '', av:F.avView || {}, si:F.stkI || '', ci:F.csI || '', sm:F.stkM ?? null, sy:F.stkY || '', li:F.ledI || '', ac:F.acView || {}, co:curCo()});
+// screen switches inside a page (ledger Outstanding, Monthly views, credit notes in the list, Ledger-wise / Invoice-wise, area tiles,
+// a month picked) are history entries too – Santhosh, 03-12-2026
+const NAVF = new Set(['ledOut', 'ledMon', 'avCnIn', 'avCnM', 'coMode', 'cosub']);
+const navX = () => { const o = {}; [...NAVF, ...Object.keys(F).filter(k => /^mon_/.test(k))].forEach(k => { if (F[k] != null && F[k] !== false && F[k] !== '') o[k] = F[k]; }); return o; };
+const navKey = () => JSON.stringify({x:navX(), v:S.view, po:F.poView || '', av:F.avView || {}, si:F.stkI || '', ci:F.csI || '', sm:F.stkM ?? null, sy:F.stkY || '', li:F.ledI || '', ac:F.acView || {}, co:curCo()});
 let navLast = null, navBusy = false;
 function navTrack(){
   if (navBusy || !me()) return;
@@ -3183,7 +3187,7 @@ function navTrack(){
   try {
     const y = $('#main') ? $('#main').scrollTop : 0;
     if (navLast == null) history.replaceState({eo:k}, '');
-    else { if (history.state && history.state.eo === navLast) history.replaceState({eo:navLast, y:navY}, ''); history.pushState({eo:k}, ''); }
+    else { if (history.state && history.state.eo === navLast) history.replaceState({eo:navLast, y:navY, pg:F.pgs || {}, page:F.page || 1}, ''); history.pushState({eo:k}, ''); }
   } catch(e){}
   navLast = k; navY = 0;
 }
@@ -3198,6 +3202,8 @@ function navApply(st){
     if (o.co && o.co !== curCo()){ F.co = o.co; try { localStorage.setItem('eo_co', o.co); } catch(e){} }
     if (o.v !== S.view) ACT.nav({dataset:{k:o.v, keep:1}});
     F.poView = o.po; F.avView = o.av || {}; F.stkI = o.si || null; F.csI = o.ci || null; F.stkM = o.sm; if (o.sy) F.stkY = o.sy; F.ledI = o.li || null; F.acView = o.ac || {};
+    [...NAVF, ...Object.keys(F).filter(k => /^mon_/.test(k))].forEach(k => { F[k] = (o.x || {})[k] ?? (typeof F[k] === 'string' ? '' : false); });
+    if (st.pg) F.pgs = st.pg; if (st.page) F.page = st.page;
     forceRender = true; render();
     const m = $('#main'); if (m) m.scrollTop = st.y || 0;
   } finally { navBusy = false; navLast = navKey(); }
@@ -3490,9 +3496,9 @@ const LEDACT = {
       return exportSheet('CUS_Outstanding_Ledgerwise_' + COS[curCo()].name, 'Ledger-wise', ['Area', 'Party Name', 'Debit', 'Credit'], [...G.values()].filter(g => Math.abs(g.bal) >= 0.01).sort((a, b) => String(a.area).localeCompare(String(b.area)) || String(a.party).localeCompare(String(b.party), undefined, {sensitivity:'base'})).map(g => [g.area, g.party, g.bal > 0 ? g.bal : '', g.bal < 0 ? -g.bal : ''])); } exportSheet('CUS_Outstanding_' + COS[curCo()].name, 'CUS Outstanding', ['Area', 'Date', 'Ref No', 'Party Name', 'Opening Amount', 'Pending Amount', 'Due on', 'Overdue Days'],
     [...R].filter(x => x.bal > 0).sort((a, b) => String(a.party).localeCompare(String(b.party)) || String(a.date).localeCompare(String(b.date))).map(x => [x.area, fmtD(x.date), x.ref, x.party, x.open, x.bal, x.due ? fmtD(x.due) : '', x.od || 0])); },
   monTog:t => { const k = 'mon_' + t.dataset.k; F[k] = !F[k]; forceRender = true; render(); },
-  monPick:t => { const ym = t.dataset.ym; F[t.dataset.fk] = ym + '-01'; F[t.dataset.tk] = monLast(ym); F['mon_' + t.dataset.k] = false; if (t.dataset.k === 'led') F.ledMon = false; F.page = 1; F.pgs = {}; forceRender = true; render(); },
+  monPick:t => { const ym = t.dataset.ym; NAVF.add(t.dataset.fk); NAVF.add(t.dataset.tk); F[t.dataset.fk] = ym + '-01'; F[t.dataset.tk] = monLast(ym); F['mon_' + t.dataset.k] = false; if (t.dataset.k === 'led') F.ledMon = false; F.page = 1; F.pgs = {}; forceRender = true; render(); },
   ledMonT:() => { F.ledMon = !F.ledMon; forceRender = true; render(); },
-  monAll:t => { F[t.dataset.fk] = ''; F[t.dataset.tk] = ''; F.page = 1; F.pgs = {}; forceRender = true; render(); },
+  monAll:t => { NAVF.add(t.dataset.fk); NAVF.add(t.dataset.tk); F[t.dataset.fk] = ''; F[t.dataset.tk] = ''; F.page = 1; F.pgs = {}; forceRender = true; render(); },
   allXGo:() => allXmlGo(),
   ledOutG:() => { F.ledOut = true; forceRender = true; render(); window.scrollTo(0, 0); },
   ledOutX:() => { F.ledOut = false; forceRender = true; render(); },
