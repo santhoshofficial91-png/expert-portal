@@ -2568,7 +2568,7 @@ function tallyXml(text, kind){
     const ref = one(v, 'BASICORDERREF', 'OTHERREFERENCES', 'REFERENCE');
     // bill-wise details of the party (Agst Ref / New Ref / Advance), e.g. the invoice a credit note is against
     const pl = leds.find(l => /^yes$/i.test(one(l, 'ISPARTYLEDGER')) || normName(one(l, 'LEDGERNAME')) === normName(party));
-    const bills = pl ? kids(pl, 'BILLALLOCATIONS.LIST').map(b => ({type:billType(one(b, 'BILLTYPE')), ref:one(b, 'NAME'), amt:num(one(b, 'AMOUNT')), ...(parseInt(one(b, 'BILLCREDITPERIOD')) ? {days:parseInt(one(b, 'BILLCREDITPERIOD'))} : {})})).filter(b => b.ref || b.type === 'adv') : [];
+    const plSg = pl ? String(one(pl, 'AMOUNT')).trim().startsWith('-') : false, bills = pl ? kids(pl, 'BILLALLOCATIONS.LIST').map(b => ({type:billType(one(b, 'BILLTYPE')), ref:one(b, 'NAME'), amt:num(one(b, 'AMOUNT')), ...(num(one(b, 'AMOUNT')) && String(one(b, 'AMOUNT')).trim().startsWith('-') !== plSg ? {neg:1} : {}), ...(parseInt(one(b, 'BILLCREDITPERIOD')) ? {days:parseInt(one(b, 'BILLCREDITPERIOD'))} : {})})).filter(b => b.ref || b.type === 'adv') : [];
     // credit / debit note in accounting mode (no stock items): one line from the other ledgers
     if (!lines.length && (kind === 'cn' || kind === 'dn')){
       const oth = leds.filter(l => l !== pl && !/gst|cgst|sgst|igst|tax|round/i.test(one(l, 'LEDGERNAME'))), base = oth.reduce((a, l) => a + num(one(l, 'AMOUNT')), 0);
@@ -2835,16 +2835,30 @@ const bankLeds = co => [...D.ledgers.values()].filter(x => x.co === co && x.kind
 const accLines = d => (d.lines || []).filter(l => l.ledger && +l.amt);
 // Dr / Cr entries of any voucher for one ledger (used by the ledger statement and the bill-wise balances)
 const VE_MEMO = {};
+/* bill-wise amounts can go both ways inside one voucher line (Santhosh, 03-12-2026 – Agni Steels): e.g. a payment of 480 Dr made of
+   995 Dr against advance 338 and 515 Cr against bill ECS/2146. The amounts were kept without their sign, so the 515 was added to the
+   bill instead of taken off. A bill with neg:1 (new imports) or – for vouchers imported before – the bills that make the total come
+   right when they are turned round, go the other way. Returns the bills with a signed amt (+ = the line's own side). */
+function sgBills(bills, tot){
+  const B = (bills || []).map(b => ({...b, amt:(b.neg ? -1 : 1) * Math.abs(+b.amt || 0)}));
+  if (B.length < 2 || B.some(b => b.neg)) return B;
+  const sum = B.reduce((a, b) => a + b.amt, 0), want = r2((sum - Math.abs(+tot || 0)) / 2);
+  if (!(+tot) || want < 0.5) return B;
+  const n = Math.min(B.length, 16); let best = -1, bestC = 99;
+  for (let m = 1; m < (1 << n); m++){ let t = 0, c = 0; for (let i = 0; i < n; i++) if (m & (1 << i)){ t += B[i].amt; c++; } if (Math.abs(t - want) < 0.5 && c < bestC){ best = m; bestC = c; } }
+  if (best > 0) for (let i = 0; i < n; i++) if (best & (1 << i)) B[i] = {...B[i], amt:-B[i].amt, neg:1};
+  return B;
+}
 function vchEntries(co){
   const sig = ['mat_pi', 'mat_dn', 'mat_si', 'mat_cn', 'mat_pay', 'mat_rcpt', 'mat_jv'].map(c => D[c].size).join(',') + '|' + Math.floor(Date.now() / 1500);
   if (VE_MEMO[co] && VE_MEMO[co].sig === sig) return VE_MEMO[co].out;
   const out = [];
   const inv = (m, sign, type) => [...D[AVK[m].col].values()].filter(x => coOf(x, AVK[m].col) === co).forEach(x => { const t = avTot(x).total;
     out.push({date:x.date, type, no:x.no, ref:x.ref || '', led:x.party, gst:String(x.gstin || '').toUpperCase(), dr:sign > 0 ? t : 0, cr:sign < 0 ? t : 0, m, id:x.id,
-      bills:(x.bills && x.bills.length) ? x.bills.map(b => ({...b, amt:b.amt || t})) : (m === 'cn' || m === 'dn') && x.ref ? [{type:'agst', ref:x.ref, amt:t}] : [{type:'new', ref:x.no, amt:t}]}); });
+      bills:(x.bills && x.bills.length) ? sgBills(x.bills.map(b => ({...b, amt:b.amt || t})), t) : (m === 'cn' || m === 'dn') && x.ref ? [{type:'agst', ref:x.ref, amt:t}] : [{type:'new', ref:x.no, amt:t}]}); });
   inv('pi', -1, 'Purchase'); inv('dn', 1, 'Debit Note'); inv('si', 1, 'Sales'); inv('cn', -1, 'Credit Note');
   Object.entries(ACK).forEach(([t, K]) => [...D[K.col].values()].filter(x => x.co === co).forEach(x => accLines(x).forEach(l =>
-    out.push({date:x.date, type:K.one, no:x.no, ref:x.narration || '', led:l.ledger, gst:'', dr:l.side === 'dr' ? +l.amt : 0, cr:l.side === 'cr' ? +l.amt : 0, a:t, id:x.id, bills:l.bills || []}))));
+    out.push({date:x.date, type:K.one, no:x.no, ref:x.narration || '', led:l.ledger, gst:'', dr:l.side === 'dr' ? +l.amt : 0, cr:l.side === 'cr' ? +l.amt : 0, a:t, id:x.id, bills:sgBills(l.bills, l.amt)}))));
   VE_MEMO[co] = {sig, out};
   return out;
 }
@@ -2977,7 +2991,7 @@ function viewAcReg0(t){
 }
 function viewAcOne(t, x){
   const K = ACK[t], L = x.lines || [], f = (k, v) => `<div><div class="mut" style="font-size:12px">${k}</div><b>${v || '—'}</b></div>`;
-  const rows = L.map(l => `<tr><td class="wrap"><b>${esc(l.ledger)}</b>${l.bank ? ' <span class="mut">(bank / cash)</span>' : ''}${(l.bills || []).map(b => `<div class="mut" style="font-size:12px">${BILLT[b.type] || 'On Account'} · ${esc(b.ref || '')} · ${inr(b.amt)}</div>`).join('')}</td><td class="r num">${l.side === 'dr' ? inr(l.amt) : ''}</td><td class="r num">${l.side === 'cr' ? inr(l.amt) : ''}</td></tr>`).join('');
+  const rows = L.map(l => `<tr><td class="wrap"><b>${esc(l.ledger)}</b>${l.bank ? ' <span class="mut">(bank / cash)</span>' : ''}${sgBills(l.bills, l.amt).map(b => `<div class="mut" style="font-size:12px">${BILLT[b.type] || 'On Account'} · ${esc(b.ref || '')} · ${inr(Math.abs(b.amt))} ${(l.side === 'dr') === (b.amt >= 0) ? 'Dr' : 'Cr'}</div>`).join('')}</td><td class="r num">${l.side === 'dr' ? inr(l.amt) : ''}</td><td class="r num">${l.side === 'cr' ? inr(l.amt) : ''}</td></tr>`).join('');
   const T = acTot(x);
   return `<div class="head"><div><h1 style="margin-top:8px">${esc(x.no)}</h1><p class="sub">${K.one} · ${COS[x.co].name} · ${fmtD(x.date)}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="acPrint" data-t="${t}" data-id="${esc(x.id)}">Print preview</button>${canAccEdit(t) ? `<button class="btn" data-act="acEdit" data-t="${t}" data-id="${esc(x.id)}">Edit</button>` : ''}${isAdm() ? `<button class="btn dng" data-act="acDel" data-t="${t}" data-id="${esc(x.id)}">Delete</button>` : ''}</div></div>
   <div class="card"><div class="igrid">${f(K.one + ' no', esc(x.no))}${f('Date', fmtD(x.date))}${t !== 'jv' ? f(K.bankLab.split(' (')[0], esc((L.find(l => l.bank) || {}).ledger || '')) : ''}${f('Amount', inr(x.total))}${f('Narration', esc(x.narration || ''))}</div></div>
@@ -2985,7 +2999,7 @@ function viewAcOne(t, x){
 }
 function acPrintHTML(t, x){
   const K = ACK[t], C = COINFO[COS[x.co].key] || {}, L = x.lines || [], T = acTot(x);
-  const rows = L.map(l => `<tr><td><b>${esc(l.ledger)}</b>${(l.bills || []).map(b => `<div class="sm">${BILLT[b.type] || 'On Account'} ${esc(b.ref || '')} &nbsp; ${pn(b.amt)} ${l.side === 'dr' ? 'Dr' : 'Cr'}</div>`).join('')}</td><td class="r">${l.side === 'dr' ? pn(l.amt) : ''}</td><td class="r">${l.side === 'cr' ? pn(l.amt) : ''}</td></tr>`).join('');
+  const rows = L.map(l => `<tr><td><b>${esc(l.ledger)}</b>${sgBills(l.bills, l.amt).map(b => `<div class="sm">${BILLT[b.type] || 'On Account'} ${esc(b.ref || '')} &nbsp; ${pn(Math.abs(b.amt))} ${(l.side === 'dr') === (b.amt >= 0) ? 'Dr' : 'Cr'}</div>`).join('')}</td><td class="r">${l.side === 'dr' ? pn(l.amt) : ''}</td><td class="r">${l.side === 'cr' ? pn(l.amt) : ''}</td></tr>`).join('');
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(K.pre + ' ' + x.no)}</title><style>@page{size:A4;margin:12mm}body{font:12px/1.4 Arial,Helvetica,sans-serif;color:#000;margin:0}
   .co{text-align:center;margin-bottom:6px}.co b{font-size:15px}.ttl{text-align:center;font-weight:700;font-size:14px;margin:8px 0;letter-spacing:.04em}.meta{display:flex;justify-content:space-between;margin-bottom:6px}
   table{width:100%;border-collapse:collapse}th,td{border:1px solid #000;padding:5px 7px;vertical-align:top}th{background:#f2f2f2}.r{text-align:right;white-space:nowrap}.sm{font-size:11px;padding-left:12px}.nar{margin-top:8px}.sig{margin-top:40px;display:flex;justify-content:space-between}
@@ -3012,7 +3026,7 @@ function tallyAccXml(text, t){
     if (!RE.test(type) || /note/i.test(type)) return;
     if (/^yes$/i.test(one(v, 'ISCANCELLED')) || /^yes$/i.test(one(v, 'ISOPTIONAL'))) return;
     const lines = [...kids(v, 'ALLLEDGERENTRIES.LIST'), ...kids(v, 'LEDGERENTRIES.LIST')].map(e => { const a = sn(one(e, 'AMOUNT'));   // Tally: Dr is −
-      return {ledger:one(e, 'LEDGERNAME'), side:a < 0 ? 'dr' : 'cr', amt:r2(Math.abs(a)), bills:kids(e, 'BILLALLOCATIONS.LIST').map(b => ({type:billType(one(b, 'BILLTYPE')), ref:one(b, 'NAME'), amt:r2(Math.abs(sn(one(b, 'AMOUNT')))), ...(parseInt(one(b, 'BILLCREDITPERIOD')) ? {days:parseInt(one(b, 'BILLCREDITPERIOD'))} : {})})).filter(b => b.amt)}; }).filter(l => l.ledger && l.amt);
+      return {ledger:one(e, 'LEDGERNAME'), side:a < 0 ? 'dr' : 'cr', amt:r2(Math.abs(a)), bills:kids(e, 'BILLALLOCATIONS.LIST').map(b => ({type:billType(one(b, 'BILLTYPE')), ref:one(b, 'NAME'), amt:r2(Math.abs(sn(one(b, 'AMOUNT')))), ...((sn(one(b, 'AMOUNT')) < 0) !== (a < 0) && sn(one(b, 'AMOUNT')) ? {neg:1} : {}), ...(parseInt(one(b, 'BILLCREDITPERIOD')) ? {days:parseInt(one(b, 'BILLCREDITPERIOD'))} : {})})).filter(b => b.amt)}; }).filter(l => l.ledger && l.amt);
     if (lines.length) out.push({no:one(v, 'VOUCHERNUMBER'), date:ymd(one(v, 'DATE')), narration:one(v, 'NARRATION'), lines});
   });
   const cur = [...doc.getElementsByTagName('SVCURRENTCOMPANY')].map(x => x.textContent).join(' ');
@@ -3373,8 +3387,13 @@ function ledPending(L, ents){
   (L.opBills || []).forEach(b => add(b.ref, b.date || FY_START, +b.amt || 0, 'new', b.days));
   if (!(L.opBills || []).length && +L.opening) add('Opening balance', L.openDate || FY_START, +L.opening, 'new', 0);
   else if ((L.opBills || []).length){ const d = r2((+L.opening || 0) - L.opBills.reduce((a, b) => a + (+b.amt || 0), 0)); if (Math.abs(d) >= 1) add('On account (opening)', L.openDate || FY_START, d, 'new', 0); }
-  (ents || entOf(L, vchEntries(L.co))).forEach(e => (e.bills || []).forEach(b => { if (b.type === 'acc') return; add(b.ref, e.date, (e.dr ? 1 : -1) * (+b.amt || 0), b.type, b.days); }));
-  return [...M.values()].filter(x => Math.abs(x.bal) >= 0.01).map(x => { const due = x.date ? addDays(x.date, x.days || 0) : ''; return {...x, due, od:due && due < TODAY ? Math.round((new Date(TODAY) - new Date(due)) / 864e5) : 0}; })
+  const E = ents || entOf(L, vchEntries(L.co));
+  E.forEach(e => (e.bills || []).forEach(b => { if (b.type === 'acc') return; add(b.ref, e.date, (e.dr ? 1 : -1) * (+b.amt || 0), b.type, b.days); }));
+  // what is not in any bill (vouchers without bill-wise details, "On Account" amounts) is shown as one On account line, as in Tally,
+  // so the total always equals the closing balance of the ledger statement – Santhosh, 03-12-2026
+  const left = r2((+L.opening || 0) + E.reduce((a, e) => a + (+e.dr || 0) - (+e.cr || 0), 0) - [...M.values()].reduce((a, x) => a + x.bal, 0));
+  if (Math.abs(left) >= 1){ M.set('__onacc', {ref:'On account', date:'', open:0, bal:left, days:0, acc:1}); }
+  return [...M.values()].filter(x => Math.abs(x.bal) >= 0.01).map(x => { const due = x.date && !x.acc && !/^On account/.test(x.ref) ? addDays(x.date, x.days || 0) : ''; return {...x, due, od:due && due < TODAY ? Math.round((new Date(TODAY) - new Date(due)) / 864e5) : 0}; })
     .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.ref).localeCompare(String(b.ref), undefined, {numeric:true}));
 }
 /* ---------- CUS Outstanding (trial, Admin only – Santhosh, 03-12-2026) ----------
