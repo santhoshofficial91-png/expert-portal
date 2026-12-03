@@ -505,7 +505,7 @@ function expPage(v){
 }
 /* Expense Paid Request: tick and Send mail – one mail per request from accounts@, To the requester, CC only their manager
    (no CC when the requester is a manager). Two confirmations first. Nothing goes automatically (Santhosh, 03-12-2026). */
-window.EXPMAIL_ON=false;   // switched on once the advice-mail service with the expense CC rule is deployed
+window.EXPMAIL_ON=true;   // advice-mail v27: expense CC = manager only
 async function expMailGo(L){var n=L.length,S1=n===1?'':'s';
  var ask=function(h,t,ok){return new Promise(function(res){var d=dlg('<h2>'+h+'</h2><p>'+t+'</p><div class="row"><button class="btn" type="submit">'+ok+'</button><button class="btn sec" type="button" id="emno">Cancel</button></div>');d.querySelector('#emno').onclick=function(){d.remove();res(false)};d.firstChild.onsubmit=function(e){e.preventDefault();d.remove();res(true)}})};
  if(!await ask('Send payment mail',n+' mail'+S1+' will go from accounts@, one per request, To the requester and CC their manager: '+esc(L.slice(0,8).map(function(r){return r[0]}).join(', ')+(n>8?' and '+(n-8)+' more':''))+'.','Next: confirm '+n+' mail'+S1))return;
