@@ -4719,6 +4719,9 @@ function timeline(e){
 function openDrawer(id){ S.drawer = id; $('#dr').dataset.id = ''; renderDrawer(false); }
 function closeDrawer(){ S.drawer = null; const dr = $('#dr'); dr.classList.remove('show'); dr.dataset.id = ''; }
 function openModal(html){ const o = $('#ov'); o.innerHTML = `<div class="modal" role="dialog">${html}</div>`; o.classList.add('show'); const f = o.querySelector('input,select'); if (f) f.focus(); }
+// a pop-up with boxes to fill (edit user, add invoice …) stays open until Cancel / Save: a click outside it – e.g. selecting text
+// and letting go of the mouse outside the box – or Escape does not close it (Santhosh, 03-12-2026)
+const ovKeep = () => !!document.querySelector('#ov .modal input:not([type=hidden]), #ov .modal textarea, #ov .modal select');
 function closeModal(){ const o = $('#ov'); o.classList.remove('show'); o.innerHTML = ''; }
 
 /* ---------- actions ---------- */
@@ -5590,7 +5593,7 @@ async function porEditDlg(id){
         await logAct('Inventory', `PO request edited: ${d.no}${ch.length ? ' · ' + ch.join(', ') : ''}`); toastOk(d.no + ' saved'); o.remove(); forceRender = true; render();
       } catch(e){ b.disabled = false; b.textContent = 'Save'; o.querySelector('#pe_err').textContent = 'Could not save: ' + (e.message || e); } };
   };
-  draw(); document.body.appendChild(o); o.addEventListener('click', e => { if (e.target === o) o.remove(); });
+  draw(); document.body.appendChild(o);
 }
 const PORBUSY = {};
 async function porSetRaised(id, sel){
@@ -5749,7 +5752,7 @@ document.addEventListener('click', ev => {
   if (ev.target.id === 'lb'){ ACT.closeLb(); return; }
   const t = ev.target.closest('[data-act]');
   if (t && ACT[t.dataset.act]){ ev.preventDefault(); ACT[t.dataset.act](t, ev); return; }
-  if (ev.target.id === 'ov') closeModal();
+  if (ev.target.id === 'ov' && !ovKeep()) closeModal();
 });
 document.addEventListener('paste', async ev => {
   if (ev.target.id !== 'chtxt' && ev.target.id !== 'chimg') { if (!(S.view === 'chat' && S.chatWith && !/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName))) return; }
@@ -5760,7 +5763,7 @@ document.addEventListener('paste', async ev => {
 });
 document.addEventListener('keydown', ev => { const r = ev.target; if ((ev.key === 'Enter' || ev.key === ' ') && r.tagName === 'TR' && r.classList.contains('clk')){ ev.preventDefault(); r.click(); } });
 document.addEventListener('keydown', ev => { if (ev.target.id === 'chtxt' && ev.key === 'Enter' && !ev.shiftKey){ ev.preventDefault(); ACT.chatSend(); return; }
-  if (ev.key === 'Escape'){ if (document.getElementById('lb')) ACT.closeLb(); else if ($('#ov').classList.contains('show')) closeModal(); else if (S.drawer) closeDrawer(); } });
+  if (ev.key === 'Escape'){ if (document.getElementById('lb')) ACT.closeLb(); else if ($('#ov').classList.contains('show')){ if (!ovKeep()) closeModal(); } else if (S.drawer) closeDrawer(); } });
 document.addEventListener('input', ev => { const t = ev.target; if (t.dataset.f){ S.editRow = null; F[t.dataset.f] = t.value; F.page = 1; F.pgs = {}; const id = t.id, pos = t.selectionStart; render(); if (id){ const el = document.getElementById(id); if (el){ el.focus(); try { const n = (pos == null ? el.value.length : pos); el.setSelectionRange(n, n); } catch(e){} } } } });
 document.addEventListener('click', ev => {
   const a = ev.target.closest && ev.target.closest('a.wa[data-wa-uid]'); if (!a) return;
