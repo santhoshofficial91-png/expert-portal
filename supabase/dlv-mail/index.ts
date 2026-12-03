@@ -101,7 +101,9 @@ Deno.serve(async (req) => {
       if (!DLV_PASS) return json({ error: 'Delivery mail not set up: add DELIVERY_APP_PASSWORD (Gmail app password of delivery@) in Supabase' }, 400);
       if (d.inv && d.inv.st === 'Invoiced') return json({ error: 'The invoice is already done for this request' }, 400);
       const reqU = d.by ? await getDoc('users', d.by) : null;
-      const cc = [...new Map([...(reqU && ok(reqU.email) ? [String(reqU.email).trim()] : []), ...(ok(me.email) ? [String(me.email).trim()] : []), ...String(body.cc || '').split(/[,;\s]+/).filter(ok)]
+      // the delivery team (Jayaraj – manager, Saikaran – executive) is always in CC, with the mail ID saved on their user today (Santhosh, 03-12-2026)
+      const dlvMails = (await Promise.all(DLV_TEAM.map((id) => getDoc('users', id)))).filter((u: any) => u && u.active !== false && ok(u.email)).map((u: any) => String(u.email).trim());
+      const cc = [...new Map([...(reqU && ok(reqU.email) ? [String(reqU.email).trim()] : []), ...(ok(me.email) ? [String(me.email).trim()] : []), ...dlvMails, ...String(body.cc || '').split(/[,;\s]+/).filter(ok)]
         .filter((x) => ![low(DLV_FROM), low(FIN_FROM)].includes(low(x))).map((x) => [low(x), x])).values()].concat([]);
       cc.splice(0, cc.length, ...withMust([FIN_FROM], cc, DLV_FROM));
       const subject = `Invoice Request – ${d.no} – ${d.soNo || 'Without SO'} – ${d.party} – ${enqTxt(EQ0)}`;
