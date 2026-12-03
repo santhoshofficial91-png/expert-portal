@@ -4772,11 +4772,13 @@ const canBill = () => isAdm();
 const canExp = () => !isTop() || canInv();
 const billAreas = () => role() === 'Executive' ? [...(me()?.subs || [])] : role() === 'Manager' ? [...mgrSubs(me())].sort((a, b) => a.localeCompare(b, undefined, {numeric:true})) : allSubs();
 // Dashboard billing comes from the Sales Invoices now (Billing Register removed from the panel, Santhosh 03-12-2026):
-// taxable value of every sales invoice, credit notes minus, both companies; area = the customer's area
+// taxable value of every Expert sales invoice, credit notes minus (Branditude not counted, as in the old Billing Register:
+// Santhosh 03-12-2026, 42 Cr with both companies vs 21 Cr expected); area = the customer's area
 function billSrc(){
   const A = new Map(), area = p => { const k = normName(p); if (!A.has(k)) A.set(k, partyTeam(p).area || ''); return A.get(k); };
   const row = (x, sg, vt) => ({id:x.id, date:x.date, party:x.party, sub:area(x.party), vtype:vt, inv:x.no, amount:r2(sg * avTot(x).tx)});
-  return [...[...D.mat_si.values()].map(x => row(x, 1, 'Sales')), ...[...D.mat_cn.values()].map(x => row(x, -1, 'Credit Note'))];
+  const E = col => x => coOf(x, col) === 'E';
+  return [...[...D.mat_si.values()].filter(E('mat_si')).map(x => row(x, 1, 'Sales')), ...[...D.mat_cn.values()].filter(E('mat_cn')).map(x => row(x, -1, 'Credit Note'))];
 }
 const billRows = () => { const R = billSrc(); if (dashTop()) return R; const ok = new Set(billAreas()); return R.filter(b => ok.has(b.sub)); };
 const bval = b => b.amount || 0;
