@@ -2717,7 +2717,7 @@ function avClean(m, d){
   doc.enq = String(d.enq || '').trim() || [...new Set(lines.map(l => l.enq).filter(Boolean))].join(', ');
   const T = avTot(doc); doc.taxable = T.tx; doc.tax = T.tax; doc.total = T.total; return doc;
 }
-async function avStore(m, doc){ const K = AVK[m], id = doc.id || uid(m); await Store.set(K.col, id, {...doc, id, by:doc.by || S.me, at:doc.at || nowISO(), editedBy:doc.id ? S.me : undefined, editedAt:doc.id ? nowISO() : undefined}); await logAct('Inventory', `${K.one} ${doc.id ? 'edited' : 'saved'}: ${doc.no} · ${doc.party}`); return id; }
+async function avStore(m, doc){ const K = AVK[m], id = doc.id || uid(m); if (m === 'so' && !doc.exec && !partyTeam(doc.party).exec){ const r = soAreaExec(doc); if (r.exec) doc = {...doc, exec:r.exec, area:r.area}; } await Store.set(K.col, id, {...doc, id, by:doc.by || S.me, at:doc.at || nowISO(), editedBy:doc.id ? S.me : undefined, editedAt:doc.id ? nowISO() : undefined}); await logAct('Inventory', `${K.one} ${doc.id ? 'edited' : 'saved'}: ${doc.no} · ${doc.party}`); return id; }
 async function avXmlFile(t){
   const m = t.dataset.m, K = AVK[m], file = t.files[0]; if (!file) return; t.value = '';
   let L; try { L = tallyXml(await xmlText(file), m); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
@@ -4181,6 +4181,21 @@ const dlvSee = d => isTop() || isDlvTeam() || role() === 'Manager' || dlvMine(d)
 const dlvAll = () => [...D.dlv.values()].filter(dlvSee).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
 // quantity already asked for, per SO line (cancelled requests do not count)
 function dlvBooked(soId, skip){ const b = {}; D.dlv.forEach(d => { if (d.so !== soId || d.id === skip || d.status === 'Cancelled') return; (d.lines || []).forEach(l => { if (l.li != null) b[l.li] = (b[l.li] || 0) + (+l.qty || 0); }); }); return b; }
+/* an SO with no executive: the customer's Tally ledger group is its area (City 2, OMR, Sriperumbudur …); the executive who handles
+   that area becomes the SO's executive – filled when the SO is imported, and for older SOs when the Admin opens Pending SO (Santhosh, 03-12-2026) */
+let SO_LM = null;
+function soAreaExec(so){
+  if (!SO_LM || SO_LM.n !== D.ledgers.size){ const m = new Map(); D.ledgers.forEach(l => { if (l.kind === 'cust' && l.group) m.set((l.co || '') + '|' + pkc(l.name), l.group); }); SO_LM = {n:D.ledgers.size, m}; }
+  const k = pkc(so.party), area = SO_LM.m.get((so.co || 'E') + '|' + k) || SO_LM.m.get('E|' + k) || SO_LM.m.get('B|' + k) || '';
+  const ex = area ? execs().find(u => (u.subs || []).includes(area)) : null;
+  return {area, exec:ex ? ex.id : ''};
+}
+const SO_FILLED = new Set();
+function soFillExec(list){
+  if (!isTop()) return;
+  list.forEach(so => { if (so.exec || SO_FILLED.has(so.id) || partyTeam(so.party).exec) return; SO_FILLED.add(so.id);
+    const r = soAreaExec(so); if (r.exec) Store.set('mat_so', so.id, {...so, exec:r.exec, area:r.area}).catch(() => SO_FILLED.delete(so.id)); });
+}
 const soOwner = so => so.exec || partyTeam(so.party).exec || '';
 function soMine(so){ if (isTop()) return true; const o = soOwner(so); if (o === S.me) return true; return role() === 'Manager' && (D.users.get(o)?.managerId === S.me || partyTeam(so.party).mgr === S.me); }
 // Pending SO starts from SOs dated 28-11-2026: older ones are already closed (Santhosh, 03-12-2026)
@@ -4193,6 +4208,7 @@ const dlvLate = d => d.status !== 'Delivered' && !dlvClosed(d) && d.status !== '
 const dlvAddr = x => [x.addr1, x.addr2, x.addr3].filter(Boolean).join(', ');
 
 function viewDlvSO(){
+  soFillExec([...D.mat_so.values()].filter(so => String(so.date || '') >= SO_PEND_FROM));
   const q = (F.dsq || '').trim().toLowerCase(), ex = F.dsx || '', all = soPending(), X = F.dsoX || (F.dsoX = {});
   const list = all.filter(x => (!ex || soOwner(x.so) === ex) && (!q || [x.so.no, x.so.party, x.so.enq, x.so.refNo, ...x.L.map(l => l.enq + ' ' + l.name)].join(' ').toLowerCase().includes(q))), P = pg(list, 'dlvso', 15);
   const tot = list.reduce((a, x) => a + x.balV, 0), execsIn = [...new Set(all.map(x => soOwner(x.so)).filter(Boolean))];
