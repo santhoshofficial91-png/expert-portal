@@ -440,7 +440,14 @@ const D = {}; COLS_DB.forEach(c => D[c] = new Map());
 const hasOut = u => !u || !Array.isArray(u.mods) || u.mods.includes('out'); // Payment Request-only people are not Customer Outstanding users
 const ALLU = new Map();   // every user doc (Sales and Purchase), used only by the Create pages
 const hasPay = u => !!u && Array.isArray(u.mods) && u.mods.includes('pay');
-const uDepts = u => { const d = []; if (hasOut(u)) d.push('Sales'); if (hasPay(u)) d.push('Purchase' + (u.prDept && u.prDept !== 'Purchase' ? ' (' + u.prDept + ')' : '')); return d; };
+/* departments (Santhosh, 03-12-2026): Sales = Customer Outstanding; Purchase = Payment & Expense requests; the other departments
+   (Delivery, Accounts, CRM, Branding, Excoso, HR) get both. The department name is also the Payment Request department (prDept). */
+const DEPTS = [['Sales', 'Customer Outstanding'], ['Purchase', 'Payment & Expense requests'], ['Delivery', ''], ['Accounts', ''], ['CRM', ''], ['Branding', ''], ['Excoso', ''], ['HR', '']];
+const DEPT_OTHER = DEPTS.map(d => d[0]).filter(d => d !== 'Sales' && d !== 'Purchase');
+const deptsOf = u => { if (!u) return ['Sales']; if (Array.isArray(u.depts) && u.depts.length) return u.depts;
+  const pd = String(u.prDept || ''), oth = DEPT_OTHER.find(d => d.toLowerCase() === pd.toLowerCase());
+  return [hasOut(u) && !(oth && hasPay(u) && !(u.subs || []).length && u.role !== 'Manager') && 'Sales', hasPay(u) && (oth || 'Purchase')].filter(Boolean); };
+const uDepts = u => { if (Array.isArray(u?.depts) && u.depts.length) return u.depts; const d = []; if (hasOut(u)) d.push('Sales'); if (hasPay(u)) d.push('Purchase' + (u.prDept && u.prDept !== 'Purchase' ? ' (' + u.prDept + ')' : '')); return d; };
 const anyName = id => (ALLU.get(id) || D.users.get(id))?.name || '';
 const loaded = {}; let loadFailed = false;
 function norm(snap){
@@ -4804,10 +4811,9 @@ function userForm(u, r){
   const pool = ALLU.size ? ALLU : D.users, curM = u?.managerId || u?.prManagerId;
   const mgrs = [...pool.values()].filter(x => x.role === 'Manager' && x.id !== u?.id && (x.active !== false || x.id === curM)).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   const deptUI = r === 'Manager' || r === 'Executive';
-  const dSales = !u || hasOut(u), dPur = !!u && hasPay(u);
-  const dept = deptUI ? `<label>Department</label><details class="udd"><summary id="udsum">${[dSales && 'Sales', dPur && 'Purchase'].filter(Boolean).join(', ') || 'Select department'}</summary><div class="uddl">
-      <label class="chk"><input type="checkbox" class="udep" value="Sales" ${dSales ? 'checked' : ''}> Sales <span class="mut">(Customer Outstanding)</span></label>
-      <label class="chk"><input type="checkbox" class="udep" value="Purchase" ${dPur ? 'checked' : ''}> Purchase <span class="mut">(Payment & Expense requests)</span></label></div></details>` : '';
+  const dl = deptsOf(u), dSales = dl.includes('Sales');
+  const dept = deptUI ? `<label>Department</label><details class="udd"><summary id="udsum">${dl.join(', ') || 'Select department'}</summary><div class="uddl">
+      ${DEPTS.map(([d, h]) => `<label class="chk"><input type="checkbox" class="udep" value="${d}" ${dl.includes(d) ? 'checked' : ''}> ${d}${h ? ` <span class="mut">(${h})</span>` : ''}</label>`).join('')}</div></details>` : '';
   const exec = r === 'Executive' ? `<div id="uareas" style="${dSales ? '' : 'display:none'}"><label>Area (tick all that apply)</label>${subs.length ? '' : '<div class="mut">No areas yet. Create an Area first.</div>'}<div class="chips" style="flex-wrap:wrap;margin-bottom:4px">${subs.map(s => `<label class="chip"><input type="checkbox" class="usub" value="${esc(s)}" ${(u?.subs || []).includes(s) ? 'checked' : ''}> ${esc(s)}</label>`).join('')}</div></div>
     <label for="um">Manager</label><select id="um" required><option value="">Select manager</option>${mgrs.map(m => `<option value="${m.id}" ${curM === m.id ? 'selected' : ''}>${esc(m.name)} (${esc(uDepts(m).map(d => d.split(' ')[0]).join(', ') || '—')})</option>`).join('')}</select>${mgrs.length ? '' : '<div class="mut" style="margin-top:6px">No managers yet. Create a Manager first.</div>'}` : '';
   return `<h2 style="font-size:22px;margin:0 0 4px">${u ? 'Edit' : 'Create'} ${r}</h2>
@@ -4866,12 +4872,14 @@ async function submitUser(form){
   if (pw && pw.length < 6){ err.textContent = 'Password needs 6 or more characters.'; return; }
   const u = {...(old || {active:true, created:nowISO(), phone:''}), username, name, role, phone, email};
   const deptUI = !!form.querySelector('.udep');
-  const depts = [...form.querySelectorAll('.udep:checked')].map(x => x.value), sales = !deptUI || depts.includes('Sales'), pur = deptUI && depts.includes('Purchase');
-  if (deptUI && !depts.length){ err.textContent = 'Select a department: Sales, Purchase or both.'; return; }
+  const depts = [...form.querySelectorAll('.udep:checked')].map(x => x.value), oth = depts.find(d => DEPT_OTHER.includes(d));
+  const sales = !deptUI || depts.includes('Sales'), outM = sales || !!oth, pur = deptUI && (depts.includes('Purchase') || !!oth);
+  if (deptUI && !depts.length){ err.textContent = 'Select a department.'; return; }
   if (deptUI){
     const keep = (Array.isArray(old?.mods) ? old.mods : (old ? ['out'] : [])).filter(m => m !== 'out' && m !== 'pay');
-    u.mods = [...(sales ? ['out'] : []), ...(pur ? ['pay'] : []), ...keep];
-    if (pur){ u.prRole = role.toLowerCase(); if (!u.prDept || (role === 'Manager' && u.prDept === 'Sub Admin')) u.prDept = 'Purchase'; }
+    u.mods = [...(outM ? ['out'] : []), ...(pur ? ['pay'] : []), ...keep]; u.depts = depts;
+    if (pur){ u.prRole = role.toLowerCase(); if (oth) u.prDept = oth; else if (!u.prDept || DEPT_OTHER.includes(u.prDept) || (role === 'Manager' && u.prDept === 'Sub Admin')) u.prDept = depts.includes('Sales') && !depts.includes('Purchase') ? 'Sales' : 'Purchase'; }
+    else if (sales) u.prDept = 'Sales';
   }
   let mgr = null;
   if (role === 'Executive'){
@@ -4879,11 +4887,11 @@ async function submitUser(form){
     u.subs = sales ? [...form.querySelectorAll('.usub:checked')].map(x => x.value) : [];
     if (sales && !u.subs.length){ err.textContent = 'Select at least one area.'; return; }
     if (!pick && !prSub){ err.textContent = 'Select a manager.'; return; }
-    if (sales) u.managerId = pick; else delete u.managerId;
+    if (outM) u.managerId = pick; else delete u.managerId;
     if (pur && !prSub) u.prManagerId = pick;
     mgr = pick ? (ALLU.get(pick) || D.users.get(pick)) : null;
     if (mgr && SB){
-      const need = [sales && !hasOut(mgr) && 'Sales', pur && !hasPay(mgr) && 'Purchase'].filter(Boolean);
+      const need = [outM && !hasOut(mgr) && 'Sales', pur && !hasPay(mgr) && 'Purchase'].filter(Boolean);
       if (need.length){
         if (!confirm(`${mgr.name} is not a ${need.join(' and ')} manager yet.\n\nAdd ${mgr.name} to ${need.join(' and ')} as a manager too? This is needed so ${mgr.name} can see this executive's work.`)) return;
         const m2 = {...mgr}; delete m2.id;
