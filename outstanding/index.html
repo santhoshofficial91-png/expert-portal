@@ -5438,6 +5438,27 @@ async function porUpload(id, files, pre){
   POR_HAS = {...(POR_HAS || {}), [id]:1}; return {n, bad};
 }
 function porPick(multi, cb){ const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = !!multi; inp.accept = 'image/*,application/pdf,.pdf'; inp.style.display = 'none'; document.body.appendChild(inp); inp.onchange = () => { const fl = [...(inp.files || [])]; inp.remove(); if (fl.length) cb(fl); }; inp.click(); }
+/* Same PO twice (Santhosh, 03-12-2026): every attached PO file gets a fingerprint (SHA-256 of the file). A request whose PO file
+   is already in another request is not accepted. A PO for the balance quantity is a new PO file from the internal app, so it goes. */
+async function fileHash(f){ const b = await (f.arrayBuffer ? f.arrayBuffer() : new Response(f).arrayBuffer()); const h = await crypto.subtle.digest('SHA-256', b); return [...new Uint8Array(h)].map(x => x.toString(16).padStart(2, '0')).join(''); }
+// requests that already hold one of these fingerprints (that this user can see); with the server check when it is there
+async function porDupOf(hs, exceptId){
+  const hit = [...D.por.values()].filter(d => d.id !== exceptId && (d.fh || []).some(h => hs.includes(h))).map(d => ({no:d.no, by:uname(d.by) || '', dt:d.date}));
+  if (!hit.length && Store.sb){ try { const r = await Store.sb.rpc('por_dup', {h:hs, ex:exceptId || ''}); if (!r.error && r.data) r.data.forEach(x => hit.push({no:x.no, by:x.by_name, dt:x.dt})); } catch(e){} }
+  return hit;
+}
+// fingerprints of the requests made before this check: read once from their PO files (PO desk / Admin, who can save them)
+const POR_FHB = {};
+async function porBackfill(list){
+  if (!Store.sb || !porDesk()) return;
+  for (const d of list){ if (d.fh || POR_FHB[d.id]) continue; POR_FHB[d.id] = 1;
+    try { const L = (await porFiles(d.id)).filter(f => f.name.startsWith('int_')); const fh = [];
+      for (const f of L){ const q = await Store.sb.storage.from(POR_BK).download('por/' + d.id + '/' + f.name); if (!q.error && q.data) fh.push(await fileHash(q.data)); }
+      const cur = D.por.get(d.id); if (cur && !cur.fh){ D.por.set(d.id, {...cur, fh}); try { await Store.set('por', d.id, {...cur, fh}); } catch(e){} forceRender = true; render(); }
+    } catch(e){} }
+}
+// another request (earlier) with the same PO file
+const porTwin = d => (d.fh || []).length ? [...D.por.values()].filter(o => o.id !== d.id && (o.fh || []).some(h => d.fh.includes(h))).sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))) : [];
 async function porFilesDlg(id){
   const d = D.por.get(id); if (!d) return; let L = []; try { L = await porFiles(id); } catch(e){ toast('Could not load the files: ' + e.message); return; }
   const U = {}; if (L.length){ const q = await Store.sb.storage.from(POR_BK).createSignedUrls(L.map(f => 'por/' + id + '/' + f.name), 3600); (q.data || []).forEach((x, i) => U[L[i].name] = x.signedUrl); }
@@ -5462,16 +5483,16 @@ function viewPorNew(){
 }
 function porTable(list, mode){
   const P = pg(list, 'por_' + mode, 15), desk = porDesk() && mode === 'recv', done = mode === 'done', rs = done && porDesk();
-  const body = P.items.map(d => `<tr>${rs ? `<td><input type="checkbox" class="porrs" data-id="${esc(d.id)}" aria-label="Tick to resend the PO mail" style="width:18px;height:18px" ${F.porSel && F.porSel[d.id] ? 'checked' : ''}></td>` : ''}<td><b class="mono">${esc(d.no)}</b></td><td>${fmtD(d.date)}</td><td>${esc(uname(d.by) || '—')}</td><td class="wrap" style="max-width:320px">${esc(d.remarks || '—')}</td>
+  const body = P.items.map(d => `<tr>${rs ? `<td><input type="checkbox" class="porrs" data-id="${esc(d.id)}" aria-label="Tick to resend the PO mail" style="width:18px;height:18px" ${F.porSel && F.porSel[d.id] ? 'checked' : ''}></td>` : ''}<td><b class="mono">${esc(d.no)}</b>${porTwin(d).length ? `<div class="pill" style="background:#fde8e8;color:#b42318;margin-top:4px;white-space:normal" title="The same PO file is in another request">⚠ Same PO as ${esc(porTwin(d).map(o => o.no).join(', '))}</div>` : ''}</td><td>${fmtD(d.date)}</td><td>${esc(uname(d.by) || '—')}</td><td class="wrap" style="max-width:320px">${esc(d.remarks || '—')}</td>
     <td><div>${d.status === 'PO Raised' ? `<span class="pill good">PO Raised</span>${d.poNo ? `<div class="mono" style="font-size:12px;margin-top:2px">${esc(d.poNo)}</div>` : ''}${d.mailAt ? `<div class="mut" style="font-size:11px">mail sent</div>` : d.mailErr ? `<div style="font-size:11px;color:#c0392b">mail: ${esc(d.mailErr)}</div>` : ''}` : desk ? (PORBUSY[d.id] ? '<span class="pill">Saving…</span>' : `<select class="mdi" data-porst="${esc(d.id)}" aria-label="Status of ${esc(d.no)}"><option selected>Pending</option><option>PO Raised</option></select>`) : '<span class="pill warn">Pending</span>'}</div></td>
-    <td><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start"><button class="btn sm" data-act="porView" data-id="${esc(d.id)}">👁 View PO</button>${desk ? `<button class="btn sm pri" data-act="porTally" data-id="${esc(d.id)}">📎 Attach Tally PO</button>${porTally[d.id] ? '<span style="font-size:11px;color:#0c7d70">Tally PO attached</span>' : ''}` : ''}</div></td></tr>`).join('');
+    <td><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start"><button class="btn sm" data-act="porView" data-id="${esc(d.id)}">👁 View PO</button>${isAdm() ? `<div style="display:flex;gap:4px"><button class="btn sm" data-act="porEdit" data-id="${esc(d.id)}">✏ Edit</button><button class="btn sm dng" data-act="porDel" data-id="${esc(d.id)}">🗑 Delete</button></div>` : ''}${desk ? `<button class="btn sm pri" data-act="porTally" data-id="${esc(d.id)}">📎 Attach Tally PO</button>${porTally[d.id] ? '<span style="font-size:11px;color:#0c7d70">Tally PO attached</span>' : ''}` : ''}</div></td></tr>`).join('');
   return `<div class="tw"><table><thead><tr>${rs ? '<th>Resend mail</th>' : ''}<th>Request No</th><th>Date</th><th>Requested by</th><th>Remarks</th><th>Status</th><th>PO</th></tr></thead><tbody>${body || `<tr><td colspan="${rs ? 7 : 6}" class="empty">${done ? 'No raised POs yet.' : 'No pending PO requests.'}</td></tr>`}</tbody></table></div>${P.html}`;
 }
 function porLoadTally(list){ list.forEach(d => { if (porTally[d.id] === undefined){ porTally[d.id] = false; porFiles(d.id).then(L => { if (L.some(f => f.name.startsWith('tally_'))){ porTally[d.id] = true; forceRender = true; render(); } }).catch(() => {}); } }); }
 function viewPorMine(){ const P = pg(porAll().filter(d => d.by === S.me || role() === 'Manager'), 'por_my', 15), M = role() === 'Manager';
   return `<div class="head"><div><h1>Pending PO Request</h1><p class="sub">${M ? 'Your and your team\'s PO requests' : 'Your PO requests'} and where each one is: Pending (with Hariharan) or PO Raised.</p></div><button class="btn pri" data-act="go" data-k="por_new">+ Raise PO Request</button></div>
   <div class="tw"><table><thead><tr><th>Request No</th><th>Date</th>${M ? '<th>Requested by</th>' : ''}<th>Remarks</th><th>Status</th><th>PO</th><th></th></tr></thead><tbody>${P.items.map(d => `<tr><td><b class="mono">${esc(d.no)}</b></td><td>${fmtD(d.date)}</td>${M ? `<td>${esc(uname(d.by) || '—')}</td>` : ''}<td class="wrap" style="max-width:320px">${esc(d.remarks || '—')}</td><td>${d.status === 'PO Raised' ? '<span class="pill good">PO Raised</span>' : '<span class="pill warn">Pending</span>'}</td><td>${d.poNo ? `<span class="mono">${esc(d.poNo)}</span>` : '—'}</td><td><button class="btn sm" data-act="porView" data-id="${esc(d.id)}">👁 View PO</button></td></tr>`).join('') || `<tr><td colspan="${M ? 7 : 6}" class="empty">No PO requests yet.</td></tr>`}</tbody></table></div>${P.html}`; }
-function viewPorRecv(){ const L = porAll().filter(d => d.status !== 'PO Raised').sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))); porLoadTally(L);
+function viewPorRecv(){ const L = porAll().filter(d => d.status !== 'PO Raised').sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))); porLoadTally(L); porBackfill(porAll());
   return `<div class="head"><div><h1>Request Received</h1><p class="sub">PO requests from the executives. Open the PO, raise it in Tally, attach the Tally PO and choose <b>PO Raised</b>. The Tally PO is read and saved in the Purchase Order List and the PO Master, and mailed to the executive from accounts3@.</p></div></div>${porTable(L, 'recv')}`; }
 function viewPorDone(){ const L = porAll().filter(d => d.status === 'PO Raised'), n = Object.keys(F.porSel || {}).length;
   return `<div class="head"><div><h1>PO Raised</h1><p class="sub">PO requests raised in Tally. Open one to see or download the Tally PO.</p></div></div>${porDesk() ? `<div style="display:flex;gap:10px;align-items:center;margin:0 0 8px"><button class="btn" data-act="porResend" ${n ? '' : 'disabled'}>✉ Resend mail${n ? ' (' + n + ')' : ''}</button><span class="mut" style="font-size:12px">Tick requests whose PO mail should go again.</span></div>` : ''}${porTable(L, 'done')}`; }
@@ -5504,20 +5525,37 @@ const PORACT = {
     let ok = 0; const bad = []; toast(`Sending ${n} mail${S1}…`);
     for (const id of ids){ const po = D.mat_po.get(id); try { await poMailSend(id); ok++; delete F.poMailSel[id]; } catch(e){ bad.push(po.no + ': ' + e.message); } }
     forceRender = true; render(); (bad.length ? toast : toastOk)(`${ok} of ${n} PO mail${S1} sent.${bad.length ? ' Not sent: ' + bad.join('; ') : ''}`); },
-  porAttach:() => porPick(true, fl => { const d = F.porN || (F.porN = {files:[], remarks:''}); d.remarks = document.getElementById('por_rm')?.value ?? d.remarks; const skip = [];
-    fl.forEach(f => { const ok = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type); if (!ok) skip.push(f.name + ' (only PDF or photo)'); else if (d.files.length >= 5) skip.push(f.name + ' (5 files max)'); else if (f.size > 10485760) skip.push(f.name + ' (over 10 MB)'); else d.files.push(f); });
+  porAttach:() => porPick(true, async fl => { const d = F.porN || (F.porN = {files:[], remarks:''}); d.remarks = document.getElementById('por_rm')?.value ?? d.remarks; const skip = [], dupM = [];
+    for (const f of fl){ const ok = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type); if (!ok){ skip.push(f.name + ' (only PDF or photo)'); continue; } if (d.files.length >= 5){ skip.push(f.name + ' (5 files max)'); continue; } if (f.size > 10485760){ skip.push(f.name + ' (over 10 MB)'); continue; }
+      let h = ''; try { h = await fileHash(f); } catch(e){}
+      if (h && d.files.some(x => x._h === h)){ skip.push(f.name + ' (already attached here)'); continue; }
+      const hit = h ? await porDupOf([h]) : [];
+      if (hit.length){ dupM.push(`${f.name} is already sent in ${hit.map(x => x.no + (x.by ? ' (' + x.by + ', ' + fmtD(x.dt) + ')' : '')).join(', ')}`); continue; }
+      f._h = h; d.files.push(f); }
+    if (dupM.length) await dlvAsk('Same PO already sent', dupM.join('; ') + '. The same PO cannot be sent twice. For a balance quantity, make a new PO in the internal app and attach that.', 'OK', '', true);
     if (skip.length) toast('Not added: ' + skip.join('; ')); forceRender = true; render(); }),
   porRmF:t => { const d = F.porN; d.remarks = document.getElementById('por_rm')?.value ?? d.remarks; d.files.splice(+t.dataset.i, 1); forceRender = true; render(); },
   porSend:async t => { const d = F.porN || {files:[]}, e = document.getElementById('por_err'); d.remarks = document.getElementById('por_rm')?.value || '';
     if (!d.files.length){ e.textContent = 'Attach the PO from the internal app first.'; return; }
     if (t.disabled) return; t.disabled = true; t.textContent = 'Sending…';
-    const id = uid('por'), doc = {id, no:'POR/…', date:TODAY, by:S.me, mgr:me()?.managerId || '', remarks:d.remarks.trim(), status:'Pending', at:nowISO(), log:[{at:nowISO(), by:S.me, what:'Requested'}]};
+    const fh = []; for (const f of d.files){ if (!f._h) try { f._h = await fileHash(f); } catch(e){} if (f._h) fh.push(f._h); }
+    const hit = fh.length ? await porDupOf(fh) : [];
+    if (hit.length){ t.disabled = false; t.textContent = 'Send Request to Hariharan'; e.textContent = `This PO is already sent in ${hit.map(x => x.no).join(', ')}. The same PO cannot be sent twice.`; return; }
+    const id = uid('por'), doc = {id, no:'POR/…', date:TODAY, by:S.me, mgr:me()?.managerId || '', remarks:d.remarks.trim(), status:'Pending', at:nowISO(), fh, log:[{at:nowISO(), by:S.me, what:'Requested'}]};
     try { if (Store.sb){ const {data:row, error} = await Store.sb.from('docs').insert({col:'por', id, data:doc}).select('data').single(); if (error) throw error; Object.assign(doc, row.data, {id}); D.por.set(id, doc); } else await Store.set('por', id, doc);
       if (Store.sb){ const r = await porUpload(id, d.files, 'int'); if (r.bad.length) toast('Not attached: ' + r.bad.join('; ')); }
     } catch(err){ t.disabled = false; t.textContent = 'Send Request to Hariharan'; e.textContent = 'Could not send: ' + (err.message || err); return; }
     if (PO_DESK !== S.me) Store.set('chats', uid('c'), {from:S.me, to:PO_DESK, text:`🧾 New PO request ${doc.no} from ${me()?.name || ''}${doc.remarks ? '\nRemarks: ' + doc.remarks : ''}\nOpen Raise PO Request → Request Received.`, at:nowISO()}).catch(() => {});
     await logAct('Inventory', `PO request sent: ${doc.no}`); F.porN = null; toastOk(`${doc.no} sent to Hariharan.`); if (NAV.some(n => n[0] === 'por_mine' && n[3]())) ACT.nav({dataset:{k:'por_mine'}}); else { forceRender = true; render(); } },
   porView:t => porFilesDlg(t.dataset.id),
+  // Admin only: delete a PO request (and its files) – Santhosh, 03-12-2026
+  porDel:async t => { if (!isAdm()) return; const d = D.por.get(t.dataset.id); if (!d) return;
+    if (!await dlvAsk('Delete PO request', `Delete ${d.no} (${uname(d.by) || ''}, ${fmtD(d.date)})${d.status === 'PO Raised' ? ` – it is PO Raised as ${d.poNo || ''}; the Purchase Order itself stays` : ''}? Its attached files are deleted too. This cannot be undone.`, 'Delete', 'Cancel')) return;
+    try { if (Store.sb){ const L = await porFiles(d.id).catch(() => []); if (L.length) await Store.sb.storage.from(POR_BK).remove(L.map(f => 'por/' + d.id + '/' + f.name)); }
+      await Store.del('por', d.id); D.por.delete(d.id); await logAct('Inventory', `PO request deleted: ${d.no}`); toastOk(d.no + ' deleted'); } catch(e){ toast('Could not delete: ' + (e.message || e)); }
+    forceRender = true; render(); },
+  // Admin only: edit the remarks and the attached PO files of a request
+  porEdit:t => porEditDlg(t.dataset.id),
   porTally:t => { const id = t.dataset.id; porPick(false, async fl => { t.disabled = true; t.textContent = 'Uploading…'; const r = await porUpload(id, fl, 'tally'); if (r.bad.length) toast('Not attached: ' + r.bad.join('; ')); if (r.n){ porTally[id] = true; F.porTF = F.porTF || {}; F.porTF[id] = fl[0]; toastOk('Tally PO attached. Now choose PO Raised.'); } forceRender = true; render(); }); },
   porResend:async () => { const ids = Object.keys(F.porSel || {}); if (!ids.length) return; let ok = 0; const bad = [];
     for (const id of ids){ try { await porMail(id, true); ok++; const d = D.por.get(id); if (d) await Store.set('por', id, {...d, mailAt:nowISO(), mailErr:''}); } catch(e){ bad.push((D.por.get(id)?.no || id) + ': ' + e.message); } }
@@ -5525,9 +5563,40 @@ const PORACT = {
 };
 // Hariharan picks PO Raised: needs the Tally PO. It is read and saved straight into the Purchase Order List and the PO Master;
 // saving marks the request PO Raised and mails the executive. Only when it cannot be saved as read does the form open to fix it.
+async function porEditDlg(id){
+  if (!isAdm()) return; const d = D.por.get(id); if (!d) return; let L = []; try { L = (await porFiles(id)).filter(f => f.name.startsWith('int_')); } catch(e){}
+  const nm = n => n.replace(/^int_[0-9a-z]{6,12}_/, ''), add = [], rm = new Set();
+  const o = document.createElement('div'); o.className = 'ovl'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true');
+  o.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:9999;padding:12px';
+  const draw = () => { o.innerHTML = `<div class="card" style="max-width:560px;width:100%;max-height:88vh;overflow:auto"><h2 style="margin:0 0 4px">Edit ${esc(d.no)}</h2><p class="mut" style="margin:0 0 10px">Requested by ${esc(uname(d.by) || '—')} on ${fmtD(d.date)}</p>
+    <h3 style="margin:6px 0 4px">PO from the internal app</h3>${[...L.filter(f => !rm.has(f.name)).map(f => ['o', f.name, nm(f.name)]), ...add.map((f, i) => ['n', String(i), f.name + ' (new)'])].map(([k, v, t]) => `<div style="display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)"><span style="flex:1;word-break:break-all">${esc(t)}</span><button class="btn sm" data-x="${k}" data-v="${esc(v)}" aria-label="Remove ${esc(t)}">✕</button></div>`).join('') || '<p class="mut" style="margin:0">No PO file.</p>'}
+    <button class="btn sm" id="pe_add" style="margin-top:8px">📎 Add PO file</button>
+    <label class="f" style="margin-top:12px">Remarks<textarea class="mdi" id="pe_rm" rows="4">${esc(o._rm ?? d.remarks ?? '')}</textarea></label><div class="err" id="pe_err" role="alert"></div>
+    <div class="acts"><button class="btn" id="pe_no">Cancel</button><button class="btn pri" id="pe_ok">Save</button></div></div>`;
+    const keep = () => { o._rm = o.querySelector('#pe_rm').value; };
+    o.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { keep(); if (b.dataset.x === 'o') rm.add(b.dataset.v); else add.splice(+b.dataset.v, 1); draw(); });
+    o.querySelector('#pe_no').onclick = () => o.remove();
+    o.querySelector('#pe_add').onclick = () => { keep(); porPick(true, async fl => { const bad = [];
+      for (const f of fl){ let h = ''; try { h = await fileHash(f); } catch(e){} const hit = h ? await porDupOf([h], id) : []; if (hit.length){ bad.push(`${f.name}: already in ${hit.map(x => x.no).join(', ')}`); continue; } f._h = h; add.push(f); }
+      draw(); if (bad.length) o.querySelector('#pe_err').textContent = 'Not added – same PO already sent: ' + bad.join('; '); }); };
+    o.querySelector('#pe_ok').onclick = async ev => { const b = ev.target; if (b.disabled) return; b.disabled = true; b.textContent = 'Saving…'; keep();
+      try { if (Store.sb && rm.size) await Store.sb.storage.from(POR_BK).remove([...rm].map(n => 'por/' + id + '/' + n));
+        if (Store.sb && add.length){ const r = await porUpload(id, add, 'int'); if (r.bad.length) toast('Not attached: ' + r.bad.join('; ')); }
+        let fh = d.fh || [];
+        if (Store.sb && (rm.size || add.length)){ fh = []; const L2 = (await porFiles(id)).filter(f => f.name.startsWith('int_')); for (const f of L2){ const q = await Store.sb.storage.from(POR_BK).download('por/' + id + '/' + f.name); if (!q.error && q.data) fh.push(await fileHash(q.data)); } }
+        const cur = D.por.get(id) || d, ch = [];
+        if ((o._rm || '').trim() !== (cur.remarks || '')) ch.push('remarks'); if (rm.size) ch.push(rm.size + ' file(s) removed'); if (add.length) ch.push(add.length + ' file(s) added');
+        await Store.set('por', id, {...cur, remarks:(o._rm || '').trim(), fh, log:[...(cur.log || []), {at:nowISO(), by:S.me, what:'Edited by Admin: ' + (ch.join(', ') || 'no change')}]});
+        await logAct('Inventory', `PO request edited: ${d.no}${ch.length ? ' · ' + ch.join(', ') : ''}`); toastOk(d.no + ' saved'); o.remove(); forceRender = true; render();
+      } catch(e){ b.disabled = false; b.textContent = 'Save'; o.querySelector('#pe_err').textContent = 'Could not save: ' + (e.message || e); } };
+  };
+  draw(); document.body.appendChild(o); o.addEventListener('click', e => { if (e.target === o) o.remove(); });
+}
 const PORBUSY = {};
 async function porSetRaised(id, sel){
   const d = D.por.get(id); if (!d || PORBUSY[id]) return; let L = []; try { L = await porFiles(id); } catch(e){}
+  const tw = porTwin(d).filter(o => String(o.at || '') < String(d.at || ''));
+  if (tw.length){ sel.value = 'Pending'; toast(`${d.no} has the same PO as ${tw.map(o => o.no).join(', ')}. It is a duplicate – it cannot be raised again.${isAdm() ? ' Delete it if it is not needed.' : ' Ask the Admin to delete it.'}`); return; }
   const tf = L.filter(f => f.name.startsWith('tally_')).sort((a, b) => b.name.localeCompare(a.name))[0];
   if (!tf){ sel.value = 'Pending'; toast('Attach the Tally PO first (📎 Attach Tally PO), then choose PO Raised.'); return; }
   let file = F.porTF && F.porTF[id];
