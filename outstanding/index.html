@@ -2848,7 +2848,11 @@ function vchEntries(co){
   VE_MEMO[co] = {sig, out};
   return out;
 }
-const entOf = (L, E) => { const k = pkc(L.name), g = L.gstin; return E.filter(e => pkc(e.led) === k || (g && e.gst && e.gst === g)); };
+// a voucher belongs to the ledger of its own name; the GSTIN is only a fallback for a voucher whose party name is not a ledger.
+// (Several ledgers can share one GSTIN, e.g. "Asian Paints Limited - Coimbatore" / "- Sriperumbudur": matching on GSTIN alone
+// counted every Asian Paints voucher in each of them – Santhosh, 03-12-2026)
+const ledNameSet = co => { const sig = co + '|' + D.ledgers.size; if (!ledNameSet.m || ledNameSet.m.sig !== sig) ledNameSet.m = {sig, set:new Set([...D.ledgers.values()].filter(L => L.co === co).map(L => pkc(L.name)))}; return ledNameSet.m.set; };
+const entOf = (L, E) => { const k = pkc(L.name), g = L.gstin, known = ledNameSet(L.co); return E.filter(e => pkc(e.led) === k || (g && e.gst && e.gst === g && !known.has(pkc(e.led)))); };
 // pending bills of a party ledger: New Ref / Advance / invoices less Agst Ref; signed Dr + / Cr −
 function pendBills(co, name, exceptId){
   const L = ledOf(co, name) || {name, gstin:''}, M = new Map();
@@ -3312,7 +3316,7 @@ function cusOutRows(co){
   E.forEach(e => { const k = pkc(e.led); (byN.get(k) || byN.set(k, []).get(k)).push(e); if (e.gst) (byG.get(e.gst) || byG.set(e.gst, []).get(e.gst)).push(e); });
   const out = [];
   [...D.ledgers.values()].filter(L => L.co === co && L.kind === 'cust').forEach(L => {
-    const ents = [...new Set([...(byN.get(pkc(L.name)) || []), ...(L.gstin ? byG.get(L.gstin) || [] : [])])];
+    const known = ledNameSet(co), ents = [...new Set([...(byN.get(pkc(L.name)) || []), ...(L.gstin ? (byG.get(L.gstin) || []).filter(e => !known.has(pkc(e.led))) : [])])];
     const P = ledPending(L, ents); if (!P.length) return;
     const area = partyTeam(L.name).area || '';
     P.forEach(x => out.push({...x, party:L.name, lid:L.id, area}));
