@@ -4771,7 +4771,14 @@ const inr2 = n => '₹' + (n || 0).toLocaleString('en-IN', {minimumFractionDigit
 const canBill = () => isAdm();
 const canExp = () => !isTop() || canInv();
 const billAreas = () => role() === 'Executive' ? [...(me()?.subs || [])] : role() === 'Manager' ? [...mgrSubs(me())].sort((a, b) => a.localeCompare(b, undefined, {numeric:true})) : allSubs();
-const billRows = () => { if (dashTop()) return [...D.billing.values()]; const ok = new Set(billAreas()); return [...D.billing.values()].filter(b => ok.has(b.sub)); };
+// Dashboard billing comes from the Sales Invoices now (Billing Register removed from the panel, Santhosh 03-12-2026):
+// taxable value of every sales invoice, credit notes minus, both companies; area = the customer's area
+function billSrc(){
+  const A = new Map(), area = p => { const k = normName(p); if (!A.has(k)) A.set(k, partyTeam(p).area || ''); return A.get(k); };
+  const row = (x, sg, vt) => ({id:x.id, date:x.date, party:x.party, sub:area(x.party), vtype:vt, inv:x.no, amount:r2(sg * avTot(x).tx)});
+  return [...[...D.mat_si.values()].map(x => row(x, 1, 'Sales')), ...[...D.mat_cn.values()].map(x => row(x, -1, 'Credit Note'))];
+}
+const billRows = () => { const R = billSrc(); if (dashTop()) return R; const ok = new Set(billAreas()); return R.filter(b => ok.has(b.sub)); };
 const bval = b => b.amount || 0;
 const fyStart = (() => { const [y, m] = TODAY.split('-').map(Number); return m >= 4 ? y : y - 1; })();
 const FYL = String(fyStart).slice(2) + '-' + String(fyStart + 1).slice(2);
@@ -4779,8 +4786,10 @@ const MONL = FULLMON[+TODAY.split('-')[1] - 1] + ' ' + TODAY.slice(2, 4);
 
 const billFY = () => { const fs = fyStart + '-04-01'; return billRows().filter(b => b.date && b.date >= fs && b.date <= TODAY); };
 function billHeroHTML(){
-  const r = billFY(), t = sum(r, b => b.amount || 0), parties = new Set(r.map(b => (b.party || '').toLowerCase())).size;
-  return `<div><div class="hk">Total billing<span class="har">${FYL}</span></div><div class="hv">${compact(t)}</div><div class="hs">${r.length} invoices · ${parties} parties</div></div>`;
+  const r = billFY(), t = sum(r, b => b.amount || 0), ym = TODAY.slice(0, 7), mt = sum(r.filter(b => String(b.date).startsWith(ym)), b => b.amount || 0);
+  const inv = r.filter(b => b.vtype === 'Sales'), parties = new Set(inv.map(b => (b.party || '').toLowerCase())).size;
+  // "Total billing 26-27 ₹x / Dec 26 ₹y" – taxable value of the sales invoices (credit notes minus)
+  return `<div><div class="hk">Total billing<span class="har">${FYL}</span> / <span class="har">${esc(MONL)}</span></div><div class="hv">${compact(t)} <span style="opacity:.75">/ ${compact(mt)}</span></div><div class="hs">Taxable value · ${inv.length} invoices · ${parties} parties</div></div>`;
 }
 function billSummaryHTML(){
   const rows = billRows(), ym = TODAY.slice(0, 7), fs = fyStart + '-04-01';
@@ -4790,7 +4799,7 @@ function billSummaryHTML(){
   const mt = areas.reduce((x, a) => x + mAmt[a], 0), ot = areas.reduce((x, a) => x + oAmt[a], 0);
   if (!areas.length) return '';
   const col = (title, map, tot) => `<div class="bcol"><h3>${esc(title)}</h3>${areas.filter(a => Math.round(map[a]) !== 0).map(a => `<div class="brow"><span>${esc(a)}</span><b class="num">${mr(map[a])}</b></div>`).join('') || '<div class="brow"><span class="mut">No billing yet</span></div>'}<div class="brow btot"><span>Total</span><b class="num">${mr(tot)}</b></div></div>`;
-  return `<div class="card" style="margin-top:14px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Billing details</h2><button class="btn sm" data-act="nav" data-k="billing">Open billing</button></div><div class="bgrid">${col(MONL, mAmt, mt)}${col('Overall ' + FYL, oAmt, ot)}</div></div>`;
+  return `<div class="card" style="margin-top:14px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Billing details <span class="mut" style="font-size:13px;font-weight:400">· taxable value from Sales Invoices</span></h2>${isTop() ? '<button class="btn sm" data-act="nav" data-k="mat_si">Open Sales Invoices</button>' : ''}</div><div class="bgrid">${col(MONL, mAmt, mt)}${col('Overall ' + FYL, oAmt, ot)}</div></div>`;
 }
 function viewBilling(){
   let rows = billRows().sort((a, b) => (b.date || '') < (a.date || '') ? -1 : (b.date || '') > (a.date || '') ? 1 : 0);

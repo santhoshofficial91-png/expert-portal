@@ -457,7 +457,7 @@ function buildNav(){
   const inv = [get('inv_item'), get('inv_stock'), get('cls_stock'), vch('mat_ps', 'ps_new'), ...['inv_brand', 'inv_cat', 'inv_sub', 'inv_unit', 'inv_gst'].map(get)].filter(Boolean);
   if (inv.length) h += groupHTML('inventory', 'Inventory', sub(inv), anyOn(inv));
   // 7 Accounts: customer outstanding, collection, billing, receipt, payment, journal, ledgers
-  const acc = [get('ledgers'), get('outstanding'), get('collection'), get('billing'), vch('mat_rcpt', 'rcpt_new'), vch('mat_pay', 'pay_new'), vch('mat_jv', 'jv_new')].filter(Boolean);
+  const acc = [get('ledgers'), get('outstanding'), get('collection'), vch('mat_rcpt', 'rcpt_new'), vch('mat_pay', 'pay_new'), vch('mat_jv', 'jv_new')].filter(Boolean);
   if (acc.length) h += groupHTML('accounts', 'Accounts', sub(acc), anyOn(acc));
   // 8 Admin: create, users & access, backup, send alert (WhatsApp + payment mail), edit history, activity log
   const cr = get('create'), bk = get('backup'), al = ['wa', 'mail'].map(get).filter(Boolean), lg = ['edits', 'activity'].map(get).filter(Boolean);
