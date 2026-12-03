@@ -170,8 +170,11 @@ Deno.serve(async (req) => {
     const exp = body.kind === 'exp';
     const { data: r } = await admin.from(exp ? 'pr_expenses' : 'pr_payments').select('*').eq('id', id).maybeSingle();
     if (!r) return json({ error: 'request not found' }, 404);
-    if (r.status !== 'Paid' || !r.advice) return json({ error: 'request is not Paid with an advice' }, 400);
-    const sentKey = id + '_' + String(r.advice.ref || '');
+    // expenses: a Paid request may go without an imported advice (marked Paid by hand) – the mail then shows the request's own details
+    if (r.status !== 'Paid' || (!r.advice && !exp)) return json({ error: r.status !== 'Paid' ? 'request is not Paid' : 'request is not Paid with an advice' }, 400);
+    const manual = !r.advice;
+    if (manual) { const pd = r.paid_at ? new Date(+r.paid_at || r.paid_at) : null; r.advice = { amt: +r.amount || 0, ben: r.paid_to || '', ref: '', rem: r.purpose || '', st: 'Paid', dt: pd && !isNaN(+pd) ? pd.toISOString().slice(0, 10) : '' }; }
+    const sentKey = id + '_' + String(r.advice.ref || 'manual');
     const prev = await getDoc('advmail', sentKey);
     if (prev && !body.resend) return json({ ok: true, already: true });
 
@@ -179,11 +182,13 @@ Deno.serve(async (req) => {
     const to = u && ok(u.email) ? String(u.email).trim() : '';
     if (!to) return json({ error: 'requester has no mail ID' }, 400);
     const m = u?.prManagerId ? await getDoc('users', u.prManagerId) : null;
-    const cc = withMust([to], [...(m && ok(m.email) ? [String(m.email).trim()] : []), ...(exp ? [] : FIXED_CC), ...SUP_CC], FROM);
+    // expense mails: To the requester, CC only their manager – nobody else; a manager's own request goes to them alone (Santhosh, 03-12-2026)
+    const cc = exp ? ((u?.prRole === 'manager' || !m || !ok(m.email) || String(m.email).trim().toLowerCase() === to.toLowerCase()) ? [] : [String(m.email).trim()])
+      : withMust([to], [...(m && ok(m.email) ? [String(m.email).trim()] : []), ...FIXED_CC, ...SUP_CC], FROM);
 
     const a = r.advice, ben = a.ben || (exp ? r.paid_to : r.supplier) || '';
-    const lines: [string, string][] = [['Amount', n2(a.amt)], ['Beneficiary Name', ben], ["Sender's Name", a.snd || ''], ['Transaction Date', fdate(a.dt)],
-      ['Transaction Reference No.', a.ref || ''], ['Remarks', a.rem || ''], ['Transaction Status', a.st || '']];
+    const lines: [string, string][] = ([['Amount', n2(a.amt)], ['Beneficiary Name', ben], ["Sender's Name", a.snd || ''], ['Transaction Date', fdate(a.dt)],
+      ['Transaction Reference No.', a.ref || ''], ['Remarks', a.rem || ''], ['Transaction Status', a.st || '']] as [string, string][]).filter(([k, v]) => !manual || String(v || '').trim() !== '');
     // what the payment is for: the full PO number when the request has a real one, else the purpose and the request number
     const po = String(r.po || '').trim(), realPo = /\d/.test(po) ? po : '', what = realPo || `${exp ? 'Expense' : (r.purpose || 'Payment')} (${id})`;
     const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
