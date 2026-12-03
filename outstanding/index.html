@@ -470,13 +470,16 @@ const Store = {
   async startSB(){
     const sb = this.sb;
     const loadAll = async () => {
-      // first page tells how many rows there are; the other pages are fetched together, not one after another
-      const PG = 1000, page = (a, cnt) => sb.from('docs').select('col,id,data', cnt ? {count:'exact'} : undefined).order('col').order('id').range(a, a + PG - 1);
-      const f = await page(0, true); if (f.error) throw f.error; let rows = f.data || [];
-      const n = Math.max(f.count || 0, rows.length);
-      if (rows.length === PG){ const more = n > PG ? Math.ceil(n / PG) - 1 : 1, R = await Promise.all(Array.from({length:more}, (_, k) => page((k + 1) * PG)));
-        for (const r of R){ if (r.error) throw r.error; rows = rows.concat(r.data || []); }
-        for (let a = (more + 1) * PG; rows.length >= a; a += PG){ const r = await page(a); if (r.error) throw r.error; rows = rows.concat(r.data || []); if ((r.data || []).length < PG) break; } }   // rows added meanwhile
+      // each collection on its own, page by page after the last id (not by offset): a deep offset over all documents made the
+      // database time out for users who see only part of the data (Divakar, 03-12-2026 – "Cannot load data")
+      const PG = 1000, colRows = async c => { let out = [], last = '';
+        for (;;){ let q = sb.from('docs').select('col,id,data').eq('col', c).order('id').limit(PG); if (last) q = q.gt('id', last);
+          const r = await q; if (r.error) throw r.error; const d = r.data || []; out = out.concat(d); if (d.length < PG) break; last = d[d.length - 1].id; }
+        return out; };
+      const Q = [...COLS_DB], parts = []; let rows = [];
+      const worker = async () => { while (Q.length){ const c = Q.shift(); parts.push(await colRows(c)); } };
+      await Promise.all(Array.from({length:6}, worker));
+      parts.forEach(p => { rows = rows.concat(p); });
       applyRows(rows);
       if (D.users.get(S.me)?.role === 'Admin') await this.loadSecrets();
       schedule(); IDB.put('docs:' + S.me, {at:Date.now(), rows});
