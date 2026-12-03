@@ -1014,7 +1014,9 @@ const normName = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').
 const mapKey = s => 'm_' + normName(s).replace(/ /g, '_').slice(0, 80);
 const matParties = () => { const p = custParties(); [...D.contacts.values()].forEach(c => { if (c.party && !p.includes(c.party)) p.push(c.party); }); D.mat_dc.forEach(d => { if (d.party && !p.includes(d.party)) p.push(d.party); }); D.cust_addr.forEach(c => { if (c.party && !p.includes(c.party)) p.push(c.party); }); return p.sort((a, b) => a.localeCompare(b)); };
 let SUPL = null;   // suppliers from Purchase → Create Supplier (read once; empty if this account cannot read them)
-function loadSupl(){ if (SUPL || !SB) return; SUPL = []; Store.sb.from('pr_suppliers').select('id,name,gstin,addr1,addr2,addr3,state,pincode,mobile,email,exec_id,exec_name,mgr_id,mgr_name,team').then(r => { if (!r.error){ SUPL = r.data || []; forceRender = true; render(); } }, () => {}); }
+// every supplier: Supabase gives at most 1000 rows per call, the list has more (Santhosh, 03-12-2026)
+async function supAll(cols = 'id,name,gstin,addr1,addr2,addr3,state,pincode,mobile,email,exec_id,exec_name,mgr_id,mgr_name,team'){ const all = []; for (let off = 0; ; off += 1000){ const q = await Store.sb.from('pr_suppliers').select(cols).order('id').range(off, off + 999); if (q.error) return {data:all.length ? all : null, error:all.length ? null : q.error}; all.push(...(q.data || [])); if (!q.data || q.data.length < 1000) break; } return {data:all, error:null}; }
+function loadSupl(){ if (SUPL || !SB) return; SUPL = []; supAll().then(r => { if (!r.error){ SUPL = r.data || []; forceRender = true; render(); } }, () => {}); }
 // a supplier's product name -> our stock item: remembered once, then exact name, product code, name, or a single item with that HSN
 function guessItem(name, hsn){
   const m = D.mat_map.get(mapKey(name)); if (m && D.inv_items.has(m.item)) return m.item;
@@ -2124,7 +2126,7 @@ async function impGo(t){
       for (let i = 0; i < docs.length; i += 400){ say(`Importing customers ${Math.min(i + 400, docs.length)} of ${docs.length}…`); const r = await Store.sb.from('docs').upsert(docs.slice(i, i + 400)); if (r.error) throw r.error; docs.slice(i, i + 400).forEach(d => D.cust_addr.set(d.id, d.data)); }
       await logAct('Inventory', `Customer address list imported: ${docs.length} customers`); say(`Done: ${docs.length} customers imported.`);
     } else {
-      const ex = await Store.sb.from('pr_suppliers').select('name'); if (ex.error) throw ex.error;
+      const ex = await supAll('name'); if (ex.error) throw ex.error;
       const have = new Set((ex.data || []).map(x => String(x.name).trim().toLowerCase()));
       const add = rows.filter(x => !have.has(x.name.trim().toLowerCase())).map(x => ({name:x.name, under:'Sundry Creditors', addr1:x.addr1, addr2:x.addr2, addr3:x.addr3, state:x.state, pincode:x.pincode, gstin:x.gstin, pan:x.gstin ? x.gstin.slice(2, 12) : '', mobile:'', email:'', exec_id:null, exec_name:'', mgr_id:null, mgr_name:'', updated_at:nowISO()}));
       for (let i = 0; i < add.length; i += 300){ say(`Importing suppliers ${Math.min(i + 300, add.length)} of ${add.length}…`); const r = await Store.sb.from('pr_suppliers').insert(add.slice(i, i + 300)); if (r.error) throw r.error; }
@@ -2725,7 +2727,7 @@ async function avXmlFile(t){
   F['avRes_' + m] = {bad:0, msg:`Importing ${L.length} ${K.one.toLowerCase()}${L.length === 1 ? '' : 's'} from ${file.name}… keep this page open.`}; ACT.nav({dataset:{k:K.regK, keep:1}}); forceRender = true; render();
   // Purchase Invoice: a supplier not in the Supplier List is created (name, GST number, address). Products, HSN, GST %,
   // qty and value stay only inside the voucher: no stock items are created and stock does not change.
-  if (m === 'pi' && SB){ try { const r = await Store.sb.from('pr_suppliers').select('id,name,gstin,addr1,addr2,addr3,state,pincode,mobile,email,exec_id,exec_name,mgr_id,mgr_name,team'); if (!r.error) SUPL = r.data || []; } catch(e){} }
+  if (m === 'pi' && SB){ try { const r = await supAll(); if (!r.error) SUPL = r.data || []; } catch(e){} }
   let ai = 0; impProg(`Importing ${K.one}s`, 0, L.length);
   for (const x of L){ impProg(`Importing ${K.one}s`, ai++, L.length);
     const old = avDup(m, x.po_no, null, null, x.po_date, x.supplier_name);
@@ -3285,7 +3287,7 @@ async function ledXmlFile(t){
   const supL = docs.filter(d => d.kind === 'sup'), TOT = docs.length + supL.length + 1, lp = d => impProg(`Importing ledgers (${cname})`, d, TOT); lp(0);
   try { await Store.setMany('ledgers', docs, d => lp(d)); } catch(e){ F.ledRes = {msg:'Could not save the ledgers: ' + e.message, bad:1}; forceRender = true; render(); return; }
   // suppliers: add the missing Sundry Creditors to the Supplier List (name, GST, address)
-  if (SB){ try { const r = await Store.sb.from('pr_suppliers').select('id,name,gstin,addr1,addr2,addr3,state,pincode,mobile,email,exec_id,exec_name,mgr_id,mgr_name,team'); if (!r.error) SUPL = r.data || []; } catch(e){} }
+  if (SB){ try { const r = await supAll(); if (!r.error) SUPL = r.data || []; } catch(e){} }
   let si = 0;
   for (const x of supL){ lp(docs.length + (++si));
     const sd = {supName:x.name, supGst:x.gstin, supAddr:{addr1:x.addr1, addr2:x.addr2, addr3:x.addr3}};
