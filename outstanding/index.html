@@ -3316,20 +3316,28 @@ function cusOutRows(co){
   return out;
 }
 function viewCusOut(){
-  const co = curCo(), key = co + '|' + ['mat_si', 'mat_cn', 'mat_rcpt', 'mat_jv', 'mat_pay', 'ledgers'].map(c => D[c].size).join(',');
+  const co = curCo(), key = co + '|' + ['mat_si', 'mat_cn', 'mat_rcpt', 'mat_jv', 'mat_pay', 'ledgers', 'entries', 'billing', 'cust_addr'].map(c => D[c].size).join(',');
   if (!F.cusOutC || F.cusOutC.key !== key) F.cusOutC = {key, rows:cusOutRows(co)};
-  const all = F.cusOutC.rows, q = (F.coq || '').trim().toLowerCase(), fa = F.coa || '', areas = [...new Set(all.map(x => x.area).filter(Boolean))].sort();
-  const cells = x => [x.area || '—', fmtD(x.date), x.ref, x.party, inr(x.bal) + ' ' + x.bal, x.due ? fmtD(x.due) : '—', x.od ? x.od + ' d' : ''];
-  const L = all.filter(x => (!fa || x.area === fa) && (!q || [x.ref, x.party, x.area].join(' ').toLowerCase().includes(q)) && cfOk('cuso', cells(x)))
-    .sort((a, b) => (b.od - a.od) || String(a.date).localeCompare(String(b.date)));
-  const tot = L.reduce((a, x) => a + x.bal, 0), od = L.filter(x => x.od > 0), odT = od.reduce((a, x) => a + x.bal, 0), parties = new Set(L.map(x => x.party)).size, P = pg(L, 'cuso', 15);
-  const body = P.items.map(x => `<tr class="clk" data-act="cusOutLed" data-id="${esc(x.lid)}" tabindex="0" title="Open the ledger's Outstanding"><td>${esc(x.area || '—')}</td><td class="nowrap">${fmtD(x.date)}</td><td class="mono">${esc(x.ref)}</td><td class="wrap">${esc(x.party)}</td><td class="r num">${drcr(x.bal)}</td><td class="nowrap">${x.due ? fmtD(x.due) : '—'}</td><td class="r">${x.od ? `<span class="pill" style="background:#fde8e8;color:#b42318">${x.od} d</span>` : ''}</td></tr>`).join('');
-  return `<div class="head"><div><h1>CUS Outstanding</h1><p class="sub">${COS[co].name} · pending bills from the customer ledgers (trial – Admin only) · Customer Outstanding is not changed</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="cusOutX">Export Excel</button></div></div>
-  <div class="hero"><div class="hflex"><div><div class="hk">Total outstanding</div><div class="hv">${compact(tot)}</div><div class="hs">${L.length} bills · ${parties} parties</div></div><div><div class="hk">Overdue</div><div class="hv">${compact(odT)}</div><div class="hs">${od.length} bills${tot ? ' · ' + Math.round(odT * 100 / tot) + '% of total' : ''}</div></div></div></div>
-  <div class="bar sfb" style="margin-top:12px"><label class="sf"><span>Search</span><input data-f="coq" type="search" placeholder="Ref no, party, area" value="${esc(F.coq || '')}" autocomplete="off"></label><label class="sf"><span>Area</span><select data-f="coa"><option value="">All</option>${areas.map(a => `<option ${fa === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label></div>
-  <div class="tw"><table><thead><tr class="ttop"><td colspan="3"></td><td class="r">Total (${L.length})</td><td class="r num">${drcr(r2(tot))}</td><td colspan="2"></td></tr><tr><th>Area</th><th>Date</th><th>Ref No</th><th>Party Name</th><th class="r">Pending Amount</th><th>Due on</th><th class="r">Overdue Days</th></tr>${cfRow('cuso', 7)}</thead>
-  <tbody>${body || '<tr><td colspan="7" class="empty">No pending bills. Import the ledgers (Accounts → Ledgers) and the sales, credit note, receipt and journal vouchers from Tally.</td></tr>'}</tbody></table></div>${P.html}
-  <p class="mut" style="font-size:12px">Same as each ledger's "Outstanding (pending bills)": opening bills + invoices / notes bill-wise less receipts (Agst Ref). Due on = bill date + credit period. Click a row to open that ledger.</p>`;
+  // only customers of the areas we have set up (City 1, OMR, Sriperumbudur…): a customer without an area is left out and comes in
+  // by itself once its area is known (Customer List / Outstanding import) – Santhosh, 03-12-2026
+  const subs0 = mySubs(), okA = new Set(subs0), all = F.cusOutC.rows.filter(x => okA.has(x.area));
+  const subs = subs0.filter(a => all.some(x => x.area === a)), cur = F.cosub && subs.includes(F.cosub) ? F.cosub : 'All';
+  const HUES = ['#5b3df5','#e11d74','#0ea5e9','#12a594','#e08a00','#7c3aed','#e5484d','#0891b2','#4d9a1f','#c026d3'];
+  const lab = a => { const n = execs().filter(u => (u.subs || []).includes(a)).map(u => u.name); return n.length ? a + ' / ' + n.join(', ') : a; };
+  const sumB = r => r.reduce((a, x) => a + x.bal, 0);
+  const tabs = ['All', ...subs].map((a, i) => { const r = a === 'All' ? all : all.filter(x => x.area === a); return `<button class="atile ${a === 'All' ? 'all' : ''} ${cur === a ? 'on' : ''}" style="--h:${HUES[(i - 1 + HUES.length) % HUES.length]}" data-act="cusTab" data-k="${esc(a)}" aria-pressed="${cur === a}"><b title="${esc(lab(a))}">${a === 'All' ? 'All areas' : esc(lab(a))}</b><span class="am">${compact(sumB(r))}</span><small>${r.length} inv.</small></button>`; }).join('');
+  // search boxes above the headings, as in Customer Outstanding
+  const SFC = [['area', 'Area', x => x.area], ['date', 'Date', x => fmtD(x.date)], ['ref', 'Ref No', x => x.ref], ['party', 'Party Name', x => x.party], ['amt', 'Pending Amount', x => inr(x.bal) + ' ' + x.bal], ['due', 'Due on', x => x.due ? fmtD(x.due) : ''], ['od', 'Overdue Days', x => x.od ? String(x.od) : '']];
+  const fOk = x => SFC.every(([k, , g]) => { const v = (F['cs_' + k] || '').trim().toLowerCase(); return !v || String(g(x) || '').toLowerCase().includes(v); });
+  const L = all.filter(x => (cur === 'All' || x.area === cur) && fOk(x)).sort((a, b) => (b.od - a.od) || String(a.date).localeCompare(String(b.date)));
+  const tot = sumB(L), P = pg(L, 'cuso', 15);
+  const body = P.items.map(x => `<tr class="clk" data-act="cusOutLed" data-id="${esc(x.lid)}" tabindex="0" title="Open the ledger's Outstanding"><td>${esc(x.area)}</td><td class="nowrap">${fmtD(x.date)}</td><td class="mono">${esc(x.ref)}</td><td class="wrap">${esc(x.party)}</td><td class="r num">${drcr(x.bal)}</td><td class="nowrap">${x.due ? fmtD(x.due) : '—'}</td><td class="r">${x.od ? `<span class="pill" style="background:#fde8e8;color:#b42318">${x.od} d</span>` : ''}</td></tr>`).join('');
+  return `<div class="head"><div><h1>CUS Outstanding</h1><p class="sub">${COS[co].name} · pending bills from the customer ledgers, areas only (trial – Admin only). Pick an area to filter the list.</p></div><div class="bar" style="margin:0"><button class="btn" data-act="cusOutX">Export Excel</button></div></div>
+  <div class="areas">${tabs}</div>
+  <div class="bar sfb" role="search" aria-label="Search the table">${SFC.map(([k, h]) => `<label class="sf"><span>${h}</span><input data-f="cs_${k}" type="search" placeholder="Search" value="${esc(F['cs_' + k] || '')}" autocomplete="off"></label>`).join('')}</div>
+  <div class="tw"><table><thead><tr class="ttop"><td colspan="3"></td><td class="r">Total (${L.length})</td><td class="r num">${drcr(r2(tot))}</td><td colspan="2"></td></tr><tr><th>Area</th><th>Date</th><th>Ref No</th><th>Party Name</th><th class="r">Pending Amount</th><th>Due on</th><th class="r">Overdue Days</th></tr></thead>
+  <tbody>${body || '<tr><td colspan="7" class="empty">No pending bills for these areas.</td></tr>'}</tbody></table></div>${P.html}
+  <p class="mut" style="font-size:12px">Same as each ledger's "Outstanding (pending bills)": opening bills + invoices / notes bill-wise less receipts (Agst Ref). Only customers with an area are shown; ${F.cusOutC.rows.filter(x => !okA.has(x.area)).length} bills of customers without an area are left out until their area is set. Click a row to open that ledger.</p>`;
 }
 function viewLedOut(L){
   const P = ledPending(L), to = P.reduce((a, x) => a + x.open, 0), tb = P.reduce((a, x) => a + x.bal, 0);
@@ -3368,8 +3376,9 @@ const LEDACT = {
   ledOpen:t => { F.ledI = t.dataset.id; F.ledOut = false; F.ledMon = false; F.pgs = {}; F.ledF = ''; F.ledT = ''; forceRender = true; render(); window.scrollTo(0, 0); },
   ledBack:() => { F.ledI = null; forceRender = true; render(); },
   ledPrint:() => window.print(),
+  cusTab:t => { F.cosub = t.dataset.k; F.pgs = {}; forceRender = true; render(); },
   cusOutLed:t => { if (!isAdm()) return; F.ledI = t.dataset.id; F.ledOut = true; F.ledMon = false; F.pgs = {}; ACT.nav({dataset:{k:'ledgers'}}); F.ledI = t.dataset.id; F.ledOut = true; forceRender = true; render(); },
-  cusOutX:() => { if (!isAdm()) return; const R = (F.cusOutC && F.cusOutC.rows) || []; exportSheet('CUS_Outstanding_' + COS[curCo()].name, 'CUS Outstanding', ['Area', 'Date', 'Ref No', 'Party Name', 'Opening Amount', 'Pending Amount', 'Due on', 'Overdue Days'],
+  cusOutX:() => { if (!isAdm()) return; const okA = new Set(mySubs()), R = ((F.cusOutC && F.cusOutC.rows) || []).filter(x => okA.has(x.area)); exportSheet('CUS_Outstanding_' + COS[curCo()].name, 'CUS Outstanding', ['Area', 'Date', 'Ref No', 'Party Name', 'Opening Amount', 'Pending Amount', 'Due on', 'Overdue Days'],
     [...R].sort((a, b) => String(a.party).localeCompare(String(b.party)) || String(a.date).localeCompare(String(b.date))).map(x => [x.area, fmtD(x.date), x.ref, x.party, x.open, x.bal, x.due ? fmtD(x.due) : '', x.od || 0])); },
   monTog:t => { const k = 'mon_' + t.dataset.k; F[k] = !F[k]; forceRender = true; render(); },
   monPick:t => { const ym = t.dataset.ym; F[t.dataset.fk] = ym + '-01'; F[t.dataset.tk] = monLast(ym); F['mon_' + t.dataset.k] = false; if (t.dataset.k === 'led') F.ledMon = false; F.page = 1; F.pgs = {}; forceRender = true; render(); },
