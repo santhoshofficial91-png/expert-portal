@@ -3251,7 +3251,9 @@ async function ledXmlFile(t){
   const now = new Date().toISOString(), docs = R.list.map(x => { let id = ledId(co, x.name);
     if (seenId.has(id)){ if (seenId.get(id) === x.name) return null; let k = 2; while (seenId.has(id + '_' + k) && seenId.get(id + '_' + k) !== x.name) k++; if (seenId.get(id + '_' + k) === x.name) return null; id = id + '_' + k; }
     seenId.set(id, x.name); const old = D.ledgers.get(id) || {};
-    return {...old, ...x, id, co, openDate:FY_START, by:me()?.id || '', at:now}; }).filter(Boolean);
+    // an opening set from Tally's 31-March Trial Balance / Bills (openSrc) stays: the ledger master's opening is as of the books' start
+    const keep = old.openSrc ? {opening:old.opening, opBills:old.opBills || [], openDate:old.openDate || FY_START} : {openDate:FY_START};
+    return {...old, ...x, id, co, ...keep, by:me()?.id || '', at:now}; }).filter(Boolean);
   let nSup = 0, nCust = 0; const bad = [];
   const supL = docs.filter(d => d.kind === 'sup'), TOT = docs.length + supL.length + 1, lp = d => impProg(`Importing ledgers (${cname})`, d, TOT); lp(0);
   try { await Store.setMany('ledgers', docs, d => lp(d)); } catch(e){ F.ledRes = {msg:'Could not save the ledgers: ' + e.message, bad:1}; forceRender = true; render(); return; }
@@ -3272,7 +3274,74 @@ async function ledXmlFile(t){
   await logAct('Accounts', `Tally ledgers imported (${cname}): ${docs.length} ledgers, ${nSup} suppliers and ${nCust} customers added`);
   forceRender = true; render();
 }
-document.addEventListener('change', ev => { if (ev.target.id === 'led_xml') ledXmlFile(ev.target); });
+/* ---------- Opening balances on 1-April from Tally (Santhosh, 03-12-2026) ----------
+   The ledger master's OPENINGBALANCE is as of the start of the books, not 1-April of this year. Tally's Trial Balance (closing
+   as on 31-March, Alt+E → XML) gives each ledger's opening, and Tally's Bills Receivable/Payable (as on 31-March) gives the
+   pending bills. Income & expense ledgers start the year at 0 (their total goes into Profit & Loss A/c). Vouchers are not touched. */
+const PL_GRP = g => { g = String(g || '').toLowerCase();
+  if (/advance|adavnce|payable|deposit|loan|receivable|provision|asset|liabilit|capital|drawing|cash|bank (accounts|cc)|\bod\b|gst|duties|tds|branch|suspense|stock|current account|credit card/.test(g)) return false;
+  return /^(sales|purchase) accounts$|expense|\bexp\b|income|benefit|finance cost|salary|charges?\b|logestics|logistics|audit|promotion|marketing|repair|power|insurance|incentive|govt fee|government tax|postage|commission|depreciation|current tax|tneb|freight|maintenence|maintenance|manufacturing|^order$|^sample$|^warehouse$/.test(g); };
+function tallyOpenFiles(texts){
+  const dec = v => String(v || '').replace(/&#13;|&#10;|&#xD;|&#xA;/gi, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/\s+/g, ' ').trim();
+  const num = v => { const m = String(v || '').replace(/,/g, '').match(/-?\d+(?:\.\d+)?/); return m ? +m[0] : 0; };
+  const MON = {jan:1, feb:2, mar:3, apr:4, may:5, jun:6, jul:7, aug:8, sep:9, oct:10, nov:11, dec:12};
+  const ymd = v => { const m = /^(\d{1,2})-([A-Za-z]{3})-(\d{2,4})$/.exec(String(v || '').trim()); if (!m || !MON[m[2].toLowerCase()]) return ''; const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${String(MON[m[2].toLowerCase()]).padStart(2, '0')}-${m[1].padStart(2, '0')}`; };
+  const tb = new Map(), bills = new Map(); let hasTb = false, hasBills = false;
+  texts.forEach(t => {
+    if (/<DSPACCNAME>/.test(t)){ hasTb = true;
+      const re = /<DSPDISPNAME>([\s\S]*?)<\/DSPDISPNAME>[\s\S]*?<DSPCLDRAMTA>([\s\S]*?)<\/DSPCLDRAMTA>[\s\S]*?<DSPCLCRAMTA>([\s\S]*?)<\/DSPCLCRAMTA>/g; let m;
+      while ((m = re.exec(t))) { const n = dec(m[1]); if (n) tb.set(n, r2(-num(m[2]) - num(m[3]))); } }   // Dr comes as minus: Dr +, Cr −
+    if (/<BILLFIXED>/.test(t)){ hasBills = true;
+      const re = /<BILLFIXED>([\s\S]*?)<\/BILLFIXED>\s*<BILLCL>([\s\S]*?)<\/BILLCL>(?:\s*<BILLDUE>([\s\S]*?)<\/BILLDUE>)?/g; let m;
+      while ((m = re.exec(t))) { const g = k => { const x = new RegExp(`<${k}>([\\s\\S]*?)</${k}>`).exec(m[1]); return x ? dec(x[1]) : ''; };
+        const party = g('BILLPARTY'), ref = g('BILLREF'), date = ymd(g('BILLDATE')), due = ymd(dec(m[3])), amt = r2(-num(m[2]));
+        if (!party || !amt) continue;
+        const days = date && due ? Math.max(0, Math.round((new Date(due) - new Date(date)) / 864e5)) : 0;
+        (bills.get(party) || bills.set(party, []).get(party)).push({ref:ref || '(no ref)', date, amt, days}); } }
+  });
+  return {tb, bills, hasTb, hasBills};
+}
+async function ledOpenFile(t){
+  const files = [...t.files]; t.value = ''; if (!files.length) return;
+  if (!canLedEdit()){ toast('Only the Admin and Anbu can change ledgers.'); return; }
+  let R; try { R = tallyOpenFiles(await Promise.all(files.map(f => xmlText(f)))); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
+  if (!R.hasTb && !R.hasBills){ toast('This is not a Tally Trial Balance or Bills Outstanding XML. See the steps under the button.'); return; }
+  const co = curCo(), cname = COS[co].name, L = [...D.ledgers.values()].filter(x => x.co === co);
+  if (!L.length){ toast(`No ledgers in ${cname} yet. Import the ledgers first.`); return; }
+  // ledger name → ledger: the same name first, then the name without spaces / dots / case
+  const byName = new Map(L.map(x => [x.name, x])), byKey = new Map(); L.forEach(x => { const k = pkc(x.name); if (!byKey.has(k)) byKey.set(k, x); });
+  const find = n => byName.get(n) || byKey.get(pkc(n));
+  const tbL = new Map(), miss = [];
+  R.tb.forEach((v, n) => { const x = find(n); if (x) tbL.set(x.id, r2((tbL.get(x.id) || 0) + v)); else if (v && !/^opening stock$/i.test(n)) miss.push(n); });
+  const bL = new Map(), missB = new Set();
+  R.bills.forEach((arr, n) => { const x = find(n); if (x) bL.set(x.id, [...(bL.get(x.id) || []), ...arr]); else missB.add(n); });
+  // income & expense ledgers start at 0 – their year's total goes into Profit & Loss A/c, so the trial balance still agrees
+  let plSum = 0, nPL = 0; const plL = L.find(x => /^profit\s*&\s*loss/i.test(x.name));
+  const now = new Date().toISOString(), docs = [];
+  L.forEach(x => {
+    const pl = x.kind === 'oth' && PL_GRP(x.group), d = {...x};
+    if (R.hasTb){ let v = tbL.get(x.id) || 0; if (pl){ if (v) nPL++; plSum += v; v = 0; } d.opening = v; }
+    if (R.hasBills) d.opBills = bL.get(x.id) || [];
+    else if (R.hasTb && !x.openSrc) d.opBills = [];   // the master's old bills don't belong to 1-April
+    d.openDate = FY_START; d.openSrc = 'tally'; d.openAsOf = FY_START; d.by = me()?.id || ''; d.at = now;
+    if (+d.opening !== +x.opening || JSON.stringify(d.opBills || []) !== JSON.stringify(x.opBills || []) || !x.openSrc) docs.push(d);
+  });
+  if (R.hasTb && plL){ const d = docs.find(y => y.id === plL.id) || (docs.push({...plL, openDate:FY_START, openSrc:'tally', openAsOf:FY_START, at:now}), docs[docs.length - 1]); d.opening = r2((d.opening || 0) + plSum); }
+  const nB = [...bL.values()].reduce((a, b) => a + b.length, 0);
+  const msg = `Set the opening balances of ${cname} as on ${fmtD(FY_START)} from Tally?\n\n` +
+    (R.hasTb ? `• Trial Balance: ${tbL.size} ledgers matched${miss.length ? `, ${miss.length} names not found here` : ''}. Ledgers not in the Trial Balance get 0. ${nPL} income/expense ledgers start at 0 (their total goes into Profit & Loss A/c).\n` : '') +
+    (R.hasBills ? `• Bills: ${nB} pending bills for ${bL.size} ledgers${missB.size ? `, ${missB.size} names not found here` : ''}.\n` : '') +
+    `\n${docs.length} ledgers will change. Vouchers are not touched.`;
+  if (!confirm(msg)) return;
+  F.ledRes = {busy:true, msg:`Saving the openings of ${docs.length} ledgers… keep this page open.`}; forceRender = true; render();
+  const lp = d => impProg(`Opening balances (${cname})`, d, docs.length || 1); lp(0);
+  try { if (docs.length) await Store.setMany('ledgers', docs, d => lp(d)); } catch(e){ F.ledRes = {msg:'Could not save the openings: ' + e.message, bad:1}; forceRender = true; render(); return; }
+  lp(docs.length || 1); F.cusOutC = null;
+  const nf = [...miss, ...missB].slice(0, 8);
+  F.ledRes = {bad:nf.length, msg:`Opening balances as on ${fmtD(FY_START)} set for ${cname}: ${docs.length} ledgers changed.${nf.length ? ` Not found in the ledgers (import the ledgers again, then this file): ${nf.join(', ')}${miss.length + missB.size > 8 ? '…' : ''}` : ''}`};
+  forceRender = true; render();
+}
+document.addEventListener('change', ev => { if (ev.target.id === 'led_xml') ledXmlFile(ev.target); if (ev.target.id === 'led_open') ledOpenFile(ev.target); });
 const FY_START = (() => { const [y, m] = TODAY.split('-').map(Number); return (m >= 4 ? y : y - 1) + '-04-01'; })();
 // the vouchers of one ledger: Purchase Invoices (Cr, supplier) and Sales Invoices (Dr, customer) of the same company
 function ledMoves(L){
@@ -3288,7 +3357,7 @@ function viewLedgers(){
   const list = all.filter(x => (!kd || x.kind === kd) && (!q || [x.name, x.group, x.gstin, x.addr1, x.addr2, x.addr3].join(' ').toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name));
   const P = pg(list, 'ledlist', 50), tot = list.reduce((a, x) => a + (+x.opening || 0), 0);
   const R = F.ledRes, note = R ? `<div class="note ${R.bad ? '' : 'good'}" style="margin-bottom:10px">${esc(R.msg)}</div>` : '';
-  const imp = canLedEdit() ? `<label class="btn pri" for="led_xml" style="cursor:pointer">📄 Import Tally ledgers (XML)</label><input id="led_xml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : '';
+  const imp = canLedEdit() ? `<label class="btn pri" for="led_xml" style="cursor:pointer">📄 Import Tally ledgers (XML)</label><input id="led_xml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px"><label class="btn" for="led_open" style="cursor:pointer" title="Tally: Trial Balance as on 31-March (Alt+E, XML) and/or Bills Receivable/Payable as on 31-March (Alt+E, XML). You can pick both files together.">📥 Import opening (${fmtD(FY_START)})</label><input id="led_open" type="file" multiple accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : '';
   const body = P.items.map(x => `<tr class="clk" data-act="ledOpen" data-id="${esc(x.id)}" tabindex="0"><td class="wrap"><b>${esc(x.name)}</b>${x.gstin ? `<div class="mut mono" style="font-size:12px">${esc(x.gstin)}</div>` : ''}</td><td class="wrap">${esc(x.group || '')}</td><td>${LED_KIND[x.kind] || ''}</td><td class="r num">${drcr(x.opening)}</td><td class="r num">${drcr(ledClosing(x))}</td></tr>`).join('');
   return `<div class="head"><div><h1>Ledgers</h1><p class="sub">${COS[co].name} · ${all.length} ledgers · click one to see its statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${imp}${XB('xLedgers')}</div></div>
   ${note}${canLedEdit() && !all.length ? `<div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 6px">Import the ${COS[co].name} ledgers from Tally</h2><p class="mut" style="margin:0">Open the ${COS[co].name} company in Tally → Gateway → Display → List of Accounts → Alt+E (Export) → Format: XML (Data Interchange) → Export. Then press "Import Tally ledgers (XML)" here. Name, group, GST number, address and opening balance come in. Sundry Creditors are also added to the Supplier List, Sundry Debtors to the Customer List. Importing again updates the opening balances.</p></div>` : ''}
@@ -3303,6 +3372,7 @@ function ledPending(L, ents){
     if (type !== 'agst'){ if (!x.open || (date && date < x.date)) x.date = date || x.date; x.open = r2(x.open + amt); if (days) x.days = days; } x.bal = r2(x.bal + amt); M.set(k, x); };
   (L.opBills || []).forEach(b => add(b.ref, b.date || FY_START, +b.amt || 0, 'new', b.days));
   if (!(L.opBills || []).length && +L.opening) add('Opening balance', L.openDate || FY_START, +L.opening, 'new', 0);
+  else if ((L.opBills || []).length){ const d = r2((+L.opening || 0) - L.opBills.reduce((a, b) => a + (+b.amt || 0), 0)); if (Math.abs(d) >= 1) add('On account (opening)', L.openDate || FY_START, d, 'new', 0); }
   (ents || entOf(L, vchEntries(L.co))).forEach(e => (e.bills || []).forEach(b => { if (b.type === 'acc') return; add(b.ref, e.date, (e.dr ? 1 : -1) * (+b.amt || 0), b.type, b.days); }));
   return [...M.values()].filter(x => Math.abs(x.bal) >= 0.01).map(x => { const due = x.date ? addDays(x.date, x.days || 0) : ''; return {...x, due, od:due && due < TODAY ? Math.round((new Date(TODAY) - new Date(due)) / 864e5) : 0}; })
     .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.ref).localeCompare(String(b.ref), undefined, {numeric:true}));
