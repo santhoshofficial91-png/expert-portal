@@ -1046,7 +1046,7 @@ document.addEventListener('click',function(e){var b=e.target.closest&&e.target.c
    var q=await SB.functions.invoke('advice-mail',{body:{kind:k,id:r[0],resend:true,pdf:x?b64(x.buf):'',filename:x?x.f:''}});var res=q.data||{};if(q.error&&!res.error){try{res=await q.error.context.json()}catch(_){res={error:q.error.message}}}
    if(!res.ok)throw new Error(res.error||'unknown error');
    d.querySelector('.row').innerHTML='<button class="btn" type="button" id="arc">Close</button>';d.querySelector('#arc').onclick=function(){d.remove()};
-   er.style.color='#0c7d70';er.textContent='Mail sent to '+res.to+(res.cc&&res.cc.length?' · CC '+res.cc.join(', '):'')+(res.pdf?' · advice PDF attached':' · no PDF attached');
+   if(window.advmReload)window.advmReload();er.style.color='#0c7d70';er.textContent='Mail sent to '+res.to+(res.cc&&res.cc.length?' · CC '+res.cc.join(', '):'')+(res.pdf?' · advice PDF attached':' · no PDF attached');
   }catch(err){ok.disabled=false;ok.textContent='Send mail';er.textContent='Not sent: '+err.message}};
 },true);
 window.advRun=async function(files,log,kind){var ex=kind==='exp',out=[];var items=[];
@@ -1065,7 +1065,7 @@ window.advRun=async function(files,log,kind){var ex=kind==='exp',out=[];var item
  if(out.some(function(o){return o.ok}))await save();
  if(paidNow.length){var sent=await (ex?advChatE:advChat)(paidNow);out.forEach(function(o){var x=sent[o.id];if(x)o.msg+=' · '+x})}
  if(ex)Object.keys(PDFS).forEach(function(id){var r=EXP.filter(function(y){return y[0]===id})[0];if(r)advKeep('exp',id,PDFS[id],(r[19]||{}).ref)});
- if(paidNow.length&&!ex){if(log)log('Sending payment advice mails ...');var ml=await advMail(paidNow,PDFS,'pay');out.forEach(function(o){var x=ml[o.id];if(x)o.msg+=' · '+x})}
+ if(paidNow.length&&!ex){if(log)log('Sending payment advice mails ...');var ml=await advMail(paidNow,PDFS,'pay');if(window.advmReload)window.advmReload();out.forEach(function(o){var x=ml[o.id];if(x)o.msg+=' · '+x})}
  return out};
 /* each request that just became Paid: its payment advice goes to the requester's chat (the Chat box in the portal) */
 async function advChat(L){var res={};for(var r of L){var to=r[21];if(!to){res[r[0]]='no requester to send the advice to';continue}if(to===ME.id){res[r[0]]='advice not sent to chat (your own request)';continue}
@@ -1221,7 +1221,16 @@ document.addEventListener('click',function(e){var b=e.target.closest&&e.target.c
 (function(){
 var SEL={};
 function isAdm(){return ME&&ME.role==='admin'&&!ME.sub}
-function deco(){var v=document.getElementById('view');if(!v||!isAdm()||(CUR!=='paid'&&CUR!=='expaid'))return;
+/* under every request on Supplier Paid Request / Expense Paid Request: when its payment advice mail went (automatic or ticked),
+   like "✉ Mailed" in the Receipt List – so it is clear whether the mail has gone (Santhosh, 03-12-2026) */
+var ADVM=null,ADVL=null,ADVT=0;
+function loadAdvm(force){if(ADVL)return;if(ADVM&&!force&&Date.now()-ADVT<30000)return;ADVL=SB.from('docs').select('id,data').eq('col','advmail').then(function(q){var m={};(q.data||[]).forEach(function(x){var d=x.data||{};if(!d.id)return;var o=m[d.id]||{at:'',n:0,to:''};if((d.at||'')>o.at){o.at=d.at;o.to=d.to||''}o.n+=(+d.sends||1);m[d.id]=o});ADVM=m;ADVT=Date.now();ADVL=null;document.querySelectorAll('#view .amail').forEach(function(x){x.remove()});markMail()},function(){ADVL=null})}
+window.advmReload=function(){loadAdvm(true)};
+function amWhen(s){try{return new Date(s).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:true})}catch(e){return s}}
+function markMail(){var v=document.getElementById('view');if(!v||(CUR!=='paid'&&CUR!=='expaid'))return;loadAdvm();if(!ADVM)return;
+ v.querySelectorAll('tbody tr').forEach(function(tr){if(tr.querySelector('.amail'))return;for(var j=0;j<Math.min(3,tr.cells.length);j++){var c=tr.cells[j],t=((c.firstChild&&c.firstChild.nodeType===3?c.firstChild.textContent:c.textContent)||'').trim().split(/\s/)[0],m=/^(PR|EX)-\d+$/.exec(t);if(!m)continue;
+  var a=ADVM[t];c.insertAdjacentHTML('beforeend','<div class="amail" style="font-size:11px;line-height:1.25;margin-top:3px;white-space:nowrap;'+(a?'color:#0c7d70':'color:#b42318')+'" title="'+(a?'Last mail to '+esc(a.to):'')+'">'+(a?'✉ Mail sent<br>'+esc(amWhen(a.at))+(a.n>1?' ('+a.n+'×)':''):'✉ Mail not sent')+'</div>');break}})}
+function deco(){var v=document.getElementById('view');if(v&&(CUR==='paid'||CUR==='expaid'))markMail();if(!v||!isAdm()||(CUR!=='paid'&&CUR!=='expaid'))return;
  // Expense Paid Request: no separate Resend column – the bold Resend mail button above uses the row ticks (Santhosh, 03-12-2026)
  if(CUR==='expaid'){var tw=v.querySelector('.tw')||(v.querySelector('table')||{}).parentNode;if(!v.querySelector('#rsbar')&&tw&&tw.parentNode){var bx=document.createElement('div');bx.id='rsbar';bx.style.cssText='display:flex;gap:10px;align-items:center;margin:0 0 8px;flex-wrap:wrap';tw.parentNode.insertBefore(bx,tw)}rsSync();return}
  v.querySelectorAll('table').forEach(function(tb){var rows=[].slice.call(tb.querySelectorAll('tbody tr')).filter(function(tr){return tr.querySelector('[data-advre]')});if(!rows.length)return;
@@ -1248,7 +1257,7 @@ async function run(){var ks=Object.keys(SEL);if(!ks.length)return;var L=ks.map(f
    try{var q=await SB.functions.invoke('advice-mail',{body:{kind:x.k,id:x.r[0],resend:true}});var res=q.data||{};if(q.error&&!res.error){try{res=await q.error.context.json()}catch(_){res={error:q.error.message}}}
     if(!res.ok)throw new Error(res.error||'unknown error');good++;c.innerHTML='✅ Sent to '+esc(res.to)+(res.pdf?' · PDF attached':' · <b>no PDF</b> (use Resend mail on this row to pick it)');delete SEL[x.k+'|'+x.r[0]];document.querySelectorAll('.epick:checked').forEach(function(cb){var rr=EXP[+cb.dataset.p];if(rr&&x.k==='exp'&&rr[0]===x.r[0])cb.checked=false})}
    catch(err){c.textContent='❌ Not sent: '+err.message}}
-  d.querySelector('.row').innerHTML='<span style="margin-right:auto"><b>'+good+'</b> of '+L.length+' sent.</span><button class="btn" type="button" id="rsc">Close</button>';d.querySelector('#rsc').onclick=function(){d.remove();render(CUR)}};
+  loadAdvm(true);d.querySelector('.row').innerHTML='<span style="margin-right:auto"><b>'+good+'</b> of '+L.length+' sent.</span><button class="btn" type="button" id="rsc">Close</button>';d.querySelector('#rsc').onclick=function(){d.remove();render(CUR)}};
 }
 document.addEventListener('change',function(e){var t=e.target;if(t.classList&&t.classList.contains('rsbox')){if(t.checked)SEL[t.dataset.rk]=1;else delete SEL[t.dataset.rk];bar();return}
  if(t.classList&&t.classList.contains('rsall')){var tb=t.closest('table');tb.querySelectorAll('.rsbox').forEach(function(b){b.checked=t.checked;if(t.checked)SEL[b.dataset.rk]=1;else delete SEL[b.dataset.rk]});bar()}});
