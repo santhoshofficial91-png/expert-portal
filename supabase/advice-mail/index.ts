@@ -21,7 +21,8 @@ const SUP_CC = ['accounts3@expertcorporatesolutions.com'];
 const PO_FROM = 'accounts3@expertcorporatesolutions.com';
 const PO_PASS = (Deno.env.get('ACCOUNTS3_APP_PASSWORD') || '').replace(/\s+/g, '');
 // internal mails: accounts@, bala@ and sam@ are always in CC (left out only when they are the sender or already in To);
-// shanmugam@ comes with supplier advices and PO mails (FIXED_CC), not with expense advices
+// shanmugam@ comes only with supplier payment advices and receipt mails (FIXED_CC) – not with expense advices or PO mails (Santhosh, 03-12-2026)
+const MGMT_NO_SH = FIXED_CC.filter((x) => !/^shanmugam@/i.test(x));
 const MUST_CC = ['accounts@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com'];
 const withMust = (to: string[], cc: string[], from: string) => { const skip = new Set([...to, from].map((x) => x.toLowerCase())); return [...new Map([...cc, ...MUST_CC].filter((x) => !skip.has(x.toLowerCase())).map((x) => [x.toLowerCase(), x])).values()]; };
 // ENQ numbers for internal mails (subject + body), so every mail of one enquiry can be found by searching its number:
@@ -71,7 +72,7 @@ Deno.serve(async (req) => {
       if (!to) return json({ error: (u ? u.name + ' has no mail ID' : 'no executive on this PO') }, 400);
       const mid = (por && por.mgr) || u?.managerId || u?.prManagerId, m = mid ? await getDoc('users', mid) : null;
       // accounts3@ is the sender, so accounts@ takes its place in CC
-      const cc = [...new Map([...(m && ok(m.email) ? [String(m.email).trim()] : []), ...FIXED_CC, FROM]
+      const cc = [...new Map([...(m && ok(m.email) ? [String(m.email).trim()] : []), ...MGMT_NO_SH, FROM]
         .filter((x) => x.toLowerCase() !== to.toLowerCase() && x.toLowerCase() !== PO_FROM.toLowerCase()).map((x) => [x.toLowerCase(), x])).values()];
       const poNo = (po && po.no) || (por && por.poNo) || '', sup = (po && po.supName) || (por && por.supName) || '';
       const L = ((po && po.lines) || []) as any[];

@@ -21,9 +21,10 @@ const FIN_FROM = 'finance@expertcorporatesolutions.com', FIN_PASS = (Deno.env.ge
 const DLV_TEAM = ['74d4815e-c232-48cd-9cea-dfaa56a21e48', 'db4498a1-51a1-460a-b24a-e58cfc0aa615'];
 const FIN_ID = '1a526353-236f-4bfe-9312-4f6e7cfc015a';
 const DOMAIN = 'expertcorporatesolutions.com';
-// internal mails: accounts@, bala@ and sam@ always in CC; invoice mails also shanmugam@ (left out only when they are the sender or already in To)
+// internal mails: accounts@, bala@ and sam@ always in CC (left out only when they are the sender or already in To);
+// shanmugam@ is NOT in delivery / invoice mails – only in supplier payment advices and receipt mails (Santhosh, 03-12-2026)
 // accounts3@ (Hariharan, accounts team) too on the invoice request and the invoice reply (Santhosh, 02-12-2026)
-const MUST_CC = ['accounts@expertcorporatesolutions.com', 'accounts3@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com', 'shanmugam@expertcorporatesolutions.com'];
+const MUST_CC = ['accounts@expertcorporatesolutions.com', 'accounts3@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com'];
 const withMust = (to: string[], cc: string[], from: string) => { const skip = new Set([...to, from].map((x) => x.toLowerCase())); return [...new Map([...cc, ...MUST_CC].filter((x) => !skip.has(x.toLowerCase())).map((x) => [x.toLowerCase(), x])).values()]; };
 
 // ENQ numbers for internal mails (subject + body), so every mail of one enquiry can be found by searching its number:
@@ -129,7 +130,7 @@ Deno.serve(async (req) => {
       if (!blob) return json({ error: 'Could not open the invoice file' }, 500);
       const pdfx = /\.pdf$/i.test(f.name), invNo = String(body.invNo || iv.invNo || '').trim();
       // reply all: back to delivery@ and everyone who was on the request (finance@ itself left out)
-      const to = [DLV_FROM], cc = withMust(to, [...new Map([...(iv.cc || [])].filter((x: string) => ok(x) && ![low(DLV_FROM), low(FIN_FROM)].includes(low(x))).map((x: string) => [low(x), x])).values()], FIN_FROM);
+      const to = [DLV_FROM], cc = withMust(to, [...new Map([...(iv.cc || [])].filter((x: string) => ok(x) && ![low(DLV_FROM), low(FIN_FROM), 'shanmugam@expertcorporatesolutions.com'].includes(low(x))).map((x: string) => [low(x), x])).values()], FIN_FROM);
       const si = body.siId ? await getDoc('mat_si', String(body.siId)) : null, sl = ((si?.lines || []) as any[]);
       const EQ = [...new Set([...enqOf([si?.enq, ...sl.map((l) => l.enq)], sl.map((l) => l.name)), ...EQ0])];
       // same subject as the request (only "Re: " in front) and pointing at the request mail, so Gmail keeps it in one thread
