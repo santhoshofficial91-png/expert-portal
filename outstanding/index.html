@@ -1690,6 +1690,7 @@ const POACT = {
     await Store.set('mat_po', x.id, {...x, closed:!x.closed, closedBy:S.me, closedAt:nowISO()}); await logAct('Inventory', `Purchase Order ${x.closed ? 'reopened' : 'closed short'}: ${x.no}`); forceRender = true; render(); },
   poRecv:t => { const x = D.mat_po.get(t.dataset.id); if (!x) return; F.mi = poToGrn(x); F.miAis = `Filled from ${x.no}. Type the supplier invoice number and date, check the quantities and save.`; F.justSaved = ''; ACT.nav({dataset:{k:'mat_in_new'}}); },
   poFill:() => { const d = F.mi, po = d && D.mat_po.get(d.po); if (!po) return; const add = poToGrn(po).lines.filter(x => !d.lines.some(l => l.po === po.id && l.pl === x.pl)); d.lines = d.lines.filter(l => String(l.name || '').trim() || (l.item && l.item !== '__new') || +l.qty).concat(add); toastOk(`Added ${add.length} product${add.length === 1 ? '' : 's'} from ${po.no}.`); forceRender = true; render(); },
+  saleSkip:() => { if ((F.dcQ || []).length) saleOpen(F.dcQ.shift()); },
   poUnlink:() => { const d = F.mi; if (!d) return; delete d.po; delete d.poNo; d.lines.forEach(l => { delete l.po; delete l.pl; delete l.enq; delete l.exWhy; }); forceRender = true; render(); },
   xPoRep:() => exportSheet('PO_vs_Received_' + TODAY, 'PO vs Received', ['PO no', 'PO date', 'Supplier', 'ENQ', 'Stock item', 'Product as on PO', 'PO qty', 'Received', 'Difference', 'Diff value', 'GRN no', 'Reason', 'Status'],
     poRepRows().map(r => [r.po.no, r.po.date, r.po.supName, r.l.enq || r.po.enq || '', r.l.item ? itemLbl(r.l.item) : '', r.l.name, +r.l.qty || 0, r.l.recv, r.diff, r.dv, r.l.grns.join(', '), r.l.why.join(', '), r.lst]), [16, 12, 28, 10, 34, 34, 10, 10, 10, 12, 18, 18, 16]),
@@ -1718,44 +1719,63 @@ function itemNames(id){ const N = [D.inv_items.get(id)?.name || ''];
   D.mat_in.forEach(g => (g.lines || []).forEach(l => { if (l.item === id && l.name) N.push(l.name); }));
   D.mat_po.forEach(po => poLinesX(po).forEach(l => { if (l.item === id && l.name) N.push(l.name); }));
   D.mat_map.forEach(m => { if (m.item === id && m.name) N.push(m.name); }); return [...new Set(N.filter(Boolean))]; }
-function saleMatch(l, enqHead, st, used){
-  const enq = enqOf(l.name) || String(enqHead || '').split(/[,\s]+/).filter(Boolean)[0] || '', C = [...enqItems(enq)];
-  const score = id => Math.max(0, ...itemNames(id).map(n => poNameScore(enqStrip(l.name), enqStrip(n))));
-  let item = '', sc = 0;
-  if (C.length){ const R = C.map(id => [id, score(id)]).sort((a, b) => b[1] - a[1]); [item, sc] = R[0]; }
-  else { item = guessItem(l.name, l.hsn) || ''; sc = item ? score(item) : 0; }
-  const have = item ? Math.max(0, (st.get(item)?.q || 0) - (used[item] || 0)) : 0, need = +l.qty || 0;
-  return {enq, enqOk:C.length > 0, item, nameOk:!!item && sc >= 2, stockOk:!!item && need > 0 && have >= need - 1e-9, have, score:sc};
+// Invoice line → stock item: a stock item ON HAND whose name is close enough is taken first; otherwise the ENQ number
+// (the "-1234" / "-1234-A" after the product name, also on the GRN / PO lines) narrows the items and the closest name wins
+function saleNames(){ const M = new Map(), add = (id, n) => { if (!id || id === '__new' || !n) return; (M.get(id) || M.set(id, new Set()).get(id)).add(n); };
+  D.inv_items.forEach(x => add(x.id, x.name)); D.mat_in.forEach(g => (g.lines || []).forEach(l => add(l.item, l.name)));
+  D.mat_po.forEach(po => (po.lines || []).forEach(l => add(l.item, l.name))); D.mat_map.forEach(m => add(m.item, m.name)); return M; }
+function saleMatch(l, enqHead, st, used, NM){
+  NM = NM || saleNames(); const enq = enqOf(l.name) || String(enqHead || '').split(/[,\s]+/).filter(Boolean)[0] || '', nm = enqStrip(l.name), k = normName(nm), need = +l.qty || 0;
+  const W = Math.max(1, poWords(nm).length), score = id => Math.max(0, ...[...(NM.get(id) || [])].map(n => normName(enqStrip(n)) === k ? 99 : poNameScore(nm, enqStrip(n))));
+  const left = id => Math.max(0, (st.get(id)?.q || 0) - (used[id] || 0)), E = enqItems(enq);
+  let item = '', sc = 0, how = '';
+  // 1) closing stock, by name
+  st.forEach((s, id) => { if (!(s.q > 0) || !D.inv_items.has(id)) return; const v = score(id) + (left(id) >= need - 1e-9 ? .25 : 0) + (E.has(id) ? .5 : 0); if (v > sc){ sc = v; item = id; } });
+  if (item && (sc >= 99 || (sc >= 2 && sc / W >= .6))) how = 'name';
+  else { // 2) ENQ number + similar name
+    let bi = '', bs = -1; E.forEach(id => { const v = score(id) + (left(id) > 0 ? 1 : 0) + (left(id) >= need - 1e-9 ? .5 : 0); if (v > bs){ bs = v; bi = id; } });
+    if (bi){ item = bi; sc = score(bi); how = 'enq'; }
+    else if (!(item && sc >= 2)){ item = guessItem(l.name, l.hsn) || guessItem(nm, l.hsn) || ''; sc = item ? score(item) : 0; how = item ? 'guess' : ''; } else how = 'name'; }
+  const have = item ? left(item) : 0;
+  return {enq, enqOk:E.size > 0 && E.has(item), item, how, nameOk:!!item && (sc >= 2 || sc / W >= .5), stockOk:!!item && need > 0 && have >= need - 1e-9, have, score:sc};
 }
+function saleDc(x, st, used, NM, file){
+  const inv = String(x.inv_no || '').trim(), enqH = String(x.enq || '').replace(/[^\d,\s]/g, '').trim();
+  const L = (x.lines || []).filter(l => l && String(l.name || '').trim() && +l.qty > 0).map(l => { const nm = String(l.name).replace(/\s+/g, ' ').trim(), m = saleMatch({...l, name:nm}, enqH, st, used, NM); if (m.item) used[m.item] = (used[m.item] || 0) + (+l.qty || 0);
+    const rate = m.item ? r2(st.get(m.item)?.rate || 0) : 0; return {chk:{...m, name:nm, qty:+l.qty, saleRate:+l.rate || 0}, line:{item:m.item, qty:r2(l.qty), rate, value:r2((+l.qty || 0) * rate), saleName:nm, enq:m.enq}}; });
+  let g = String(x.buyer_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); if (OUR_GSTS.includes(g)) g = '';
+  const party = custFind(x.buyer_name, g) || String(x.buyer_name || '').replace(/\s+/g, ' ').trim(), tm = partyTeam(party), ca = custAddr(party);
+  const dup = [...D.mat_dc.values()].find(d => inv && (normName(d.invNo) === normName(inv) || normName(d.refNo) === normName(inv)));
+  return {kind:'dc', date:TODAY, comp:'Expert', party, exec:tm.exec || '', mgr:tm.mgr || '', remarks:'Against sales invoice ' + inv,
+    addr1:String(x.buyer_addr1 || '').trim() || (ca && ca.addr1) || '', addr2:String(x.buyer_addr2 || '').trim() || (ca && ca.addr2) || '', addr3:String(x.buyer_addr3 || '').trim() || (ca && ca.addr3) || '', gstin:g || (ca && ca.gstin) || '', addrFor:party, keepCust:!!ca,
+    invNo:inv, invDate:ymdOk(x.inv_date) || '', refNo:inv, otherRef:[...new Set(L.map(r => r.chk.enq).filter(Boolean))].map(e => 'ENQ-' + e).join(', ') || (enqH ? 'ENQ-' + enqH : ''), orderNo:String(x.order_no || '').trim(),
+    lines:L.map(r => r.line), sale:{inv, file:file.name, dup:dup ? dup.no : '', checks:L.map(r => r.chk)}};
+}
+const saleSay = d => { const C = d.sale.checks, ok = C.filter(c => c.nameOk && c.stockOk && c.item).length, q = (F.dcQ || []).length, n = d.sale.n > 1 ? `Invoice ${d.sale.i} of ${d.sale.n}: ` : '';
+  return n + (d.sale.dup ? `This sales invoice already has ${d.sale.dup}. Check before saving again.` : !C.length ? 'No product rows were read. Type the DC instead.' : ok === C.length ? `All ${C.length} line${C.length === 1 ? '' : 's'} matched with the closing stock. Check and press Save DC.` : `${ok} of ${C.length} lines matched. Fix the red lines, then save.`) + (q ? ` ${q} more invoice${q === 1 ? '' : 's'} open one by one after you save this one.` : ''); };
+function saleOpen(d){ d.no = vno('mat_dc', 'DC'); F.dc = d; F.slAis = saleSay(d); forceRender = true; render(); document.getElementById('slchk')?.scrollIntoView({block:'start'}); }
 async function saleFile(t){
   const file = t.files && t.files[0]; if (!file) return; t.value = '';
   if (!SB && !window.__testAi){ toast('Reading files works only on the live site.'); return; }
   const say = x => { F.slAis = x; const e = document.getElementById('sl_ais'); if (e) e.textContent = x; };
   const t0 = Date.now(), tick = setInterval(() => say('Reading the sales invoice with AI… ' + Math.round((Date.now() - t0) / 1000) + ' s'), 1000);
-  try { say('Reading the sales invoice with AI…'); const x = await aiDoc(file, 'sale'); clearInterval(tick);
-    const st = stockMap(), used = {}, inv = String(x.inv_no || '').trim(), enqH = String(x.enq || '').replace(/[^\d,\s]/g, '').trim();
-    const L = (x.lines || []).filter(l => l && String(l.name || '').trim() && +l.qty > 0).map(l => { const nm = String(l.name).replace(/\s+/g, ' ').trim(), m = saleMatch({...l, name:nm}, enqH, st, used); if (m.item) used[m.item] = (used[m.item] || 0) + (+l.qty || 0);
-      const rate = m.item ? r2(st.get(m.item)?.rate || 0) : 0; return {chk:{...m, name:nm, qty:+l.qty, saleRate:+l.rate || 0}, line:{item:m.item, qty:r2(l.qty), rate, value:r2((+l.qty || 0) * rate), saleName:nm, enq:m.enq}}; });
-    let g = String(x.buyer_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); if (OUR_GSTS.includes(g)) g = '';
-    const party = custFind(x.buyer_name, g) || String(x.buyer_name || '').replace(/\s+/g, ' ').trim(), tm = partyTeam(party), ca = custAddr(party);
-    const dup = [...D.mat_dc.values()].find(d => inv && normName(d.refNo) === normName(inv));
-    F.dc = {kind:'dc', no:vno('mat_dc', 'DC'), date:ymdOk(x.inv_date) || TODAY, comp:'Expert', party, exec:tm.exec || '', mgr:tm.mgr || '', remarks:'Against sales invoice ' + inv,
-      addr1:String(x.buyer_addr1 || '').trim() || (ca && ca.addr1) || '', addr2:String(x.buyer_addr2 || '').trim() || (ca && ca.addr2) || '', addr3:String(x.buyer_addr3 || '').trim() || (ca && ca.addr3) || '', gstin:g || (ca && ca.gstin) || '', addrFor:party, keepCust:!!ca,
-      refNo:inv, otherRef:[...new Set(L.map(r => r.chk.enq).filter(Boolean))].map(e => 'ENQ-' + e).join(', ') || (enqH ? 'ENQ-' + enqH : ''), orderNo:String(x.order_no || '').trim(),
-      lines:L.map(r => r.line), sale:{inv, file:file.name, dup:dup ? dup.no : '', checks:L.map(r => r.chk)}};
-    const ok = L.filter(r => r.chk.enqOk && r.chk.nameOk && r.chk.stockOk).length;
-    say(dup ? `This sales invoice already has ${dup.no}. Check before saving again.` : !L.length ? 'No product rows were read. Type the DC instead.' : ok === L.length ? `All ${L.length} line${L.length === 1 ? '' : 's'} matched (ENQ, name and stock). Check and press Save DC.` : `${ok} of ${L.length} lines matched. Fix the red lines, then save.`);
-    forceRender = true; render(); document.getElementById('slchk')?.scrollIntoView({block:'start'});
+  try { say('Reading the sales invoice with AI…'); let X;
+    try { const r = await aiDoc(file, 'sales'); X = (r && Array.isArray(r.invoices) ? r.invoices : []).filter(x => x && (x.inv_no || (x.lines || []).length)); } catch(e){ X = null; }
+    if (!X || !X.length) X = [await aiDoc(file, 'sale')];
+    clearInterval(tick);
+    const seen = new Set(); X = X.filter(x => { const k = normName(x.inv_no); if (k && seen.has(k)) return false; seen.add(k); return true; });
+    const st = stockMap(), used = {}, NM = saleNames(), Q = X.map((x, i) => Object.assign(saleDc(x, st, used, NM, file), {})).map((d, i) => (d.sale.i = i + 1, d.sale.n = X.length, d));
+    F.dcQ = Q.slice(1); saleOpen(Q[0]);
   } catch(e){ clearInterval(tick); say((e.message || 'Could not read the file.') + ' You can type the DC instead.'); }
 }
 function saleBox(d){
   const bar = `<div class="mai"><label class="btn pri" for="sl_file" style="cursor:pointer">📄 Make DC from sales invoice (PDF / photo)</label><input id="sl_file" type="file" accept="image/*,application/pdf" style="position:absolute;opacity:0;width:1px;height:1px"><span id="sl_ais" class="mut" role="status" aria-live="polite">${esc(F.slAis || 'Each line is matched by the ENQ number, a similar product name and the stock on hand.')}</span></div>`;
   if (!d || !d.sale || d.id) return d && d.id ? '' : bar;
-  const C = d.sale.checks || [], mk = (ok, t) => `<span class="${ok ? 'chok' : 'chno'}">${ok ? '✓' : '✗'} ${esc(t)}</span>`, all = C.length && C.every(c => c.enqOk && c.nameOk && c.stockOk);
-  return bar + `<div class="card" id="slchk" style="margin:10px 0;border:2px solid ${all ? '#86efac' : '#fca5a5'}"><h3 style="margin:0 0 6px">Sales invoice ${esc(d.sale.inv)} · ${esc(d.party)}</h3>
+  const C = d.sale.checks || [], mk = (ok, t) => `<span class="${ok ? 'chok' : 'chno'}">${ok ? '✓' : '✗'} ${esc(t)}</span>`, all = C.length && C.every(c => c.item && c.nameOk && c.stockOk), q = (F.dcQ || []).length;
+  return bar + `<div class="card" id="slchk" style="margin:10px 0;border:2px solid ${all ? '#86efac' : '#fca5a5'}"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center"><h3 style="margin:0 0 6px">${d.sale.n > 1 ? `Invoice ${d.sale.i} of ${d.sale.n} · ` : ''}Sales invoice ${esc(d.sale.inv)}${d.invDate ? ' dt. ' + esc(fmtD(d.invDate)) : ''} · ${esc(d.party)}</h3>${q ? `<button class="btn sm" data-act="saleSkip">Skip this invoice (${q} more)</button>` : ''}</div>
     ${d.sale.dup ? `<p class="chno" style="margin:0 0 6px">This invoice already has ${esc(d.sale.dup)}.</p>` : ''}
-    <div class="tw"><table><thead><tr><th>Invoice line</th><th>ENQ</th><th>Stock item</th><th class="r">Qty</th><th>Checks</th></tr></thead><tbody>${C.map((c, i) => `<tr><td class="wrap">${esc(c.name)}</td><td class="mono">${esc(c.enq || '—')}</td><td class="wrap">${esc(d.lines[i] && d.lines[i].item ? itemLbl(d.lines[i].item) : 'Not found: pick it in the table below')}</td><td class="r num">${qtyF(c.qty)}</td><td class="wrap">${mk(c.enqOk, c.enq ? 'ENQ ' + c.enq + (c.enqOk ? ' found' : ' not in stock') : 'No ENQ on the line')} ${mk(c.nameOk, c.nameOk ? 'Name similar' : 'Name differs')} ${mk(c.stockOk, c.item ? (c.stockOk ? 'Stock ' : 'Only ') + qtyF(c.have) + ' in stock' : 'No stock item')}</td></tr>`).join('')}</tbody></table></div>
-    <p style="margin:8px 0 0;font-weight:700;color:${all ? '#0c7d70' : '#b42318'}">${all ? 'All three checks passed for every line. Check the DC below and press Save.' : 'Some checks failed. Pick the right stock item or change the quantity in the table below before saving.'}</p></div>`;
+    <div class="tw"><table><thead><tr><th>Invoice line</th><th>ENQ</th><th>Stock item</th><th class="r">Qty</th><th>Checks</th></tr></thead><tbody>${C.map((c, i) => `<tr><td class="wrap">${esc(c.name)}</td><td class="mono">${esc(c.enq || '—')}</td><td class="wrap">${esc(d.lines[i] && d.lines[i].item ? itemLbl(d.lines[i].item) : 'Not found: pick it in the table below')}</td><td class="r num">${qtyF(c.qty)}</td><td class="wrap">${c.how === 'name' ? mk(1, 'Name found in closing stock') : mk(c.enqOk, c.enq ? 'ENQ ' + c.enq + (c.enqOk ? ' found' : ' not in stock') : 'No ENQ on the line')} ${mk(c.nameOk, c.nameOk ? 'Name similar' : 'Name differs')} ${mk(c.stockOk, c.item ? (c.stockOk ? 'Stock ' : 'Only ') + qtyF(c.have) + ' in stock' : 'No stock item')}</td></tr>`).join('')}</tbody></table></div>
+    <p style="margin:8px 0 0;font-weight:700;color:${all ? '#0c7d70' : '#b42318'}">${all ? 'Every line matched a stock item with enough stock. Check the DC below and press Save.' : 'Some checks failed. Pick the right stock item or change the quantity in the table below before saving.'}</p></div>`;
 }
 document.addEventListener('change', ev => { const t = ev.target; if (t.id === 'sl_file') saleFile(t); });
 /* ---------- Scan box for DC / Returnable DC / Receipt Note: scan a GRN QR label (or type part no / name) and the item drops in as the next row ---------- */
@@ -1851,6 +1871,7 @@ function dcFormHTML(){
       <label class="f">Customer *${mInp('dc', 'party', d.party, {list:'mat_parties'})}</label>
       <label class="f">Executive ${k === 'rdc' ? '*' : ''}<select class="mdi" id="dc_exec" data-m="dc" data-k="exec"><option value="">Select executive</option>${exs.map(u => `<option value="${esc(u.id)}" ${d.exec === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></label>
       <label class="f">Manager<select class="mdi" id="dc_mgr" data-m="dc" data-k="mgr"><option value="">Select manager</option>${mgs.map(u => `<option value="${esc(u.id)}" ${d.mgr === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></label>
+      ${k === 'dc' ? `<label class="f">Invoice no${mInp('dc', 'invNo', d.invNo, {ph:'Sales invoice number'})}</label><label class="f">Invoice date${mInp('dc', 'invDate', d.invDate, {type:'date'})}</label>` : ''}
     </div>
     ${d.party ? `<p class="mut" style="margin:4px 0 0;font-size:12px">${team.area ? `Area ${esc(team.area)} · executive and manager picked from the area; you can change them.` : 'No invoice for this customer yet, so pick the executive and manager.'}</p>` : ''}
     <h3 style="margin:12px 0 4px;font-size:14px">Bill to <span class="mut" style="font-weight:400;font-size:12px">· fills from the customer's saved address; a change here is saved only on this voucher</span></h3>
@@ -2024,7 +2045,7 @@ function docModel(m, d){
     todLabel:'', tod:d.remarks || '', lines, leftFoot:'Recd. in Good Condition'};
   const rdc = dcKind(d) === 'rdc';
   return {kind:'dc', title:rdc ? 'RETURNABLE DELIVERY CHALLAN' : 'DELIVERY CHALLAN', copy:'ORIGINAL FOR CONSIGNEE', tag:rdc ? 'RDC' : 'DC', no:d.no, co:coBlock, parties:[shp ? shipParty(shp, 'Consignee (Ship to)') : {label:'Consignee (Ship to)', ...cust}, {label:'Buyer (Bill to)', ...cust}], inter:isInter(g), inputTax:false, hsnSummary:!rdc, qtyOnly:rdc,
-    meta:[[rdc ? 'Returnable DC No.' : 'Delivery Note No.', d.no, 'Dated', fd(d.date)], ['Executive', ex, 'Mode/Terms of Payment', d.terms || ''], ['Reference No. & Date.', d.refNo || '', 'Other References', d.otherRef || (mg ? 'Manager: ' + mg : '')], ["Buyer's Order No.", d.orderNo || '', 'Dated', d.orderDate ? fd(d.orderDate) : ''], ['Dispatch Doc No.', d.dispDoc || '', '', ''], ['Dispatched through', d.dispatch || '', 'Destination', d.dest || '']],
+    meta:[[rdc ? 'Returnable DC No.' : 'Delivery Note No.', d.no, 'Dated', fd(d.date)], ['Executive', ex, 'Mode/Terms of Payment', d.terms || ''], ...(d.invNo ? [['Invoice No.', d.invNo, 'Invoice Date', d.invDate ? fd(d.invDate) : '']] : []), ['Reference No. & Date.', d.refNo && d.refNo !== d.invNo ? d.refNo : '', 'Other References', d.otherRef || (mg ? 'Manager: ' + mg : '')], ["Buyer's Order No.", d.orderNo || '', 'Dated', d.orderDate ? fd(d.orderDate) : ''], ['Dispatch Doc No.', d.dispDoc || '', '', ''], ['Dispatched through', d.dispatch || '', 'Destination', d.dest || '']],
     todLabel:'Terms of Delivery', tod:d.tod || (rdc ? 'Returnable samples - not for sale. To be returned in good condition.' : ''), lines, remarks:d.remarks || '', leftFoot:'Recd. in Good Condition'};
 }
 async function printDoc(m, id){
@@ -2556,7 +2577,7 @@ function fileB64(file){ return new Promise((ok, no) => {
   im.onerror = () => no(new Error('Could not open this picture')); im.src = URL.createObjectURL(file); }); }
 async function aiDoc(file, kind){
   const ss = (await Store.sb.auth.getSession()).data.session; if (!ss) throw new Error('Please sign in again.');
-  const b = await fileB64(file), ac = new AbortController(), tm = setTimeout(() => ac.abort(), 50000);
+  const b = await fileB64(file), ac = new AbortController(), tm = setTimeout(() => ac.abort(), kind === 'sales' ? 62000 : 50000);
   try { const r = await fetch(SB.url + '/functions/v1/read-invoice', {method:'POST', signal:ac.signal, headers:{'Content-Type':'application/json', Authorization:'Bearer ' + ss.access_token, apikey:SB.key}, body:JSON.stringify({...b, kind})});
     const j = await r.json().catch(() => ({})); if (!r.ok || !j.result) throw new Error(j.error === 'not_configured' ? 'The AI reader is not set up.' : (j.error || 'Could not read the file.')); return j.result; }
   catch(e){ if (e.name === 'AbortError') throw new Error('The AI took too long. Try a smaller or clearer file.'); throw e; }
@@ -3770,7 +3791,7 @@ const MATACT = {
       if (!d.no || !d.date || (!d.party && m !== 'ps')) return bad(m === 'ps' ? 'Fill in the number and date.' : `Fill in the ${m === 'dc' ? 'DC' : 'receipt note'} number, date and customer.`);
       if ((m === 'dc' || m === 'rn') && shipOk(d)) return bad(shipOk(d));
       if (!B && m === 'dc' && dcKind(d) === 'rdc' && !d.exec) return bad('Pick the executive who takes the samples.');
-      if (m === 'dc' && d.refNo && d.sale && [...D.mat_dc.values()].some(x => x.id !== d.id && normName(x.refNo) === normName(d.refNo))) return bad('A DC for sales invoice ' + d.refNo + ' is already saved.');
+      { const iv = d.invNo || (d.sale && d.refNo); if (m === 'dc' && iv && [...D.mat_dc.values()].some(x => x.id !== d.id && (normName(x.invNo) === normName(iv) || (x.sale && normName(x.refNo) === normName(iv))))) return bad('A DC for sales invoice ' + iv + ' is already saved.'); }
       if ([...D[col].values()].some(x => x.id !== d.id && normName(x.no) === normName(d.no))) return bad('This number is already used.');
       if (!lines.length) return bad('Add at least one item.');
       const w = lines.findIndex(l => !l.item || !(+l.qty > 0) || (m === 'ps' && !(+l.rate > 0))); if (w >= 0) return bad(m === 'ps' ? `Row ${w + 1}: pick the stock item and fill the quantity and taxable value per piece.` : `Row ${w + 1}: pick the stock item and fill the quantity.`);
@@ -3788,7 +3809,7 @@ const MATACT = {
     if (m === 'dc'){ doc.kind = dcKind(doc); doc.comp = 'Expert'; if (doc.sale){ doc.saleInv = doc.sale.inv; delete doc.sale; } delete doc.nc; delete doc.keepCust; }
     if (m !== 'mi' && !d.id && isAutoNo(doc.no) && !doc.no.endsWith('/' + fyOf(doc.date))) doc.no = vno(col, doc.no.split('/')[0], 'no', doc.date, doc.co);
     if (m === 'ps' && !d.id) doc.no = vno('mat_ps', 'PS', 'no', doc.date, doc.co);
-    if (m === 'dc' || m === 'rn'){ ['contact', 'terms', 'refNo', 'otherRef', 'orderNo', 'orderDate', 'dispDoc', 'dispatch', 'dest', 'tod'].forEach(k => { if (!doc[k]) delete doc[k]; }); }
+    if (m === 'dc' || m === 'rn'){ ['contact', 'terms', 'refNo', 'invNo', 'invDate', 'otherRef', 'orderNo', 'orderDate', 'dispDoc', 'dispatch', 'dest', 'tod'].forEach(k => { if (!doc[k]) delete doc[k]; }); }
     if (m === 'rn') doc.comp = 'Expert';
     t.disabled = true;
     try {
@@ -3812,6 +3833,8 @@ const MATACT = {
       if (m === 'dc' && !d.id && doc.party && !custKnown(doc.party) && (!d.nc || d.nc.on !== false)){ try { await Store.set('cust_addr', mapKey(doc.party), {party:doc.party, addr1:doc.addr1 || '', addr2:doc.addr2 || '', addr3:doc.addr3 || '', gstin:String(doc.gstin || '').toUpperCase(), email:String((d.nc || {}).email || '').trim(), mobile:String((d.nc || {}).mobile || '').trim(), exec:doc.exec || '', mgr:doc.mgr || '', by:S.me, at:nowISO()}); await logAct('Sales', 'Customer created from DC: ' + doc.party); } catch(e){ toast('DC saved, but the customer could not be added: ' + (e.message || e)); } }
       delete doc.addrFor; delete doc.nc; delete doc.keepCust;
       if (B){ F[m] = null; F.matBulkDone = doc; return true; }
+      if (m === 'dc' && doc.saleInv && (F.dcQ || []).length){ toastOk('Saved ' + doc.no + '. Opening the next invoice.'); F.justSaved = id; saleOpen(F.dcQ.shift()); return; }
+      if (m === 'dc') F.dcQ = [];
       F[m] = null; F[m + 'Ais'] = ''; F.justSaved = id; toastOk('Saved ' + (m === 'mi' ? doc.grnNo : doc.no) + '.'); ACT.nav({dataset:{k:m === 'mi' ? 'mat_in' : m === 'dc' ? (dcKind(doc) === 'rdc' ? 'mat_rdc' : 'mat_dc') : m === 'ps' ? 'mat_ps' : 'mat_rn'}}); F.justSaved = id; forceRender = true; render();
     } catch(e){ t.disabled = false; bad('Could not save: ' + (e.message || e)); }
   }

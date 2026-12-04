@@ -119,7 +119,20 @@ const DLVDOC_SCHEMA = {
   },
   required: ['doc_type', 'courier_name', 'docket_no', 'inv_no', 'has_customer_ack', 'ack_note'],
 };
-const KINDS: Record<string, [string, unknown]> = { supplier: [PROMPT, schema], purchase: [PURCHASE, PURCHASE_SCHEMA], dc: [DC, DC_SCHEMA], po: [PO, PO_SCHEMA], sale: [SALE, SALE_SCHEMA], dlvdoc: [DLVDOC, DLVDOC_SCHEMA] };
+// one PDF can hold several sales invoices (each may run over several pages; Original / Duplicate copies of the same number count once)
+const SALES = `This file holds ONE OR MORE Indian GST SALES invoices issued BY one of our own companies TO customers (usually printed from Tally). ${OUR}
+Return invoices: one entry per DIFFERENT invoice number, in the order they appear. One invoice can run over several pages: join its product rows. If the same invoice number is printed more than once (Original / Duplicate / Triplicate copies), return it only once.
+For each invoice extract:
+- inv_no: the invoice number (for example ECS/1639/26-27). inv_date: the invoice date as YYYY-MM-DD.
+- enq: the enquiry number if printed (often under "Other References", written like "ENQ-8478"); digits only, else "".
+- order_no: the "Buyer's Order No." or "Reference No." if printed, else "".
+- buyer_name: the customer under "Buyer (Bill to)" (never our own companies). buyer_gstin. buyer_addr1, buyer_addr2, buyer_addr3: the buyer's address in up to 3 short lines (city and pincode in the last used line).
+- ship_name and ship_addr1, ship_addr2, ship_addr3: the "Consignee (Ship to)" if it is printed and different, else "".
+- lines: one entry per product row of the goods table, in order. For each: name (the full description as printed, keep any trailing enquiry number such as "-8478" or "-8478-A"), hsn, qty (number), unit, rate (price per unit before tax), amount (row amount before tax).
+- total: the grand total.
+Numbers must be plain numbers without commas or currency signs. Skip tax, round-off and total rows. Return only JSON.`;
+const SALES_SCHEMA = { type: 'OBJECT', properties: { invoices: { type: 'ARRAY', items: SALE_SCHEMA } }, required: ['invoices'] };
+const KINDS: Record<string, [string, unknown]> = { sales: [SALES, SALES_SCHEMA], supplier: [PROMPT, schema], purchase: [PURCHASE, PURCHASE_SCHEMA], dc: [DC, DC_SCHEMA], po: [PO, PO_SCHEMA], sale: [SALE, SALE_SCHEMA], dlvdoc: [DLVDOC, DLVDOC_SCHEMA] };
 
 async function ask(model: string, mime: string, data: string, ms: number, prompt = PROMPT, sch: unknown = schema) {
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -182,7 +195,7 @@ Deno.serve(async (req) => {
     const t0 = Date.now();
     let last: Error | null = null;
     for (const m of MODELS) {
-      const left = 38_000 - (Date.now() - t0);
+      const left = (body.kind === 'sales' ? 52_000 : 38_000) - (Date.now() - t0);
       if (left < 4_000) break;
       try { return json({ ok: true, model: m, ms: Date.now() - t0, result: await ask(m, mime, data, left, kind[0], kind[1]) }); }
       catch (e) { last = e as Error; console.log('gemini', m, last.name, last.message); if ((e as { status?: number }).status === 400 && !/model/i.test(last.message)) break; }
