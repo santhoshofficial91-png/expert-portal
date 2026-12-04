@@ -2154,15 +2154,21 @@ async function impGo(t){
   t.disabled = false; forceRender = true; render();
 }
 // customer -> area (latest invoice in Billing or Outstanding) -> executive of that area -> their manager; a choice saved on the customer wins
+let PT_IX = null;
 function partyTeam(party){
   const n = normName(party); if (!n) return {};
   const c = D.cust_addr.get(mapKey(party)) || {};
-  const e = [...D.billing.values(), ...D.entries.values()].filter(x => normName(x.party) === n && x.sub).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0];
+  // latest billing / outstanding row with an area for each customer – built once per data change, not by scanning every row for
+  // every customer (the Customer List search took about 5 seconds per letter, Santhosh 04-12-2026)
+  const ptv = DV + '|' + D.billing.size + '|' + D.entries.size; if (!PT_IX || PT_IX.v !== ptv){ const m = new Map(); [...D.billing.values(), ...D.entries.values()].forEach(x => { if (!x.sub) return; const k = normName(x.party), o = m.get(k); if (!o || String(x.date || '') > String(o.date || '')) m.set(k, x); }); PT_IX = {v:ptv, m}; }
+  const e = PT_IX.m.get(n);
   const area = e ? e.sub : '', aex = e ? (e.assignedTo || execs().find(x => (x.subs || []).includes(area))?.id || '') : '';
   const ex = c.exec || aex, u = D.users.get(ex);
   return {area, exec:ex || '', mgr:c.mgr || (u && u.managerId) || ''};
 }
-function custRows(){
+let CR_MEMO = null;
+function custRows(){ const v = DV + '|' + D.cust_addr.size + '|' + D.billing.size + '|' + D.entries.size + '|' + D.contacts.size; if (CR_MEMO && CR_MEMO.v === v) return CR_MEMO.rows; const rows = custRows0(); CR_MEMO = {v, rows}; return rows; }
+function custRows0(){
   const M = new Map(), add = n => { n = String(n || '').trim(); const k = normName(n); if (k && !M.has(k)) M.set(k, n); };
   D.cust_addr.forEach(c => add(c.party)); D.billing.forEach(b => add(b.party)); D.entries.forEach(e => add(e.party)); D.contacts.forEach(c => add(c.party));
   return [...M.values()].map(p => { const c = D.cust_addr.get(mapKey(p)) || {}, ct0 = contactOf(p), ct = ct0 && ct0.party ? ct0 : [...D.contacts.values()].find(x => normName(x.party) === normName(p)), tm = partyTeam(p);
