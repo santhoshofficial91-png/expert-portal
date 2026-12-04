@@ -271,7 +271,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261204102859';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261204114000';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -437,8 +437,8 @@ function buildNav(){
       const note = !info ? (current === 'payments' ? 'Loading…' : 'Click to open') : (info.cached ? 'Click to open' : 'No Purchase access for this account — ask the Admin');
       h += groupHTML('purchase', 'Purchase', `<div class="sl-note">${note}</div>` + purVH + porH, current === 'payments' || purVOn || porOn);
     } else {
-      const pur = [], pr = [], ORD = ['dash', 'pay', 'exp', 'paid', 'expaid', 'sent', 'esent'];
-      const PRL = {paid:'Supplier Paid Request', expaid:'Expenses Paid Request', sent:'Supplier Request Sent', esent:'Expenses Request Sent'};
+      const pur = [], pr = [], ORD = ['dash', 'pay', 'exp', 'wmgr', 'paid', 'expaid', 'sent', 'esent'];
+      const PRL = {wmgr:'Request With Manager', paid:'Supplier Paid Request', expaid:'Expenses Paid Request', sent:'Supplier Request Sent', esent:'Expenses Request Sent'};
       info.items.forEach(it => (it.children || [it]).forEach(c => (ORD.includes(c.k) ? pr : pur).push(c)));
       pr.sort((x, y) => ORD.indexOf(x.k) - ORD.indexOf(y.k));
       const prL = pr.map(c => ({...c, label:PRL[c.k] || (c.k === 'dash' ? c.label : c.k === 'pay' && !/^Create/.test(c.label) ? 'Supplier Request' : c.k === 'exp' && !/^Create/.test(c.label) ? 'Expenses Request' : c.label)}));

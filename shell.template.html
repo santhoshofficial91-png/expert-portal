@@ -437,8 +437,8 @@ function buildNav(){
       const note = !info ? (current === 'payments' ? 'Loading…' : 'Click to open') : (info.cached ? 'Click to open' : 'No Purchase access for this account — ask the Admin');
       h += groupHTML('purchase', 'Purchase', `<div class="sl-note">${note}</div>` + purVH + porH, current === 'payments' || purVOn || porOn);
     } else {
-      const pur = [], pr = [], ORD = ['dash', 'pay', 'exp', 'paid', 'expaid', 'sent', 'esent'];
-      const PRL = {paid:'Supplier Paid Request', expaid:'Expenses Paid Request', sent:'Supplier Request Sent', esent:'Expenses Request Sent'};
+      const pur = [], pr = [], ORD = ['dash', 'pay', 'exp', 'wmgr', 'paid', 'expaid', 'sent', 'esent'];
+      const PRL = {wmgr:'Request With Manager', paid:'Supplier Paid Request', expaid:'Expenses Paid Request', sent:'Supplier Request Sent', esent:'Expenses Request Sent'};
       info.items.forEach(it => (it.children || [it]).forEach(c => (ORD.includes(c.k) ? pr : pur).push(c)));
       pr.sort((x, y) => ORD.indexOf(x.k) - ORD.indexOf(y.k));
       const prL = pr.map(c => ({...c, label:PRL[c.k] || (c.k === 'dash' ? c.label : c.k === 'pay' && !/^Create/.test(c.label) ? 'Supplier Request' : c.k === 'exp' && !/^Create/.test(c.label) ? 'Expenses Request' : c.label)}));
