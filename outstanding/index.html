@@ -4343,10 +4343,26 @@ async function dlvFilesDraw(id){
   if (L.length && Store.sb){ const q = await Store.sb.storage.from(DLV_BK).createSignedUrls(L.map(f => 'dlv/' + id + '/' + f.name), 3600); (q.data || []).forEach((x, i) => U[L[i].name] = x.signedUrl); }
   const nm = n => n.replace(/^[0-9a-z]{6,12}_/, ''), pdf = n => /\.pdf$/i.test(n), ni = L.filter(f => !pdf(f.name)).length, np = L.length - ni;
   el.className = ''; el.innerHTML = (L.length ? L.map(f => `<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)">${pdf(f.name) ? '<span style="font-size:20px">📄</span>' : `<img src="${esc(U[f.name] || '')}" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:6px">`}<a href="${esc(U[f.name] || '#')}" target="_blank" rel="noopener" style="flex:1;word-break:break-all">${esc(nm(f.name))}</a>${can ? `<button class="btn sm dng" data-act="dlvFDel" data-n="${esc(f.name)}">Delete</button>` : ''}</div>`).join('') : '<p class="mut" style="margin:0">No files yet.</p>')
+    + (can && L.some(f => !pdf(f.name) && !/_scan\.jpg$/i.test(f.name)) ? `<button class="btn sm" id="dlv_clean" style="margin:8px 8px 0 0">✨ Clean photos</button>` : '')
     + (can && (ni < 5 || np < 5) ? `<label class="btn sm" style="cursor:pointer;margin-top:8px;display:inline-block">⬆ Upload<input id="dlv_up" type="file" multiple accept="image/*,application/pdf,.pdf" style="position:absolute;opacity:0;width:1px;height:1px"></label>` : '');
   el.dataset.n = L.length;
   const up = document.getElementById('dlv_up');
   if (up) up.onchange = () => { const fl = [...(up.files || [])]; up.value = ''; dlvUploadFiles(id, fl, () => dlvFilesDraw(id)); };
+  // Admin: photos uploaded before the automatic clean-up – crop, brighten and compress them now; the cleaned photo takes the old one's place
+  const cb = document.getElementById('dlv_clean');
+  if (cb) cb.onclick = async () => { const old = L.filter(f => !pdf(f.name) && !/_scan\.jpg$/i.test(f.name)); if (!old.length) return;
+    if (!await dlvAsk('Clean photos', `${old.length} photo${old.length === 1 ? '' : 's'} of ${d ? d.no : ''} will be cropped to the invoice, brightened and compressed. The cleaned photo replaces the original.`, 'Clean', 'Cancel', true)) return;
+    cb.disabled = true; let done = 0; const bad = [];
+    for (const f of old){ cb.textContent = `Cleaning ${done + 1} of ${old.length}…`;
+      try { const path = 'dlv/' + id + '/' + f.name, q = await Store.sb.storage.from(DLV_BK).download(path); if (q.error) throw q.error;
+        const nf = await docEnhance(new File([q.data], nm(f.name), {type:q.data.type || 'image/jpeg'}));
+        if (nf.type !== 'image/jpeg' || !/_scan\.jpg$/i.test(nf.name)) throw new Error('could not open the photo');
+        const nn = Date.now().toString(36) + '_' + nf.name.replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80), u = await Store.sb.storage.from(DLV_BK).upload('dlv/' + id + '/' + nn, nf, {contentType:'image/jpeg', upsert:false}); if (u.error) throw u.error;
+        const r = await Store.sb.storage.from(DLV_BK).remove([path]); if (r.error) throw r.error; done++; }
+      catch(e){ bad.push(nm(f.name) + ': ' + (e.message || e)); } }
+    if (done) toastOk(`${done} photo${done === 1 ? '' : 's'} cleaned.`); if (bad.length) toast('Not cleaned: ' + bad.join('; '));
+    if (done) logAct('Delivery', `${d ? d.no : id}: ${done} proof photo(s) cleaned (crop, brightness, compressed)`).catch(() => {});
+    dlvFilesDraw(id); };
 }
 const dlvSplit = v => String(v || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
 const dlvMob = v => /^[6-9]\d{9}$/.test(String(v || '').replace(/\D/g, '').slice(-10)) && String(v || '').replace(/\D/g, '').length >= 10;
