@@ -1260,6 +1260,13 @@ function shipBox(m, d, sameLbl){
 }
 const shipOk = d => { const sh = d.ship; if (!sh || sh.same !== false) return ''; return !String(sh.name || '').trim() || !String(sh.addr1 || '').trim() ? 'Fill the Ship to name and address, or tick "same".' : ''; };
 const shipClean = d => { const sh = d.ship; return !sh || sh.same !== false ? {same:true} : {same:false, name:String(sh.name || '').trim(), addr1:String(sh.addr1 || '').trim(), addr2:String(sh.addr2 || '').trim(), addr3:String(sh.addr3 || '').trim(), gstin:String(sh.gstin || '').trim().toUpperCase()}; };
+/* GSTIN of a customer when the document itself has none: customer list, then the Tally ledger, then the last sales invoice /
+   SO (Santhosh, 04-12-2026: DC, Returnable DC and Receipt Note prints must show the GSTIN under the address) */
+function gstOfParty(name){ const k = normName(name); if (!k) return '';
+  const c = D.cust_addr.get(mapKey(name)); if (c && c.gstin) return String(c.gstin).toUpperCase();
+  const pk = pkc(name); for (const L of D.ledgers.values()) if (L.gstin && L.kind !== 'sup' && pkc(L.name) === pk) return String(L.gstin).toUpperCase();
+  let best = null; for (const col of ['mat_si', 'mat_so']) D[col].forEach(x => { if (x.gstin && normName(x.party) === k && (!best || String(x.date || '') > String(best.date || ''))) best = x; });
+  return best ? String(best.gstin).toUpperCase() : ''; }
 const shipParty = (sh, label) => ({label, title:sh.name, lines:[sh.addr1, sh.addr2, sh.addr3, sh.gstin ? 'GSTIN/UIN : ' + sh.gstin : '', STCODE[String(sh.gstin || '').slice(0, 2)] ? `State Name : ${STCODE[String(sh.gstin).slice(0, 2)]}, Code : ${String(sh.gstin).slice(0, 2)}` : ''].filter(Boolean)});
 function rnFormHTML(){
   const d = F.rn, sel = D.mat_dc.get(d.dc), pend = sel ? dcPending(sel, d.id) : [];
@@ -2005,10 +2012,10 @@ function docModel(m, d){
       todLabel:'Remarks', tod:d.remarks || '', lines:(d.lines || []).map(l => ({name:it(l.item).name || l.name, sub:it(l.item).part ? 'Part No. ' + it(l.item).part : '', hsn:l.hsn || it(l.item).hsn || '', qty:+l.qty || 0, unit:(l.unit || unitOf(l.item)).toLowerCase(), rate:+l.rate || 0, amt:+l.taxable || 0, gst:+l.gst || 0})).concat(+d.frt ? [{name:'Transport charges', sub:'', hsn:'9965', qty:0, unit:'', rate:0, amt:r2(+d.frt), gst:d.frtGst === '' || d.frtGst == null ? 18 : +d.frtGst}] : []),
       other:{label:'Transport charges (no GST)', amt:+d.frtNt || 0}, leftFoot:'Recd. in Good Condition'};
   }
-  const isRn = m === 'rn', dc = isRn ? (D.mat_dc.get(d.dc) || {}) : d, g = dc.gstin || '';
-  const A = isRn && d.addr1 != null ? d : dc, g2 = isRn && d.gstin != null ? d.gstin : g;
+  const isRn = m === 'rn', dc = isRn ? (D.mat_dc.get(d.dc) || {}) : d, g = dc.gstin || gstOfParty(d.party || dc.party);
+  const A = isRn && d.addr1 != null ? d : dc, g2 = (isRn && d.gstin) || g;
   const cust = {title:d.party, lines:[A.addr1, A.addr2, A.addr3, g2 ? 'GSTIN/UIN : ' + g2 : '', stName(g2) ? 'State Name : ' + stName(g2) : '', dc.contact ? 'Contact : ' + dc.contact : ''].filter(Boolean)};
-  const shp = d.ship && d.ship.same === false ? d.ship : null;
+  const shp0 = d.ship && d.ship.same === false ? d.ship : null, shp = shp0 && !shp0.gstin ? {...shp0, gstin:gstOfParty(shp0.name)} : shp0;
   const ex = D.users.get(dc.exec)?.name || '', mg = D.users.get(dc.mgr)?.name || '';
   const lines = (d.lines || []).map(l => ({name:it(l.item).name || '', sub:it(l.item).part ? 'Part No. ' + it(l.item).part : '', note:l.note || '', hsn:it(l.item).hsn || '', qty:+l.qty || 0, unit:unitOf(l.item), rate:+l.rate || 0, amt:+l.value || 0, gst:itemGst(l.item) || 0}));
   if (isRn) return {kind:'rn', title:'Receipt Note', tag:'RN', no:d.no, co:coBlock, parties:[shp ? shipParty(shp, 'Consignee (Ship to)') : us('Consignee (Bill to / Ship to)'), {label:'Bill from', ...cust}], inter:isInter(g), inputTax:true, hsnSummary:false,
