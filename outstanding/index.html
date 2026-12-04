@@ -456,6 +456,7 @@ function norm(snap){
   return docs.map(d => { const data = typeof d.data === 'function' ? d.data() : (d.data && typeof d.data === 'object' ? d.data : d); return {...data, id: d.id ?? data.id}; });
 }
 function applyRows(rows){
+  DV++;
   COLS_DB.forEach(c => { D[c] = new Map(rows.filter(r => r.col === c && (c !== 'users' || hasOut(r.data))).map(r => [r.id, {...r.data, id:r.id}])); loaded[c] = true; });
   ALLU.clear(); rows.filter(r => r.col === 'users').forEach(r => ALLU.set(r.id, {...r.data, id:r.id}));
 }
@@ -502,7 +503,8 @@ const Store = {
     const {data} = await this.sb.from('docs').select('col,id,data').in('col', ['entries','meta','activity']);
     ['entries','meta','activity'].forEach(c => D[c] = new Map((data || []).filter(r => r.col === c).map(r => [r.id, {...r.data, id:r.id}])));
   },
-  async initSB(){ /* see applyRows / IDB below */
+  async initSB(){
+    try { localStorage.removeItem('cof_local_v1'); } catch(e){}   // old local copy of saved documents: not used with the shared database, and it made saves slow /* see applyRows / IDB below */
     this.mode = 'shared'; this.sb = window.supabase.createClient(SB.url, SB.key);
     S.me = null;
     try { const {data:{session}} = await this.sb.auth.getSession(); if (session){ S.me = session.user.id;
@@ -532,13 +534,13 @@ const Store = {
     list.forEach(o => D[col].set(o.id, o)); schedule();
     if (this.sb){ for (let i = 0; i < list.length; i += 200){ const {error} = await this.sb.from('docs').upsert(list.slice(i, i + 200).map(o => ({col, id:o.id, data:o}))); if (error) throw new Error(error.message); prog && prog(Math.min(i + 200, list.length), list.length); } return; }
     prog && prog(list.length, list.length);
-    (this.L[col] = this.L[col] || {}); list.forEach(o => this.L[col][o.id] = o); try { localStorage.setItem('cof_local_v1', JSON.stringify(this.L)); } catch(e){}
+    if (!this.sb){ (this.L[col] = this.L[col] || {}); list.forEach(o => this.L[col][o.id] = o); try { localStorage.setItem('cof_local_v1', JSON.stringify(this.L)); } catch(e){} }
   },
   async set(col, id, obj){
     obj = {...obj, id}; D[col].set(id, obj); schedule();
     if (this.sb){ const {error} = await this.sb.from('docs').upsert({col, id, data:obj}); if (error){ console.error(error); toast('Could not save: ' + error.message); this.sb.from('docs').select('col,id,data').eq('col', col).then(({data}) => { if (data){ D[col] = new Map(data.map(r => [r.id, {...r.data, id:r.id}])); schedule(); } }); return false; } return; }
     if (this.db) await this.db.collection(col).doc(id).set(obj);
-    else { (this.L[col] = this.L[col] || {})[id] = obj; try { localStorage.setItem('cof_local_v1', JSON.stringify(this.L)); } catch(e){} }
+    else if (!this.sb){ (this.L[col] = this.L[col] || {})[id] = obj; try { localStorage.setItem('cof_local_v1', JSON.stringify(this.L)); } catch(e){} }
   },
   async delAll(col){
     const n = D[col].size; D[col] = new Map(); schedule();
@@ -555,7 +557,10 @@ const Store = {
 };
 function toastOk(m){ const d = document.createElement('div'); d.setAttribute('role', 'status'); d.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0c7d70;color:#fff;padding:12px 18px;border-radius:10px;z-index:200;font-weight:600;max-width:90vw'; d.textContent = m; document.body.appendChild(d); setTimeout(() => d.remove(), 4000); }
 function toast(m){ const d = document.createElement('div'); d.setAttribute('role', 'alert'); d.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#b42318;color:#fff;padding:12px 18px;border-radius:10px;z-index:200;font-weight:600;max-width:90vw'; d.textContent = m; document.body.appendChild(d); setTimeout(() => d.remove(), 5000); }
-let rt = 0; const schedule = () => { clearTimeout(rt); rt = setTimeout(render, 80); };
+// DV goes up whenever any data changes – heavy calculations (all voucher entries) are kept until it does, not redone on every
+// click (Santhosh, 04-12-2026: every click took 2–3 seconds)
+let DV = 0;
+let rt = 0; const schedule = () => { DV++; clearTimeout(rt); rt = setTimeout(render, 80); };
 
 /* ---------- domain ---------- */
 const ROLES = ['Admin','Sub Admin','Manager','Executive'];
@@ -2871,7 +2876,7 @@ function sgBills(bills, tot){
   return B;
 }
 function vchEntries(co){
-  const sig = ['mat_pi', 'mat_dn', 'mat_si', 'mat_cn', 'mat_pay', 'mat_rcpt', 'mat_jv'].map(c => D[c].size).join(',') + '|' + Math.floor(Date.now() / 1500);
+  const sig = ['mat_pi', 'mat_dn', 'mat_si', 'mat_cn', 'mat_pay', 'mat_rcpt', 'mat_jv'].map(c => D[c].size).join(',') + '|' + DV + '|' + D.ledgers.size;
   if (VE_MEMO[co] && VE_MEMO[co].sig === sig) return VE_MEMO[co].out;
   const out = [];
   const inv = (m, sign, type) => [...D[AVK[m].col].values()].filter(x => coOf(x, AVK[m].col) === co).forEach(x => { const t = avTot(x).total;
@@ -2887,7 +2892,14 @@ function vchEntries(co){
 // (Several ledgers can share one GSTIN, e.g. "Asian Paints Limited - Coimbatore" / "- Sriperumbudur": matching on GSTIN alone
 // counted every Asian Paints voucher in each of them – Santhosh, 03-12-2026)
 const ledNameSet = co => { const sig = co + '|' + D.ledgers.size; if (!ledNameSet.m || ledNameSet.m.sig !== sig) ledNameSet.m = {sig, set:new Set([...D.ledgers.values()].filter(L => L.co === co).map(L => pkc(L.name)))}; return ledNameSet.m.set; };
-const entOf = (L, E) => { const k = pkc(L.name), g = L.gstin, known = ledNameSet(L.co); return E.filter(e => pkc(e.led) === k || (g && e.gst && e.gst === g && !known.has(pkc(e.led)))); };
+// entries of one ledger: looked up in an index built once per list of entries (was a full scan of every voucher for every
+// ledger – thousands of ledgers × thousands of entries on the Ledgers page, Santhosh 04-12-2026)
+const ENT_IX = new WeakMap();
+const entOf = (L, E) => { const k = pkc(L.name), g = L.gstin, known = ledNameSet(L.co);
+  let ix = ENT_IX.get(E); if (!ix){ ix = {byK:new Map(), byG:new Map(), pos:new Map()}; E.forEach((e, i) => { ix.pos.set(e, i); const ek = pkc(e.led); (ix.byK.get(ek) || ix.byK.set(ek, []).get(ek)).push(e); if (e.gst) (ix.byG.get(e.gst) || ix.byG.set(e.gst, []).get(e.gst)).push(e); }); ENT_IX.set(E, ix); }
+  const out = [...(ix.byK.get(k) || [])]; let more = false; if (g) (ix.byG.get(g) || []).forEach(e => { const ek = pkc(e.led); if (ek !== k && !known.has(ek)){ out.push(e); more = true; } });
+  if (more) out.sort((a, b) => ix.pos.get(a) - ix.pos.get(b));   // same order as the vouchers
+  return out; };
 // pending bills of a party ledger: New Ref / Advance / invoices less Agst Ref; signed Dr + / Cr −
 function pendBills(co, name, exceptId){
   const L = ledOf(co, name) || {name, gstin:''}, M = new Map();
