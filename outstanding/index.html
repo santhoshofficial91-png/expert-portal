@@ -2521,7 +2521,7 @@ function matInput(t){
         forceRender = true; render(); const e = document.getElementById('dc_party'); if (e && document.activeElement !== e){ e.focus(); try { e.setSelectionRange(e.value.length, e.value.length); } catch(x){} } }, 500); return; }
     if (m === 'dc' && k === 'exec'){ const u = D.users.get(v); if (u && u.managerId){ d.mgr = u.managerId; const e = document.getElementById('dc_mgr'); if (e) e.value = u.managerId; } return; }
     if (m === 'rn' && k === 'party'){ if (d.dc && normName(D.mat_dc.get(d.dc)?.party) !== normName(v)){ d.dc = ''; d.lines = []; } clearTimeout(matInput.t); matInput.t = setTimeout(() => { forceRender = true; render(); document.getElementById('rn_party')?.focus(); }, 500); return; }
-    if (m === 'mi' && (k === 'supName' || k === 'supGst') && t.tagName === 'INPUT'){ clearTimeout(matInput.t); matInput.t = setTimeout(() => { forceRender = true; render(); }, 700); }
+    if (m === 'mi' && (k === 'supName' || k === 'supGst') && t.tagName === 'INPUT'){ clearTimeout(matInput.t); if (k === 'supGst' || !matInput.it || matInput.it === 'insertReplacementText'){ matInput.t = setTimeout(() => { forceRender = true; render(); }, k === 'supGst' ? 700 : 0); } else matInput.supDirty = 1; }
     matRecalc(m); return; }
   const l = d.lines[+t.dataset.l]; if (!l) return; l[k] = v;
   if (m === 'po'){ const set2 = (kk, val) => { l[kk] = val; const el = document.getElementById(`po_l${t.dataset.l}_${kk}`); if (el && el !== t) el.value = val; };
@@ -5967,7 +5967,9 @@ document.addEventListener('click', ev => {
   const app = 'whatsapp://send?' + (ph ? 'phone=' + ph + '&' : '') + 'text=' + encodeURIComponent(txt);
   try { (window.top || window).location.href = app; } catch(e){ location.href = app; }
 });
-document.addEventListener('input', ev => { const t = ev.target; if (t.classList && t.classList.contains('mdi') && t.tagName !== 'SELECT') matInput(t); });
+document.addEventListener('input', ev => { const t = ev.target; if (t.classList && t.classList.contains('mdi') && t.tagName !== 'SELECT'){ matInput.it = ev.inputType || ''; matInput(t); } });
+// GRN supplier: keep the suggestion list open while typing; refresh the form when a supplier is picked or the box is left
+document.addEventListener('change', ev => { if (ev.target.id === 'mi_supName' && matInput.supDirty && F.mi){ matInput.supDirty = 0; clearTimeout(matInput.t); forceRender = true; render(); } });
 document.addEventListener('input', ev => { const t = ev.target; if (t.classList && t.classList.contains('clf') && F.clform){ F.clform[t.dataset.k] = t.value; if (t.dataset.k === 'exec'){ const u = D.users.get(t.value), m = document.getElementById('cl_mgr'); if (m && u && u.managerId && !F.clform.mgr){ F.clform.mgr = u.managerId; m.value = u.managerId; } } } });
 document.addEventListener('change', ev => { const t = ev.target; if (t.classList && t.classList.contains('mdi') && t.tagName === 'SELECT') matInput(t); if (/^(mi|dc|rn|po)_file$/.test(t.id || '')) matFile(t); if (/^imp_(cust|sup)$/.test(t.id || '')) impFile(t); });
 document.addEventListener('change', ev => { const t = ev.target; if (!t.classList) return;
