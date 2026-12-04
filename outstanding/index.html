@@ -4452,8 +4452,10 @@ async function dlvUploadFiles(id, files, after){
   if (!Store.sb){ toast('Uploading works only on the live site.'); return; }
   let L = []; try { L = await dlvFiles(id); } catch(e){}
   const pdf = n => /\.pdf$/i.test(n); let ni = L.filter(f => !pdf(f.name)).length, np = L.length - ni; const skip = [], okF = []; let ok = 0;
-  for (const f of files){ const isP = /pdf/i.test(f.type) || pdf(f.name), isI = /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name);
-    if (!isP && !isI){ skip.push(f.name + ' (only photos and PDFs)'); continue; } if (isP ? np >= 5 : ni >= 5){ skip.push(f.name + ' (already 5 ' + (isP ? 'PDFs' : 'photos') + ')'); continue; } if (f.size > 10485760){ skip.push(f.name + ' (over 10 MB)'); continue; }
+  for (let f of files){ const isP = /pdf/i.test(f.type) || pdf(f.name), isI = /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name);
+    if (!isP && !isI){ skip.push(f.name + ' (only photos and PDFs)'); continue; } if (isP ? np >= 5 : ni >= 5){ skip.push(f.name + ' (already 5 ' + (isP ? 'PDFs' : 'photos') + ')'); continue; }
+    if (isI && !/gif/i.test(f.type)){ try { toast('Cleaning the photo (crop, brightness)…'); f = await docEnhance(f); } catch(e){} }
+    if (f.size > 10485760){ skip.push(f.name + ' (over 10 MB)'); continue; }
     let n = Date.now().toString(36) + '_' + String(f.name).replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80); if (isP && !pdf(n)) n += '.pdf';
     const q = await Store.sb.storage.from(DLV_BK).upload('dlv/' + id + '/' + n, f, {contentType:f.type || (isP ? 'application/pdf' : 'image/jpeg'), upsert:false});
     if (q.error) skip.push(f.name + ' (' + q.error.message + ')'); else { ok++; okF.push(f); if (isP) np++; else ni++; } }
@@ -4465,6 +4467,70 @@ async function dlvUploadFiles(id, files, after){
 /* the uploaded file is read by the AI (read-invoice, kind dlvdoc):
    courier docket / LR copy → mode Courier, courier name and number filled, tracking starts (status moves by itself)
    our invoice / DC copy with the customer's seal, signature, name or mobile → Delivered (yellow) */
+/* photo of a paper document → cropped to the paper's printed area, even light, brighter, sharper text, smaller JPEG (Santhosh, 04-12-2026)
+   used for every photo uploaded on a delivery request (signed invoice copy, courier docket) */
+async function docEnhance(file){
+  let bmp; try { bmp = await createImageBitmap(file, {imageOrientation:'from-image'}); } catch(e){ return file; }
+  const MAXP = 2400, sc = Math.min(1, MAXP / Math.max(bmp.width, bmp.height)), W = Math.round(bmp.width * sc), H = Math.round(bmp.height * sc);
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const cx = cv.getContext('2d', {willReadFrequently:true}); cx.drawImage(bmp, 0, 0, W, H);
+  const img = cx.getImageData(0, 0, W, H), p = img.data, N = W * H, g = new Uint8ClampedArray(N);
+  for (let i = 0, j = 0; i < N; i++, j += 4) g[i] = (p[j] * 299 + p[j + 1] * 587 + p[j + 2] * 114) / 1000;
+  // 1. light of the paper: brightest part of every block, smoothed – dividing by it gives a white page without shadows
+  const B = Math.max(16, Math.round(Math.max(W, H) / 60)), bw = Math.ceil(W / B), bh = Math.ceil(H / B), bm = new Float32Array(bw * bh);
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++){ const hist = new Uint32Array(256); let n = 0;
+    for (let y = by * B; y < Math.min(H, by * B + B); y += 2) for (let x = bx * B; x < Math.min(W, bx * B + B); x += 2){ hist[g[y * W + x]]++; n++; }
+    let k = 255, c = 0; while (k > 0 && (c += hist[k]) < n * 0.1) k--; bm[by * bw + bx] = Math.max(k, 1); }   // 90th percentile
+  const bs = new Float32Array(bw * bh);
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++){ let s = 0, n = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++){ const yy = y + dy, xx = x + dx; if (yy >= 0 && yy < bh && xx >= 0 && xx < bw){ s += bm[yy * bw + xx]; n++; } } bs[y * bw + x] = s / n; }
+  // 2. where the paper is: blocks clearly brighter than the darkest ones (Otsu on the block brightness), the biggest joined patch
+  const hb = new Uint32Array(256); bm.forEach(v => hb[Math.min(255, v | 0)]++);
+  let sum = 0; for (let i = 0; i < 256; i++) sum += i * hb[i]; let sB = 0, wB = 0, best = 0, thr = 128, tot = bm.length;
+  for (let t = 0; t < 256; t++){ wB += hb[t]; if (!wB) continue; const wF = tot - wB; if (!wF) break; sB += t * hb[t]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF); if (v > best){ best = v; thr = t; } }
+  { const sv = [...bm].sort((x, y) => x - y); thr = Math.min(thr, sv[Math.floor(sv.length * 0.95)] * 0.55); }   // a darker (shadowed) part of the paper is still paper
+  const lab = new Int32Array(bw * bh).fill(-1); let bestL = -1, bestN = 0;
+  for (let s0 = 0; s0 < bw * bh; s0++){ if (lab[s0] !== -1 || bm[s0] <= thr) continue; const st = [s0]; lab[s0] = s0; let n = 0;
+    while (st.length){ const q = st.pop(); n++; const x = q % bw, y = (q / bw) | 0; [[1,0],[-1,0],[0,1],[0,-1]].forEach(([dx, dy]) => { const xx = x + dx, yy = y + dy; if (xx >= 0 && xx < bw && yy >= 0 && yy < bh){ const r = yy * bw + xx; if (lab[r] === -1 && bm[r] > thr){ lab[r] = s0; st.push(r); } } }); }
+    if (n > bestN){ bestN = n; bestL = s0; } }
+  let px0 = 0, py0 = 0, px1 = W, py1 = H;
+  if (bestL >= 0 && bestN > bw * bh * 0.12 && bestN < bw * bh * 0.995){ let a = bw, b = bh, c = 0, d = 0; for (let i = 0; i < bw * bh; i++) if (lab[i] === bestL){ const x = i % bw, y = (i / bw) | 0; a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x); d = Math.max(d, y); }
+    px0 = (a + 1) * B; py0 = (b + 1) * B; px1 = Math.min(W, c * B); py1 = Math.min(H, d * B); if (px1 - px0 < W * 0.2 || py1 - py0 < H * 0.2){ px0 = 0; py0 = 0; px1 = W; py1 = H; } }
+  // 3. even light + stronger contrast (colours kept, so a blue seal stays blue)
+  const bgAt = (x, y) => { const fx = Math.min(bw - 1.001, Math.max(0, x / B - 0.5)), fy = Math.min(bh - 1.001, Math.max(0, y / B - 0.5)), x0 = fx | 0, y0 = fy | 0, tx = fx - x0, ty = fy - y0;
+    return (bs[y0 * bw + x0] * (1 - tx) + bs[y0 * bw + x0 + 1] * tx) * (1 - ty) + (bs[(y0 + 1) * bw + x0] * (1 - tx) + bs[(y0 + 1) * bw + x0 + 1] * tx) * ty; };
+  const LUT = new Uint8ClampedArray(512); for (let v = 0; v < 512; v++){ const t = Math.min(1, Math.max(0, (v - 70) / (235 - 70))); LUT[v] = 255 * Math.pow(t, 1.25); }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){ const j = (y * W + x) * 4, k = 255 / Math.max(40, bgAt(x, y)); p[j] = LUT[Math.min(511, p[j] * k | 0)]; p[j + 1] = LUT[Math.min(511, p[j + 1] * k | 0)]; p[j + 2] = LUT[Math.min(511, p[j + 2] * k | 0)]; }
+  // 4. crop to the invoice: its long printed border lines (the table box), then the printed rows just above and below it
+  //    (IRN / QR on top, jurisdiction line below); without such lines, the printed part of the paper
+  const dk = new Uint8Array(N); for (let i = 0, j = 0; i < N; i++, j += 4){ const x = i % W, y = (i / W) | 0; dk[i] = p[j] + p[j + 1] + p[j + 2] < 450 && bm[((y / B) | 0) * bw + ((x / B) | 0)] > thr ? 1 : 0; }   // only ink on the paper, not the table / shadow around it
+  const runH = y => { let best = 0, cur = 0, gap = 0; for (let x = px0; x < px1; x++){ if (dk[y * W + x]){ cur += gap + 1; gap = 0; } else if (cur && ++gap > 6){ best = Math.max(best, cur); cur = 0; gap = 0; } } return Math.max(best, cur); };
+  const runV = x => { let best = 0, cur = 0, gap = 0; for (let y = py0; y < py1; y++){ if (dk[y * W + x]){ cur += gap + 1; gap = 0; } else if (cur && ++gap > 6){ best = Math.max(best, cur); cur = 0; gap = 0; } } return Math.max(best, cur); };
+  const pw = px1 - px0, ph = py1 - py0, HL = [], VL = [];
+  for (let y = py0; y < py1; y++) if (runH(y) > pw * 0.33) HL.push(y);
+  for (let x = px0; x < px1; x++) if (runV(x) > ph * 0.22) VL.push(x);
+  // a line on the very edge of the photo / paper is a shadow, not the invoice
+  const inner = (v, a, b) => v > a + (b - a) * 0.01 && v < b - (b - a) * 0.01;
+  const hl = HL.filter(y => inner(y, py0, py1)), vl = VL.filter(x => inner(x, px0, px1));
+  let cx0, cx1, cy0, cy1;
+  if (hl.length >= 2 && vl.length >= 2 && vl[vl.length - 1] - vl[0] > pw * 0.4 && hl[hl.length - 1] - hl[0] > ph * 0.25){
+    cx0 = vl[0]; cx1 = vl[vl.length - 1]; cy0 = hl[0]; cy1 = hl[hl.length - 1];
+    const ink = y => { let n = 0; for (let x = cx0; x < cx1; x++) n += dk[y * W + x]; return n; }, gapMax = Math.round(ph * 0.035), need = Math.max(2, (cx1 - cx0) * 0.004);
+    for (let y = cy0 - 1, gap = 0; y >= py0 && gap <= gapMax; y--){ if (ink(y) >= need){ cy0 = y; gap = 0; } else gap++; }
+    for (let y = cy1 + 1, gap = 0; y < py1 && gap <= gapMax; y++){ if (ink(y) >= need){ cy1 = y; gap = 0; } else gap++; }
+  } else {
+    const rowC = new Uint32Array(H), colC = new Uint32Array(W), ix0 = px0 + Math.round(pw * 0.02), ix1 = px1 - Math.round(pw * 0.02), iy0 = py0 + Math.round(ph * 0.02), iy1 = py1 - Math.round(ph * 0.02);
+    for (let y = iy0; y < iy1; y++) for (let x = ix0; x < ix1; x++) if (dk[y * W + x]){ rowC[y]++; colC[x]++; }
+    const span = (C, a, b, len) => { const m = Math.max(3, len * 0.015); let s = a, e = b - 1; while (s < e && C[s] < m) s++; while (e > s && C[e] < m) e--; return [s, e]; };
+    [cy0, cy1] = span(rowC, iy0, iy1, ix1 - ix0); [cx0, cx1] = span(colC, ix0, ix1, iy1 - iy0);
+    if (cx1 - cx0 < pw * 0.3 || cy1 - cy0 < ph * 0.3){ cx0 = px0; cx1 = px1; cy0 = py0; cy1 = py1; }
+  }
+  const mg = Math.round(Math.max(cx1 - cx0, cy1 - cy0) * 0.02);
+  cx0 = Math.max(0, cx0 - mg); cy0 = Math.max(0, cy0 - mg); cx1 = Math.min(W, cx1 + mg); cy1 = Math.min(H, cy1 + mg);
+  cx.putImageData(img, 0, 0);
+  const OUT = 1800, cw = cx1 - cx0, ch = cy1 - cy0, os = Math.min(1, OUT / Math.max(cw, ch)), o = document.createElement('canvas'); o.width = Math.round(cw * os); o.height = Math.round(ch * os);
+  const oc = o.getContext('2d'); oc.fillStyle = '#fff'; oc.fillRect(0, 0, o.width, o.height); oc.imageSmoothingQuality = 'high'; oc.drawImage(cv, cx0, cy0, cw, ch, 0, 0, o.width, o.height);
+  const blob = await new Promise(r => o.toBlob(r, 'image/jpeg', 0.85)); if (!blob) return file;
+  return new File([blob], String(file.name || 'photo').replace(/\.[^.]+$/, '') + '_scan.jpg', {type:'image/jpeg'});
+}
 const DLV_READ = {};
 async function dlvReadDocs(id, files){
   if (!dlvCanDispatch() || !Store.sb) return;
