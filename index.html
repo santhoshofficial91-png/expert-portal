@@ -271,7 +271,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261204114823';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261205020119';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -424,7 +424,7 @@ function buildNav(){
   // 1 Dashboard
   const dash = get('dashboard'); if (dash) h += topBtn('outstanding', dash);
   // 2 Sales: sales order, sales invoice, credit note, delivery challan, returnable DC, pending samples, contacts, customers
-  const sal = [vch('mat_so', 'so_new'), vch('mat_si', 'si_new'), vch('mat_cn', 'cn_new'), vch('mat_dc', 'dc_new'), vch('mat_rdc', 'rdc_new'), get('smp_pend'), get('contacts'), get('cust_list')].filter(Boolean);
+  const sal = [vch('mat_so', 'so_new'), vch('mat_si', 'si_new'), vch('mat_cn', 'cn_new'), vch('mat_dc', 'dc_new'), vch('mat_rdc', 'rdc_new'), get('gm'), get('smp_pend'), get('contacts'), get('cust_list')].filter(Boolean);
   if (sal.length) h += groupHTML('sales', 'Sales', sub(sal), anyOn(sal));
   // 3 Purchase: the purchase pages of the Payment Request module, PO, purchase invoice, debit note, GRN, receipt note, PO vs received, then the PO requests
   const purV = [vch('mat_po', 'po_new'), vch('mat_pi', 'pi_new'), vch('mat_dn', 'dn_new'), vch('mat_in', 'mat_in_new'), vch('mat_rn', 'rn_new'), get('po_rep')].filter(Boolean), purVH = purV.map(it => subBtn('outstanding', it, false)).join(''), purVOn = anyOn(purV);
