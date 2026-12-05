@@ -6095,7 +6095,8 @@ document.addEventListener('input', ev => { const t = ev.target; if (t.classList 
 document.addEventListener('change', async ev => { if (ev.target.id !== 'gm_enqf' || !canGMCost()) return; const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
   F.gmEnqMsg = 'Reading ' + f.name + '…'; forceRender = true; render();
   try { const X = await loadXlsx(), wb = X.read(await f.arrayBuffer(), {type:'array', cellDates:false}), out = [], miss = new Set(), U = [...D.users.values()];
-    const who = n => { const k = normName(n).split(' ')[0]; if (!k) return null; const u = U.find(u => normName(u.name) === normName(n)) || U.find(u => normName(u.name).split(' ')[0] === k); return u || null; };
+    const ALIAS = {'NAVEEN M':'3589e7b7-185f-4bc0-98f7-86171059f1db', 'NAVEEN V':'602202c5-af6d-42e2-98c7-dfc862bef600'};   // Naveen M = Excoso Naveen, Naveen V = ECS Naveen (Santhosh, 05-12-2026)
+    const who = n => { const al = ALIAS[String(n || '').toUpperCase().replace(/\s+/g, ' ').trim()]; if (al && D.users.get(al)) return D.users.get(al); const k = normName(n).split(' ')[0]; if (!k) return null; const u = U.find(u => normName(u.name) === normName(n)) || U.find(u => normName(u.name).split(' ')[0] === k); return u || null; };
     for (const name of wb.SheetNames){ const A = X.utils.sheet_to_json(wb.Sheets[name], {header:1, raw:true, defval:null}); const hi = A.findIndex(r => (r || []).some(c => /ENQ/i.test(String(c || '')))); if (hi < 0) continue;
       const H = A[hi].map(c => String(c || '').trim().toUpperCase()), col = k => H.findIndex(h => h.startsWith(k)), cE = col('ENQ'), cP = col('PURCHASE PERSON'), cSP = col('SALES PERSON'), cSM = col('SALES MANAGER'), cC = col('CUSTOMER'), cV = col('VENDOR'), cPr = col('PRODUCT'), cPo = col('PO NO'), cD = col('PO DATE');
       if (cE < 0 || cP < 0) continue;
