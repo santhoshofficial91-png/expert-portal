@@ -1029,10 +1029,14 @@ function match(a){
  var rn=poNo(a.rem),smp=/sample/i.test(a.rem||'');
  var test=function(r){if(!amtOk(r))return 0;var sc=nameScore(a.ben,r[5]);var pn=poNo(r[4]);
   if(rn&&pn&&rn===pn)return 10+sc;
-  if(smp&&r[7]==='Sample'&&sc>0)return 5+sc;return 0};
+  if(smp&&r[7]==='Sample'&&sc>0)return 5+sc;
+  // Santhosh, 05-12-2026: Outstanding / Sample requests need no PO number: amount + supplier name is enough
+  if(/^(Outstanding|Sample)$/.test(String(r[7]||'').trim())){var s2=Math.max(sc,nameSim(a.ben,r[5])>=.6?nameSim(a.ben,r[5]):0);if(s2>0)return 5+Math.min(1,s2)}
+  return 0};
  var best=function(list){var b=null,bs=0;list.forEach(function(r){var s=test(r);if(s>bs){bs=s;b=r}});return b?{r:b,s:bs}:null};
  var open=best(cand(function(r){return r[16]==='Request Sent'&&r[13]!=='Paid'}));if(open)return {r:open.r,mode:'pay',name:open.s>=10?open.s-10:open.s-5};
  var done=best(cand(function(r){return r[13]==='Paid'&&!r[23]}));if(done)return {r:done.r,mode:'attach',name:done.s>=10?done.s-10:done.s-5};return null}
+window.advMatch=match;
 function b64(buf){var u=new Uint8Array(buf),s='',k=0;for(;k<u.length;k+=32768)s+=String.fromCharCode.apply(null,u.subarray(k,k+32768));return btoa(s)}
 /* one payment advice mail per request that just became Paid (from accounts@, To requester, CC manager + Bala, Sam, Shanmugam) */
 async function advKeep(kind,id,x,ref){if(!x||!x.buf)return;try{await SB.storage.from('pr-files').upload(kind+'/'+id+'/'+Date.now().toString(36)+'_advice_'+String(ref||'').replace(/[^A-Za-z0-9]+/g,'')+'.pdf',new Blob([x.buf],{type:'application/pdf'}),{contentType:'application/pdf',upsert:false});if(window.prFilesChanged)window.prFilesChanged(kind)}catch(e){}}
@@ -1098,7 +1102,7 @@ window.advRun=async function(files,log,kind){var ex=kind==='exp',out=[];var item
   var base={f:it.f,to:a.ben,amt:a.amt,rem:a.rem};
   if(!/success/i.test(a.st)){out.push(Object.assign(base,{ok:false,msg:'Transaction status is "'+a.st+'", not Success.'}));continue}
   var k=key(a);if(used[k]){out.push(Object.assign(base,{ok:false,msg:'Already imported for '+used[k]+'.'}));continue}
-  var m=ex?matchE(a):match(a);if(!m){out.push(Object.assign(base,{ok:false,msg:ex?'No expense request matched (amount ₹'+n2(a.amt)+' plus the Paid To name, the EX number or the ENQ number in the remarks "'+a.rem+'" must match a sent request).':'No request matched (PO number "'+a.rem+'" and amount ₹'+n2(a.amt)+' must both match a request).'}));continue}
+  var m=ex?matchE(a):match(a);if(!m){out.push(Object.assign(base,{ok:false,msg:ex?'No expense request matched (amount ₹'+n2(a.amt)+' plus the Paid To name, the EX number or the ENQ number in the remarks "'+a.rem+'" must match a sent request).':'No request matched (PO number "'+a.rem+'" and amount ₹'+n2(a.amt)+' must both match a request; for an Outstanding or Sample request the supplier name and amount must match).'}));continue}
   var r=m.r;if(ex&&m.mode!=='pay')PDFS[r[0]]={buf:it.buf,f:it.f};if(m.mode==='pay'){if(ex){r[6]='Paid';r[10]=Date.now()}else{r[13]='Paid';r[17]=Date.now();poApply(r,1)}paidNow.push(r);PDFS[r[0]]={buf:it.buf,f:it.f}}r[ex?19:23]=a;used[k]=r[0];
   out.push(Object.assign(base,{ok:true,id:r[0],msg:(m.mode==='pay'?'Marked Paid':'Already Paid – advice attached')+(m.name<.5?(ex?' (paid-to name differs: '+r[4]+')':' (supplier name differs: '+r[5]+')'):'')}))}
  if(out.some(function(o){return o.ok}))await save();
