@@ -1605,7 +1605,8 @@ function teamCards(C, note){ return `<div class="tcards">${C.map(([t, a, b]) => 
 // Purchase Invoice first, then GRN, then PO. Purchases of any of our companies count.
 // who sees the margin: Admin, Sub Admin, and the sales managers Divakar, Shankar, Sundar, Vignesh Raja, Karthik (not Jayaraj, Velkumaran, Neethi)
 const GM_MGRS = ['27681d1e-259a-4565-98e2-330366248281', '8b9c8c31-564b-4fe4-b04a-b68974262e6a', '37d85ad3-4fc5-4a90-8a03-84eb757c4ed7', 'a944137d-44b1-4a74-8d7f-6aea12caf764', '89bbf97c-2752-4ae5-887f-6d18ddfccc4f'];
-const canGM = () => isTop() || (role() === 'Manager' && GM_MGRS.includes(S.me));
+// trial: Admin only for now. To open it to Sub Admin and the managers above later: () => isTop() || (role() === 'Manager' && GM_MGRS.includes(S.me))
+const canGM = () => isAdm();
 const GM_SVC = /\b(TRANSPORT\w*|FREIGHT|COURIER|CARTAGE|PACKING|LOADING|DELIVERY CHARGES?|SERVICE CHARGES?|INSTALLATION|LABOU?R)\b/i;
 let GM_IX = null, GM_DV = -1;
 function gmIndex(){ if (GM_IX && GM_DV === DV) return GM_IX; const M = new Map(), add = (src, rank, doc, l) => { const e = String(l.enq || enqOf(l.name) || doc.enq || '').toUpperCase().replace(/\s+/g, ''), r = +l.rate || ((+l.qty) ? (+l.value || +l.taxable || +l.amount || 0) / +l.qty : 0); if (!e || !(r > 0)) return;
