@@ -1601,8 +1601,8 @@ function poRepRows(){
 function teamCards(C, note){ return `<div class="tcards">${C.map(([t, a, b]) => `<div class="tcard"><span>Team ${esc(t)}</span><b>${b}</b><small>${a}</small></div>`).join('')}</div>${note ? `<p class="mut" style="margin:4px 0 0">${esc(note)}</p>` : ''}`; }
 
 // ---- Gross margin per sales invoice: each line's basic sale value minus its basic purchase cost.
-// The purchase rate is found by the ENQ number on the line (and the closest product name):
-// Purchase Invoice first, then GRN, then PO. Purchases of any of our companies count.
+// The purchase rate is found by the ENQ number on the line (and the closest product name), only in the
+// purchase invoices of the same company as the sales invoice.
 // who sees the margin: Admin, Sub Admin, and the sales managers Divakar, Shankar, Sundar, Vignesh Raja, Karthik (not Jayaraj, Velkumaran, Neethi)
 const GM_MGRS = ['27681d1e-259a-4565-98e2-330366248281', '8b9c8c31-564b-4fe4-b04a-b68974262e6a', '37d85ad3-4fc5-4a90-8a03-84eb757c4ed7', 'a944137d-44b1-4a74-8d7f-6aea12caf764', '89bbf97c-2752-4ae5-887f-6d18ddfccc4f'];
 // trial: Admin only for now. To open it to Sub Admin and the managers above later: () => isTop() || (role() === 'Manager' && GM_MGRS.includes(S.me))
@@ -1611,15 +1611,14 @@ const GM_SVC = /\b(TRANSPORT\w*|FREIGHT|COURIER|CARTAGE|PACKING|LOADING|DELIVERY
 let GM_IX = null, GM_DV = -1;
 function gmIndex(){ if (GM_IX && GM_DV === DV) return GM_IX; const M = new Map(), add = (src, rank, doc, l) => { const e = String(l.enq || enqOf(l.name) || doc.enq || '').toUpperCase().replace(/\s+/g, ''), r = +l.rate || ((+l.qty) ? (+l.value || +l.taxable || +l.amount || 0) / +l.qty : 0); if (!e || !(r > 0)) return;
     const x = {src, rank, no:doc.no || doc.grnNo || doc.invNo || '', date:doc.date || doc.invDate || '', sup:doc.party || doc.supName || '', name:l.name || '', item:l.item || '', rate:r, enq:e};
-    [e, 'B:' + enqBase(e)].forEach(k => (M.get(k) || M.set(k, []).get(k)).push(x)); };
+    const c = coOf(doc, 'mat_pi'); [c + '|' + e, c + '|B:' + enqBase(e)].forEach(k => (M.get(k) || M.set(k, []).get(k)).push(x)); };
+  // only purchase invoices, and only of the same company as the sales invoice (Expert with Expert, Branditude with Branditude)
   D.mat_pi.forEach(d => (d.lines || []).forEach(l => add('Purchase invoice', 0, d, l)));
-  D.mat_in.forEach(d => (d.lines || []).forEach(l => add('GRN', 1, d, l)));
-  D.mat_po.forEach(d => (d.lines || []).forEach(l => add('PO', 2, d, l)));
   GM_DV = DV; return (GM_IX = M); }
 function gmLine(l, inv){ const qty = +l.qty || 0, sale = r2(+l.value || +l.taxable || +l.amount || qty * (+l.rate || 0)), nm = String(l.name || (l.item ? itemLbl(l.item) : '')), e = String(l.enq || enqOf(nm) || '').toUpperCase().replace(/\s+/g, '');
   const svc = /^99/.test(String(l.hsn || '')) || GM_SVC.test(nm), o = {name:nm, enq:e, qty, unit:l.unit || '', rate:+l.rate || (qty ? sale / qty : 0), sale, svc, cost:null, prate:0, src:'', ref:''};
   if (svc) return o;
-  const I = gmIndex(); let C = (e && I.get(e)) || []; if (!C.length && e) C = I.get('B:' + enqBase(e)) || [];
+  const I = gmIndex(), c = coOf(inv, 'mat_si'); let C = (e && I.get(c + '|' + e)) || []; if (!C.length && e) C = I.get(c + '|B:' + enqBase(e)) || [];
   if (!C.length) return o;
   const k = enqStrip(nm), sc = x => (l.item && x.item === l.item ? 50 : 0) + poNameScore(k, enqStrip(x.name)) - x.rank * .6 - (x.date && inv.date && x.date > inv.date ? 1 : 0);
   const b = C.slice().sort((a, c) => sc(c) - sc(a) || String(c.date).localeCompare(String(a.date)))[0];
@@ -1641,7 +1640,7 @@ function viewGM(){
     const det = on ? `<tr class="gmdet"><td colspan="9" class="gmdc"><div class="tw"><table class="gml"><thead><tr><th>Product</th><th>ENQ</th><th class="r">Qty</th><th class="r">Sale rate</th><th class="r">Sale value</th><th class="r">Purchase rate</th><th class="r">Purchase value</th><th class="r">Margin</th><th class="r">Margin %</th><th>Purchase from</th></tr></thead><tbody>${r.L.map(l => { const mm = l.cost == null ? null : r2(l.sale - l.cost);
       return `<tr${l.svc ? ' style="opacity:.65"' : ''}><td class="wrap">${esc(l.name)}</td><td class="mono">${esc(l.enq || '—')}</td><td class="r num">${qtyF(l.qty)} ${esc(l.unit)}</td><td class="r num">${inr(l.rate)}</td><td class="r num">${inr(l.sale)}</td>${l.svc ? `<td colspan="4" class="r" style="color:var(--ink2)">Service / charges – not in margin</td><td></td>` : l.cost == null ? `<td colspan="4" class="r" style="color:var(--bad)">Cost not found${l.enq ? ' for ENQ ' + esc(l.enq) : ' – no ENQ on the line'}</td><td></td>` : `<td class="r num">${inr(l.prate)}</td><td class="r num">${inr(l.cost)}</td><td class="r num"><b>${inr(mm)}</b></td><td class="r">${gmPct(l.sale ? mm / l.sale * 100 : 0)}</td><td class="wrap" style="font-size:12px">${esc(l.src)}: ${esc(l.ref)}</td>`}</tr>`; }).join('')}</tbody></table></div></td></tr>` : '';
     return `<tr class="gmrow" data-act="gmTog" data-id="${esc(id)}" tabindex="0" style="cursor:pointer"><td>${on ? '▾' : '▸'}</td><td class="mono nowrap">${esc(r.x.no)}</td><td class="nowrap">${esc(fmtD(r.x.date))}</td><td class="wrap">${esc(r.x.party)}${ex ? `<div style="font-size:12px;color:var(--ink2)">${esc(ex)}</div>` : ''}</td><td class="r num">${inr(r.sale)}</td><td class="r num">${r.cost || !r.miss ? inr(r.cost) : '—'}</td><td class="r num"><b>${r.cost || !r.miss ? inr(r.m) : '—'}</b></td><td class="r">${r.cost || !r.miss ? gmPct(r.pct) : '—'}</td><td style="font-size:12px">${r.chg ? '<span class="pill good">Charges only · full margin</span>' : r.miss ? `<span class="pill bad">${r.miss} line${r.miss === 1 ? '' : 's'} without cost</span>` : '<span class="pill good">All lines costed</span>'}${r.svc ? `<div style="color:var(--ink2);margin-top:2px">+ ${inr(r.svcAmt)} charges</div>` : ''}</td></tr>` + det; }).join('');
-  return `<div class="head"><div><h1>Gross Margin</h1><p class="sub">Each sales invoice: basic sale value minus basic purchase cost, line by line. The purchase rate comes from the purchase invoice (or GRN / PO) with the same ENQ number. Tap an invoice to see its products.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${XB('xGM')}</div></div>
+  return `<div class="head"><div><h1>Gross Margin</h1><p class="sub">Each sales invoice: basic sale value minus basic purchase cost, line by line. The purchase rate comes from this company's purchase invoice with the same ENQ number (no GRN or PO rates). Tap an invoice to see its products.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${XB('xGM')}</div></div>
   <div class="bar sfb"><label class="sf"><span>Search</span><input data-f="gmq" type="search" placeholder="Invoice, customer, product, ENQ" value="${esc(F.gmq || '')}" autocomplete="off"></label>
    <label class="sf"><span>Month</span><select data-f="gmm"><option value="">All months</option>${mons.map(m => `<option value="${m}" ${mon === m ? 'selected' : ''}>${esc(new Date(m + '-01T00:00:00').toLocaleDateString('en-IN', {month:'short', year:'numeric'}))}</option>`).join('')}</select></label>
    <label class="sf"><span>Show</span><select data-f="gmx"><option value="">All invoices</option><option value="miss" ${fx === 'miss' ? 'selected' : ''}>Lines without cost</option><option value="low" ${fx === 'low' ? 'selected' : ''}>Margin below 10%</option><option value="neg" ${fx === 'neg' ? 'selected' : ''}>Loss</option></select></label></div>
