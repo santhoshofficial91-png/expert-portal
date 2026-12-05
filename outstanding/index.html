@@ -1609,20 +1609,28 @@ const GM_MGRS = ['27681d1e-259a-4565-98e2-330366248281', '8b9c8c31-564b-4fe4-b04
 const canGM = () => isAdm();
 const GM_SVC = /\b(TRANSPORT\w*|FREIGHT|COURIER|CARTAGE|PACKING|LOADING|DELIVERY CHARGES?|SERVICE CHARGES?|INSTALLATION|LABOU?R)\b/i;
 let GM_IX = null, GM_DV = -1;
-function gmIndex(){ if (GM_IX && GM_DV === DV) return GM_IX; const M = new Map(), add = (src, rank, doc, l) => { const e = String(l.enq || enqOf(l.name) || doc.enq || '').toUpperCase().replace(/\s+/g, ''), r = +l.rate || ((+l.qty) ? (+l.value || +l.taxable || +l.amount || 0) / +l.qty : 0); if (!e || !(r > 0)) return;
-    const x = {src, rank, no:doc.no || doc.grnNo || doc.invNo || '', date:doc.date || doc.invDate || '', sup:doc.party || doc.supName || '', name:l.name || '', item:l.item || '', rate:r, enq:e};
-    const c = coOf(doc, 'mat_pi'); [c + '|' + e, c + '|B:' + enqBase(e)].forEach(k => (M.get(k) || M.set(k, []).get(k)).push(x)); };
+// ENQ at the end of a product name, also the loose ways it is typed in Tally: "…_8271-A", "…-8326-" (trailing dash), "…THIRUCHIRAPPALLI8060-A"
+const gmEnq = (nm, e0) => { const e = String(e0 || '').toUpperCase().replace(/\s+/g, ''); if (e) return e; const t = String(nm || '').trim(), x = enqOf(t); if (x) return x;
+  const m = t.match(/(\d{4,6}(?:\s*-\s*[A-Za-z]{1,2})?)\s*[-–_]?\s*$/); if (!m) return ''; const pre = t.slice(0, m.index);
+  return /[A-Za-z]$/.test(m[1]) || /[-–_]\s*$/.test(pre) ? m[1].replace(/\s+/g, '').toUpperCase() : ''; };
+const gmName = s => enqStrip(String(s || '').replace(/_+/g, ' ').replace(/[-–_\s]+$/, '').replace(/([A-Za-z])(\d{4,6}(?:-[A-Za-z]{1,2})?)$/, '$1 $2'));
+function gmIndex(){ if (GM_IX && GM_DV === DV) return GM_IX; const M = new Map(), put = (k, x) => (M.get(k) || M.set(k, []).get(k)).push(x);
   // only purchase invoices, and only of the same company as the sales invoice (Expert with Expert, Branditude with Branditude)
-  D.mat_pi.forEach(d => (d.lines || []).forEach(l => add('Purchase invoice', 0, d, l)));
+  D.mat_pi.forEach(doc => (doc.lines || []).forEach(l => { const r = +l.rate || ((+l.qty) ? (+l.value || +l.taxable || +l.amount || 0) / +l.qty : 0); if (!(r > 0)) return;
+    const e = gmEnq(l.name, l.enq), c = coOf(doc, 'mat_pi'), x = {src:'Purchase invoice', no:doc.no || '', date:doc.date || '', sup:doc.party || '', name:l.name || '', nm:gmName(l.name), item:l.item || '', rate:r, enq:e};
+    if (e){ put(c + '|' + e, x); put(c + '|B:' + enqBase(e), x); } put(c + '|*', x); }));
   GM_DV = DV; return (GM_IX = M); }
-function gmLine(l, inv){ const qty = +l.qty || 0, sale = r2(+l.value || +l.taxable || +l.amount || qty * (+l.rate || 0)), nm = String(l.name || (l.item ? itemLbl(l.item) : '')), e = String(l.enq || enqOf(nm) || '').toUpperCase().replace(/\s+/g, '');
-  const svc = /^99/.test(String(l.hsn || '')) || GM_SVC.test(nm), o = {name:nm, enq:e, qty, unit:l.unit || '', rate:+l.rate || (qty ? sale / qty : 0), sale, svc, cost:null, prate:0, src:'', ref:''};
+function gmLine(l, inv){ const qty = +l.qty || 0, sale = r2(+l.value || +l.taxable || +l.amount || qty * (+l.rate || 0)), nm = String(l.name || (l.item ? itemLbl(l.item) : '')), e = gmEnq(nm, l.enq);
+  const svc = /^99/.test(String(l.hsn || '')) || GM_SVC.test(nm), o = {name:nm, enq:e, qty, unit:l.unit || '', rate:+l.rate || (qty ? sale / qty : 0), sale, svc, cost:null, prate:0, src:'', ref:'', how:''};
   if (svc) return o;
-  const I = gmIndex(), c = coOf(inv, 'mat_si'); let C = (e && I.get(c + '|' + e)) || []; if (!C.length && e) C = I.get(c + '|B:' + enqBase(e)) || [];
-  if (!C.length) return o;
-  const k = enqStrip(nm), sc = x => (l.item && x.item === l.item ? 50 : 0) + poNameScore(k, enqStrip(x.name)) - x.rank * .6 - (x.date && inv.date && x.date > inv.date ? 1 : 0);
-  const b = C.slice().sort((a, c) => sc(c) - sc(a) || String(c.date).localeCompare(String(a.date)))[0];
-  o.prate = b.rate; o.cost = r2(b.rate * qty); o.src = b.src; o.ref = b.no + (b.sup ? ' · ' + b.sup : ''); return o; }
+  const I = gmIndex(), c = coOf(inv, 'mat_si'), k = gmName(nm), d0 = Date.parse(inv.date || '') || 0, days = x => Math.abs(((Date.parse(x.date || '') || d0) - d0) / 864e5);
+  const sc = x => (l.item && x.item === l.item ? 50 : 0) + poNameScore(k, x.nm) - Math.min(days(x), 120) / 120;   // a purchase entered a few days after the sale still matches
+  let C = (e && I.get(c + '|' + e)) || [], how = 'ENQ ' + e; if (!C.length && e){ C = I.get(c + '|B:' + enqBase(e)) || []; how = 'ENQ ' + enqBase(e); }
+  if (!C.length){ // no ENQ (or no purchase with it): the same product name bought within 60 days before or after the sale
+    const W = Math.max(1, poWords(k).length); C = (I.get(c + '|*') || []).filter(x => days(x) <= 60 && (normName(x.nm) === normName(k) || (poNameScore(k, x.nm) >= 2 && poNameScore(k, x.nm) / W >= .7))); how = 'name';
+    if (!C.length) return o; }
+  const b = C.slice().sort((a, x) => sc(x) - sc(a))[0];
+  o.prate = b.rate; o.cost = r2(b.rate * qty); o.src = b.src; o.ref = b.no + (b.sup ? ' · ' + b.sup : '') + (how === 'name' ? ' (matched by product name)' : ''); o.how = how; return o; }
 function gmInv(x){ const L = (x.lines || []).map(l => gmLine(l, x));
   // an invoice made only of charges (a separate transport invoice): nothing is bought for it, so all of it is margin
   const only = L.length > 0 && L.every(l => l.svc); if (only) L.forEach(l => { l.svc = false; l.cost = 0; l.prate = 0; l.src = 'Charges'; l.ref = 'no purchase – full margin'; l.chg = true; });
@@ -1638,7 +1646,7 @@ function viewGM(){
   const P = pg(R, 'gm', 15), mons = [...new Set([...D.mat_si.values()].filter(inCo('mat_si')).map(x => String(x.date || '').slice(0, 7)).filter(Boolean))].sort().reverse(), open = F.gmOpen || (F.gmOpen = new Set());
   const rows = P.items.map(r => { const id = r.x.id, on = open.has(id), ex = userName(partyTeam(r.x.party).exec) || '';
     const det = on ? `<tr class="gmdet"><td colspan="9" class="gmdc"><div class="tw"><table class="gml"><thead><tr><th>Product</th><th>ENQ</th><th class="r">Qty</th><th class="r">Sale rate</th><th class="r">Sale value</th><th class="r">Purchase rate</th><th class="r">Purchase value</th><th class="r">Margin</th><th class="r">Margin %</th><th>Purchase from</th></tr></thead><tbody>${r.L.map(l => { const mm = l.cost == null ? null : r2(l.sale - l.cost);
-      return `<tr${l.svc ? ' style="opacity:.65"' : ''}><td class="wrap">${esc(l.name)}</td><td class="mono">${esc(l.enq || '—')}</td><td class="r num">${qtyF(l.qty)} ${esc(l.unit)}</td><td class="r num">${inr(l.rate)}</td><td class="r num">${inr(l.sale)}</td>${l.svc ? `<td colspan="4" class="r" style="color:var(--ink2)">Service / charges – not in margin</td><td></td>` : l.cost == null ? `<td colspan="4" class="r" style="color:var(--bad)">Cost not found${l.enq ? ' for ENQ ' + esc(l.enq) : ' – no ENQ on the line'}</td><td></td>` : `<td class="r num">${inr(l.prate)}</td><td class="r num">${inr(l.cost)}</td><td class="r num"><b>${inr(mm)}</b></td><td class="r">${gmPct(l.sale ? mm / l.sale * 100 : 0)}</td><td class="wrap" style="font-size:12px">${esc(l.src)}: ${esc(l.ref)}</td>`}</tr>`; }).join('')}</tbody></table></div></td></tr>` : '';
+      return `<tr${l.svc ? ' style="opacity:.65"' : ''}><td class="wrap">${esc(l.name)}</td><td class="mono">${esc(l.enq || '—')}</td><td class="r num">${qtyF(l.qty)} ${esc(l.unit)}</td><td class="r num">${inr(l.rate)}</td><td class="r num">${inr(l.sale)}</td>${l.svc ? `<td colspan="4" class="r" style="color:var(--ink2)">Service / charges – not in margin</td><td></td>` : l.cost == null ? `<td colspan="4" class="r" style="color:var(--bad)">No purchase invoice${l.enq ? ' with ENQ ' + esc(l.enq) : ' (no ENQ on the line, no same-name purchase near the date)'}</td><td></td>` : `<td class="r num">${inr(l.prate)}</td><td class="r num">${inr(l.cost)}</td><td class="r num"><b>${inr(mm)}</b></td><td class="r">${gmPct(l.sale ? mm / l.sale * 100 : 0)}</td><td class="wrap" style="font-size:12px">${esc(l.src)}: ${esc(l.ref)}</td>`}</tr>`; }).join('')}</tbody></table></div></td></tr>` : '';
     return `<tr class="gmrow" data-act="gmTog" data-id="${esc(id)}" tabindex="0" style="cursor:pointer"><td>${on ? '▾' : '▸'}</td><td class="mono nowrap">${esc(r.x.no)}</td><td class="nowrap">${esc(fmtD(r.x.date))}</td><td class="wrap">${esc(r.x.party)}${ex ? `<div style="font-size:12px;color:var(--ink2)">${esc(ex)}</div>` : ''}</td><td class="r num">${inr(r.sale)}</td><td class="r num">${r.cost || !r.miss ? inr(r.cost) : '—'}</td><td class="r num"><b>${r.cost || !r.miss ? inr(r.m) : '—'}</b></td><td class="r">${r.cost || !r.miss ? gmPct(r.pct) : '—'}</td><td style="font-size:12px">${r.chg ? '<span class="pill good">Charges only · full margin</span>' : r.miss ? `<span class="pill bad">${r.miss} line${r.miss === 1 ? '' : 's'} without cost</span>` : '<span class="pill good">All lines costed</span>'}${r.svc ? `<div style="color:var(--ink2);margin-top:2px">+ ${inr(r.svcAmt)} charges</div>` : ''}</td></tr>` + det; }).join('');
   return `<div class="head"><div><h1>Gross Margin</h1><p class="sub">Each sales invoice: basic sale value minus basic purchase cost, line by line. The purchase rate comes from this company's purchase invoice with the same ENQ number (no GRN or PO rates). Tap an invoice to see its products.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${XB('xGM')}</div></div>
   <div class="bar sfb"><label class="sf"><span>Search</span><input data-f="gmq" type="search" placeholder="Invoice, customer, product, ENQ" value="${esc(F.gmq || '')}" autocomplete="off"></label>
