@@ -1603,8 +1603,8 @@ function teamCards(C, note){ return `<div class="tcards">${C.map(([t, a, b]) => 
 // ---- Gross margin per sales invoice: each line's basic sale value minus its basic purchase cost.
 // The purchase rate is found by the ENQ number on the line (and the closest product name):
 // Purchase Invoice first, then GRN, then PO. Purchases of any of our companies count.
-// who sees the margin: Admin, Sub Admin, and the sales managers Divakar, Sundar, Vignesh Raja, Karthik (not delivery / branding managers)
-const GM_MGRS = ['27681d1e-259a-4565-98e2-330366248281', '37d85ad3-4fc5-4a90-8a03-84eb757c4ed7', 'a944137d-44b1-4a74-8d7f-6aea12caf764', '89bbf97c-2752-4ae5-887f-6d18ddfccc4f'];
+// who sees the margin: Admin, Sub Admin, and the sales managers Divakar, Shankar, Sundar, Vignesh Raja, Karthik (not Jayaraj, Velkumaran, Neethi)
+const GM_MGRS = ['27681d1e-259a-4565-98e2-330366248281', '8b9c8c31-564b-4fe4-b04a-b68974262e6a', '37d85ad3-4fc5-4a90-8a03-84eb757c4ed7', 'a944137d-44b1-4a74-8d7f-6aea12caf764', '89bbf97c-2752-4ae5-887f-6d18ddfccc4f'];
 const canGM = () => isTop() || (role() === 'Manager' && GM_MGRS.includes(S.me));
 const GM_SVC = /\b(TRANSPORT\w*|FREIGHT|COURIER|CARTAGE|PACKING|LOADING|DELIVERY CHARGES?|SERVICE CHARGES?|INSTALLATION|LABOU?R)\b/i;
 let GM_IX = null, GM_DV = -1;
