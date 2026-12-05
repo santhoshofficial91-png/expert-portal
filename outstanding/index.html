@@ -1627,7 +1627,13 @@ function gmIndex(){ if (GM_IX && GM_DV === DV) return GM_IX; const M = new Map()
   D.mat_po.forEach(po => { const n = po.execName || userName(po.exec) || ''; if (!n) return; (po.lines || []).forEach(l => { const e = gmEnq(l.name, l.enq) || String(po.enq || '').toUpperCase(); if (e && !M.has('PX|' + e)) M.set('PX|' + e, n); }); });
   GM_DV = DV; return (GM_IX = M); }
 // purchase executive of an ENQ from the imported order process sheets: same ENQ (else the same number without the letter), closest product name
-function enqExec(e, nm){ if (!e || !D.enq_map.size) return ''; const k = gmName(nm), b = enqBase(e); let C = [...D.enq_map.values()].filter(x => x.enq === e); if (!C.length) C = [...D.enq_map.values()].filter(x => enqBase(x.enq) === b); if (!C.length) return '';
+// ENQ → requester of supplier payment requests / PO Master (Payment Request module), loaded once
+let GM_PR = null;
+function gmPrLoad(){ if (GM_PR || !Store.sb) return; GM_PR = new Map(); const add = (e0, n) => { n = String(n || '').trim(); if (!n) return; String(e0 || '').toUpperCase().split(/[,;\/&]+|\s+AND\s+/).map(x => x.replace(/\s+/g, '').replace(/^ENQ[-:]?/, '')).filter(x => /^\d{3,6}(-?[A-Z]{1,2})?$/.test(x)).forEach(x => { const e = x.replace(/^(\d+)([A-Z]+)$/, '$1-$2'); if (!GM_PR.has(e)) GM_PR.set(e, n); if (!GM_PR.has('B:' + enqBase(e))) GM_PR.set('B:' + enqBase(e), n); }); };
+  Promise.all([Store.sb.from('pr_payments').select('enq,req_name').neq('enq', '').limit(5000), Store.sb.from('pr_po').select('enq,requester').neq('enq', '').limit(5000)]).then(([a, b]) => { (a.data || []).forEach(r => add(r.enq, r.req_name)); (b.data || []).forEach(r => add(r.enq, r.requester)); GM_DV = -1; forceRender = true; render(); }, () => {}); }
+const prExec = e => { if (!e) return ''; gmPrLoad(); return (GM_PR && (GM_PR.get(e) || GM_PR.get('B:' + enqBase(e)))) || ''; };
+function enqExec(e, nm){ const r = enqExec0(e, nm); return r || prExec(e); }
+function enqExec0(e, nm){ if (!e || !D.enq_map.size) return ''; const k = gmName(nm), b = enqBase(e); let C = [...D.enq_map.values()].filter(x => x.enq === e); if (!C.length) C = [...D.enq_map.values()].filter(x => enqBase(x.enq) === b); if (!C.length) return '';
   const best = C.map(x => [x, poNameScore(k, x.product || '')]).sort((a, c) => c[1] - a[1])[0][0]; return (best.pp && userName(best.pp)) || best.ppName || ''; }
 function gmLine(l, inv, li){ const qty = +l.qty || 0, sale = r2(+l.value || +l.taxable || +l.amount || qty * (+l.rate || 0)), nm = String(l.name || (l.item ? itemLbl(l.item) : '')), e = gmEnq(nm, l.enq);
   const svc = /^99/.test(String(l.hsn || '')) || GM_SVC.test(nm), o = {name:nm, enq:e, qty, unit:l.unit || '', rate:+l.rate || (qty ? sale / qty : 0), sale, svc, cost:null, prate:0, src:'', ref:'', how:''};
