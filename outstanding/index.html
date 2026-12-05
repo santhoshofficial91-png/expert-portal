@@ -1611,7 +1611,8 @@ const GM_MGRS = ['27681d1e-259a-4565-98e2-330366248281', '8b9c8c31-564b-4fe4-b04
 const canGM = () => isAdm();
 const canGMCost = () => isTop();   // typing a purchase rate by hand: Admin and Sub Admin only
 const gmcId = (inv, i) => 'gmc_' + inv.id + '_' + i;
-const GM_SVC = /\b(TRANSPORT\w*|FREIGHT|COURIER|CARTAGE|PACKING|LOADING|DELIVERY CHARGES?|SERVICE CHARGES?|INSTALLATION|LABOU?R)\b/i;
+// only transport-type charges count as "no purchase" – a product like "CONTRACT LABOUR T-SHIRT" is a product (Santhosh, 05-12-2026)
+const GM_SVC = /\b(TRANSPORT\w*|FREIGHT|COURIER|CARTAGE)\b/i;
 let GM_IX = null, GM_DV = -1;
 // ENQ at the end of a product name, also the loose ways it is typed in Tally: "…_8271-A", "…-8326-" (trailing dash), "…THIRUCHIRAPPALLI8060-A"
 const gmEnq = (nm, e0) => { const e = String(e0 || '').toUpperCase().replace(/\s+/g, ''); if (e) return e; const t = String(nm || '').trim(), x = enqOf(t); if (x) return x;
@@ -1636,7 +1637,7 @@ function enqExec(e, nm){ const r = enqExec0(e, nm); return r || prExec(e); }
 function enqExec0(e, nm){ if (!e || !D.enq_map.size) return ''; const k = gmName(nm), b = enqBase(e); let C = [...D.enq_map.values()].filter(x => x.enq === e); if (!C.length) C = [...D.enq_map.values()].filter(x => enqBase(x.enq) === b); if (!C.length) return '';
   const best = C.map(x => [x, poNameScore(k, x.product || '')]).sort((a, c) => c[1] - a[1])[0][0]; return (best.pp && userName(best.pp)) || best.ppName || ''; }
 function gmLine(l, inv, li){ const qty = +l.qty || 0, sale = r2(+l.value || +l.taxable || +l.amount || qty * (+l.rate || 0)), nm = String(l.name || (l.item ? itemLbl(l.item) : '')), e = gmEnq(nm, l.enq);
-  const svc = /^99/.test(String(l.hsn || '')) || GM_SVC.test(nm), o = {name:nm, enq:e, qty, unit:l.unit || '', rate:+l.rate || (qty ? sale / qty : 0), sale, svc, cost:null, prate:0, src:'', ref:'', how:''};
+  const svc = GM_SVC.test(nm), o = {name:nm, enq:e, qty, unit:l.unit || '', rate:+l.rate || (qty ? sale / qty : 0), sale, svc, cost:null, prate:0, src:'', ref:'', how:''};
   if (svc) return o;
   const mc = li != null && D.gm_cost.get(gmcId(inv, li)); o.li = li;
   if (mc && +mc.rate >= 0 && mc.rate !== null && mc.rate !== ''){ o.prate = +mc.rate; o.cost = r2(+mc.rate * qty); o.src = 'Manual cost'; o.ref = 'typed by ' + (userName(mc.by) || 'Admin') + (mc.note ? ' – ' + mc.note : ''); o.how = 'manual'; o.manual = true; o.pex = enqExec(e, nm) || (e && gmIndex().get('PX|' + e)) || ''; return o; }
