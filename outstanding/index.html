@@ -2398,7 +2398,7 @@ function custRows0(){
     .sort((a, b) => a.party.localeCompare(b.party));
 }
 function viewCustList(){
-  const all = custRows(), clCells = r => [r.party, r.area, r.addr, r.gstin, r.email, r.mobile, exName(r.exec), exName(r.mgr)];
+  const all = custRows(), clCells = r => [r.party, r.addr, r.gstin, r.email, r.mobile, r.area, exName(r.exec), exName(r.mgr)];
   const list = all.filter(r => cfOk('cl', clCells(r)));
   const P = pg(list, 'custlist', 10), ed = F.cled === '__new' ? {party:'', area:'', c:{}} : F.cled && all.find(r => normName(r.party) === normName(F.cled));
   const form = !ed ? '' : (() => { const c = F.clform; const inp = (k, lab) => `<label class="f">${lab}<input class="clf" data-k="${k}" id="cl_${k}" value="${esc(c[k] || '')}" autocomplete="off"></label>`;
@@ -2407,7 +2407,7 @@ function viewCustList(){
       <label class="f">Executive<select class="clf" data-k="exec" id="cl_exec"><option value="">From the area${ed.area ? ' (' + esc(ed.area) + ')' : ''}</option>${execs().sort((a, b) => a.name.localeCompare(b.name)).map(u => `<option value="${esc(u.id)}" ${c.exec === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></label>
       <label class="f">Manager<select class="clf" data-k="mgr" id="cl_mgr"><option value="">The executive's manager</option>${managers().map(u => `<option value="${esc(u.id)}" ${c.mgr === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></label></div>
       <div class="acts" style="justify-content:flex-start"><button class="btn pri" data-act="clSave">Save</button><button class="btn" data-act="clCancel">Cancel</button></div></div>`; })();
-  const body = P.items.map(r => `<tr><td class="wrap"><b>${esc(r.party)}</b></td><td>${r.area ? esc(r.area) : '<span class="mut">—</span>'}</td><td class="wrap">${esc(r.addr)}</td><td class="mono">${esc(r.gstin)}</td><td class="wrap">${esc(r.email)}</td><td>${esc(r.mobile)}</td><td>${esc(exName(r.exec))}</td><td>${esc(exName(r.mgr))}</td><td><button class="btn sm" data-act="clEdit" data-p="${esc(r.party)}">Edit</button></td></tr>`).join('');
+  const body = P.items.map(r => `<tr><td class="wrap"><b>${esc(r.party)}</b></td><td class="wrap">${esc(r.addr)}</td><td class="mono">${esc(r.gstin)}</td><td class="wrap">${esc(r.email)}</td><td>${esc(r.mobile)}</td><td>${r.area ? esc(r.area) : '<span class="mut">—</span>'}</td><td>${esc(exName(r.exec))}</td><td>${esc(exName(r.mgr))}</td><td><button class="btn sm" data-act="clEdit" data-p="${esc(r.party)}">Edit</button></td></tr>`).join('');
   const r = IMP.cust, m = IMP.msg.cust || '';
   const imp = !F.climp ? '' : `<div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 4px">Import customers from Excel</h2><p class="mut" style="margin:0 0 8px">Columns: Ledger Name, Full Address, GSTIN / UIN. A customer already saved is updated with the address and GSTIN.</p>
       <div class="mai"><label class="btn" for="imp_cust" style="cursor:pointer">Choose Excel file</label><input id="imp_cust" type="file" accept=".xlsx,.xls,.csv" style="position:absolute;opacity:0;width:1px;height:1px">
@@ -2416,7 +2416,7 @@ function viewCustList(){
       ${r ? `<div class="tw" style="margin-top:8px;max-height:240px;overflow:auto"><table><thead><tr><th>Name</th><th>Address line 1</th><th>Address line 2</th><th>Address line 3</th><th>GSTIN</th></tr></thead><tbody>${r.slice(0, 30).map(x => `<tr><td class="wrap">${esc(x.name)}</td><td class="wrap">${esc(x.addr1)}</td><td class="wrap">${esc(x.addr2)}</td><td class="wrap">${esc(x.addr3)}</td><td class="mono">${esc(x.gstin)}</td></tr>`).join('')}</tbody></table></div><p class="mut" style="margin:4px 0 0">First 30 rows shown.</p>` : ''}</div>`;
   return `<div class="head"><div><h1>Customer List</h1><p class="sub">${all.length} customers · executive from the customer's area in Billing, manager from the executive (you can change both)</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="clNew">+ Create Customer</button><button class="btn" data-act="clImp">Import customers (Excel)</button>${XB('xCust', 'Export Excel')}</div></div>
   ${imp}${form}
-  <div class="tw"><table><thead><tr><th>Customer</th><th>Area</th><th>Address</th><th>GSTIN</th><th>Email</th><th>Mobile</th><th>Executive</th><th>Manager</th><th></th></tr>${cfRow('cl', 8, 1)}</thead><tbody>${body || '<tr><td colspan="9" class="empty">No customers yet. Import the customer address list in Admin → Import Masters.</td></tr>'}</tbody></table></div>${P.html}`;
+  <div class="tw"><table><thead><tr><th>Customer</th><th>Address</th><th>GSTIN</th><th>Email</th><th>Mobile</th><th>Area</th><th>Executive</th><th>Manager</th><th></th></tr>${cfRow('cl', 8, 1)}</thead><tbody>${body || '<tr><td colspan="9" class="empty">No customers yet. Import the customer address list in Admin → Import Masters.</td></tr>'}</tbody></table></div>${P.html}`;
 }
 /* ---------- Backup Download (Admin): every record in one Excel file, plus a complete JSON copy ---------- */
 const BK_NAMES = {users:'Users', entries:'Outstanding', followups:'Follow-ups', payments:'Collections', billing:'Billing', activity:'Activity log', edits:'Edit log', meta:'Settings', chats:'Chat', wasent:'WhatsApp sent', contacts:'Customer contacts', mailthread:'Mail threads', inv_items:'Stock items', inv_brands:'Brands', inv_cats:'Categories', inv_subs:'Sub categories', inv_units:'Units', inv_gst:'GST', mat_in:'GRN', mat_dc:'Delivery Challan', mat_rn:'Receipt Note', mat_map:'Product map', cust_addr:'Customer List', mat_ps:'Physical Stock', pr_payments:'Supplier Payments', pr_expenses:'Expenses', pr_po:'Purchase Orders', pr_suppliers:'Supplier List', portal_notes:'Alerts'};
@@ -5586,7 +5586,7 @@ const XACT = {
 const xnm = (col, id) => D[col].get(id)?.name || '';
 const XACT2 = {
   xCust:() => exportSheet('Customer_List', 'Customers', ['Customer','Area','Address line 1','Address line 2','Address line 3','GSTIN','Email','Mobile','Executive','Manager'],
-    custRows().filter(r => cfOk('cl', [r.party, r.area, r.addr, r.gstin, r.email, r.mobile, exName(r.exec), exName(r.mgr)]))
+    custRows().filter(r => cfOk('cl', [r.party, r.addr, r.gstin, r.email, r.mobile, r.area, exName(r.exec), exName(r.mgr)]))
       .map(r => [r.party, r.area, r.c.addr1 || '', r.c.addr2 || '', r.c.addr3 || '', r.gstin, r.email, r.mobile, exName(r.exec), exName(r.mgr)]), [40,16,36,36,36,18,30,14,18,18]),
   xCustSample:() => exportSheet('Customer_import_sample', 'Sheet1', ['S.No','Ledger Name','Full Address','GSTIN / UIN'],
     [[1, 'ABC Private Limited', 'No.12, 1st Floor, Anna Salai, Teynampet, Chennai - 600018', '33AAACA1234B1Z5'], [2, 'XYZ Enterprises', 'Plot 5, MIDC Industrial Area, Andheri East, Mumbai - 400093', '']], [6,40,70,20]),
