@@ -15,6 +15,8 @@ const ok = (x: unknown) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(x || '').tri
 const FROM = Deno.env.get('ACCOUNTS_MAIL_USER') || 'accounts@expertcorporatesolutions.com';
 const PASS = (Deno.env.get('ACCOUNTS_APP_PASSWORD') || '').replace(/\s+/g, '');
 const FIXED_CC = ['bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com', 'shanmugam@expertcorporatesolutions.com'];
+// purchase team heads in CC on customer receipt mails: Vignesh, Karthik, Sundar (Santhosh, 05-12-2026)
+const RCPT_PUR_CC = ['vr@expertcorporatesolutions.com', 'karthik@expertcorporatesolutions.com', 'sundar@branditude.in'];
 // Hariharan (accounts3@) gets every advice; management (Bala, Sam, Shanmugam) only the supplier ones, not expenses
 const SUP_CC = ['accounts3@expertcorporatesolutions.com'];
 // purchase mails (purchase orders, purchase invoices) go from Hariharan's ID accounts3@; where accounts3@ would be in CC, accounts@ goes instead
@@ -128,7 +130,7 @@ Deno.serve(async (req) => {
       if (!toL.length && !chatTo.length) return json({ error: `nobody handles ${area} – set the area in Admin → Users` }, 400);
       const to = [...new Set(toL.map((u: any) => String(u.email).trim()))];
       // finance@ also in CC on receipt mails (Santhosh, 02-12-2026)
-      const cc = withMust(to, [...(ex.length ? mgrs.map((m: any) => String(m.email).trim()) : []), ...FIXED_CC, 'finance@expertcorporatesolutions.com'], FROM);
+      const cc = withMust(to, [...(ex.length ? mgrs.map((m: any) => String(m.email).trim()) : []), ...FIXED_CC, 'finance@expertcorporatesolutions.com', ...RCPT_PUR_CC], FROM);
       const party = (x: any) => ((x.lines || []).find((l: any) => !l.bank && l.side === 'cr') || {}).ledger || '';
       const bank = (x: any) => ((x.lines || []).find((l: any) => l.bank) || {}).ledger || '';
       const bills = (x: any) => (x.lines || []).filter((l: any) => !l.bank && l.side === 'cr').flatMap((l: any) => l.bills || []);
