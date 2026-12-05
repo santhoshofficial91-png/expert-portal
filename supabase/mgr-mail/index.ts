@@ -18,7 +18,7 @@ const url = Deno.env.get('SUPABASE_URL')!;
 const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 
 
-/* ---------- Daily automatic run (pg_cron 11:00 IST, x-cron-key) ----------
+/* ---------- Daily automatic run (pg_cron 11:00, 12:00, 13:00 IST, x-cron-key; attempt 3 = late check) ----------
    Invoices of a day go only when an invoice of a LATER date of the same company is already in the app: that proves the whole day
    was imported from Tally (Santhosh, 05-12-2026). So at 11:00 yesterday's invoices go if today's first invoice is in; if not,
    they go the next day. Only invoices / credit notes not mailed yet (no mgrMailed), last 10 days. Every day, Sunday too. */
@@ -99,12 +99,50 @@ async function runAuto(dry: boolean) {
   return { ok: true, due: due.length, out };
 }
 
+/* Late check (Santhosh, 05-12-2026): the daily run is tried at 11:00, 12:00 and 13:00 IST. After the 3rd try (13:00), if invoices of
+   an earlier day are still waiting (no later-dated invoice of that company imported from Tally), or no invoice at all is in for the last
+   working day and today, the Admin gets a pop-up notification once that day. No alert on Sunday (Saturday's invoices go on Monday). */
+const DOW = (d: string) => new Date(d + 'T00:00:00Z').getUTCDay();
+const addD = (d: string, n: number) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
+async function lateCheck(dry: boolean) {
+  const today = todayIST();
+  if (DOW(today) === 0) return { alert: false, note: 'Sunday: no alert' };
+  const from = addD(today, -10);
+  const SI = (await all('mat_si', (q) => q.gte('data->>date', from))).map((r) => r.data);
+  const CN = (await all('mat_cn', (q) => q.gte('data->>date', from))).map((r) => r.data);
+  // waiting only because no later-dated invoice of that company is in yet (invoices with no manager found are not counted here)
+  const mx: Record<string, string> = {}; SI.forEach((x) => { const c = x.co || 'E'; if (String(x.date) > (mx[c] || '')) mx[c] = String(x.date); });
+  const held = [...SI, ...CN].filter((x) => !x.mgrMailed && String(x.date) >= AUTO_FROM && String(x.date) < today && String(x.date) >= (mx[x.co || 'E'] || ''));
+  let lastWork = addD(today, -1); if (DOW(lastWork) === 0) lastWork = addD(lastWork, -1);
+  const noImport = !SI.some((x) => String(x.date) >= lastWork);
+  if (!held.length && !noImport) return { alert: false };
+  const days = [...new Set(held.map((x) => String(x.date)))].sort().map(fd);
+  const coN = (c: string) => (c === 'B' ? 'Branditude' : 'Expert');
+  const byCo = [...new Set(held.map((x) => x.co || 'E'))].map((c) => coN(c) + ': ' + held.filter((x) => (x.co || 'E') === c).length);
+  const body = held.length
+    ? `${held.length} invoice / credit note(s) dated ${days.join(', ')} are not yet mailed to the managers (${byCo.join(', ')}). They go only after an invoice of a later date is imported from Tally. Checked at 11:00, 12:00 and 13:00. Please import today's invoices from Tally; they will go at the next check, or send them by hand from Sales Invoice → Send to managers.`
+    : `No sales invoice dated ${fd(lastWork)} or today is in the app yet, so the managers have not received yesterday's invoice details. Checked at 11:00, 12:00 and 13:00. Please import the invoices from Tally.`;
+  const title = "Yesterday's invoices not shared to managers";
+  const admins = (await all('users')).filter((r) => r.data && r.data.active !== false && r.data.role === 'Admin').map((r) => r.id);
+  if (dry) return { alert: true, title, body, admins: admins.length };
+  const dayStart = new Date(Date.parse(today + 'T00:00:00+05:30')).toISOString();
+  const { data: ex } = await admin.from('portal_notes').select('id').eq('title', title).gte('created_at', dayStart).limit(1);
+  if (ex && ex.length) return { alert: true, note: 'already sent today' };
+  if (!admins.length) return { alert: true, note: 'no admin found' };
+  const { error } = await admin.from('portal_notes').insert({ sender: null, sender_name: 'Automatic', kind: 'push', title, body, audience: 'users', target: admins, link: 'out:mat_si' });
+  if (error) return { alert: true, error: error.message };
+  await admin.from('docs').upsert({ col: 'activity', id: 'a_mgr_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), data: { at: new Date().toISOString(), by: 'auto', byName: 'Automatic', action: 'Sales', detail: 'Admin alerted: ' + body } });
+  return { alert: true, sent: true };
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
     const ck = req.headers.get('x-cron-key');
     if (ck) { const { data: k } = await admin.from('app_secrets').select('v').eq('k', 'mail_cron').maybeSingle(); if (!k || k.v !== ck) return json({ error: 'Bad key' }, 401);
-      if (!MAIL_PASS) return json({ error: 'Mail is not set up' }, 503); const b = await req.json().catch(() => ({})); return json(await runAuto(b.dry === true)); }
+      if (!MAIL_PASS) return json({ error: 'Mail is not set up' }, 503); const b = await req.json().catch(() => ({})); const dry = b.dry === true, res: any = await runAuto(dry);
+      if (b.attempt === 3 || b.late === true) res.late = await lateCheck(dry);
+      return json(res); }
     const caller = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } } });
     const { data: { user } } = await caller.auth.getUser();
     if (!user) return json({ error: 'Not signed in' }, 401);
