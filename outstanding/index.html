@@ -2384,11 +2384,14 @@ function partyTeam(party){
   return {area, exec:ex || '', mgr:c.mgr || (u && u.managerId) || ''};
 }
 let CR_MEMO = null;
-function custRows(){ const v = DV + '|' + D.cust_addr.size + '|' + D.billing.size + '|' + D.entries.size + '|' + D.contacts.size; if (CR_MEMO && CR_MEMO.v === v) return CR_MEMO.rows; const rows = custRows0(); CR_MEMO = {v, rows}; return rows; }
+function custRows(){ const v = DV + '|' + D.cust_addr.size + '|' + D.billing.size + '|' + D.entries.size + '|' + D.contacts.size + '|' + D.mat_so.size + '|' + D.mat_si.size; if (CR_MEMO && CR_MEMO.v === v) return CR_MEMO.rows; const rows = custRows0(); CR_MEMO = {v, rows}; return rows; }
 function custRows0(){
   const M = new Map(), add = n => { n = String(n || '').trim(); const k = normName(n); if (k && !M.has(k)) M.set(k, n); };
   D.cust_addr.forEach(c => add(c.party)); D.billing.forEach(b => add(b.party)); D.entries.forEach(e => add(e.party)); D.contacts.forEach(c => add(c.party));
-  return [...M.values()].map(p => { const c = D.cust_addr.get(mapKey(p)) || {}, ct0 = contactOf(p), ct = ct0 && ct0.party ? ct0 : [...D.contacts.values()].find(x => normName(x.party) === normName(p)), tm = partyTeam(p);
+  // customers that so far are only on a sales order / invoice / credit note or a Tally customer ledger (e.g. a new customer's first SO) – Santhosh, 05-12-2026
+  const last = new Map(); ['mat_so', 'mat_si', 'mat_cn'].forEach(col => D[col].forEach(x => { add(x.party); const k = normName(x.party); if (k && (x.addr1 || x.gstin) && (!last.has(k) || String(x.date || '') > String(last.get(k).date || ''))) last.set(k, x); }));
+  D.ledgers.forEach(L => { if (L.kind === 'cust') add(L.name); });
+  return [...M.values()].map(p => { const c0 = D.cust_addr.get(mapKey(p)), d = !c0 && last.get(normName(p)), c = c0 || (d ? {addr1:d.addr1 || '', addr2:d.addr2 || '', addr3:d.addr3 || '', gstin:String(d.gstin || '').toUpperCase()} : {}), ct0 = contactOf(p), ct = ct0 && ct0.party ? ct0 : [...D.contacts.values()].find(x => normName(x.party) === normName(p)), tm = partyTeam(p);
     const em = c.email || (ct ? (ct.to || (ct.people || [])[0]?.to || '') : '');
     return {party:p, c, addr:[c.addr1, c.addr2, c.addr3].filter(Boolean).join(', '), gstin:c.gstin || '', email:em, mobile:c.mobile || '', area:tm.area, exec:tm.exec, mgr:tm.mgr}; })
     .sort((a, b) => a.party.localeCompare(b.party));
