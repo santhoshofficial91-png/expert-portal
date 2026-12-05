@@ -435,7 +435,7 @@ async function hashPw(pw, salt){
 }
 
 /* ---------- storage (shared db when available, local fallback) ---------- */
-const COLS_DB = ['por','dlv','ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps'];   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
+const COLS_DB = ['por','dlv','ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps','gm_cost'];   // gm_cost: purchase rate typed by Admin / Sub Admin on the Gross Margin page   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
 const D = {}; COLS_DB.forEach(c => D[c] = new Map());
 const hasOut = u => !u || !Array.isArray(u.mods) || u.mods.includes('out'); // Payment Request-only people are not Customer Outstanding users
 const ALLU = new Map();   // every user doc (Sales and Purchase), used only by the Create pages
@@ -1607,6 +1607,8 @@ function teamCards(C, note){ return `<div class="tcards">${C.map(([t, a, b]) => 
 const GM_MGRS = ['27681d1e-259a-4565-98e2-330366248281', '8b9c8c31-564b-4fe4-b04a-b68974262e6a', '37d85ad3-4fc5-4a90-8a03-84eb757c4ed7', 'a944137d-44b1-4a74-8d7f-6aea12caf764', '89bbf97c-2752-4ae5-887f-6d18ddfccc4f'];
 // trial: Admin only for now. To open it to Sub Admin and the managers above later: () => isTop() || (role() === 'Manager' && GM_MGRS.includes(S.me))
 const canGM = () => isAdm();
+const canGMCost = () => isTop();   // typing a purchase rate by hand: Admin and Sub Admin only
+const gmcId = (inv, i) => 'gmc_' + inv.id + '_' + i;
 const GM_SVC = /\b(TRANSPORT\w*|FREIGHT|COURIER|CARTAGE|PACKING|LOADING|DELIVERY CHARGES?|SERVICE CHARGES?|INSTALLATION|LABOU?R)\b/i;
 let GM_IX = null, GM_DV = -1;
 // ENQ at the end of a product name, also the loose ways it is typed in Tally: "…_8271-A", "…-8326-" (trailing dash), "…THIRUCHIRAPPALLI8060-A"
@@ -1620,9 +1622,11 @@ function gmIndex(){ if (GM_IX && GM_DV === DV) return GM_IX; const M = new Map()
     const e = gmEnq(l.name, l.enq), c = coOf(doc, 'mat_pi'), x = {src:'Purchase invoice', no:doc.no || '', date:doc.date || '', sup:doc.party || '', name:l.name || '', nm:gmName(l.name), item:l.item || '', rate:r, enq:e};
     if (e){ put(c + '|' + e, x); put(c + '|B:' + enqBase(e), x); } put(c + '|*', x); }));
   GM_DV = DV; return (GM_IX = M); }
-function gmLine(l, inv){ const qty = +l.qty || 0, sale = r2(+l.value || +l.taxable || +l.amount || qty * (+l.rate || 0)), nm = String(l.name || (l.item ? itemLbl(l.item) : '')), e = gmEnq(nm, l.enq);
+function gmLine(l, inv, li){ const qty = +l.qty || 0, sale = r2(+l.value || +l.taxable || +l.amount || qty * (+l.rate || 0)), nm = String(l.name || (l.item ? itemLbl(l.item) : '')), e = gmEnq(nm, l.enq);
   const svc = /^99/.test(String(l.hsn || '')) || GM_SVC.test(nm), o = {name:nm, enq:e, qty, unit:l.unit || '', rate:+l.rate || (qty ? sale / qty : 0), sale, svc, cost:null, prate:0, src:'', ref:'', how:''};
   if (svc) return o;
+  const mc = li != null && D.gm_cost.get(gmcId(inv, li)); o.li = li;
+  if (mc && +mc.rate >= 0 && mc.rate !== null && mc.rate !== ''){ o.prate = +mc.rate; o.cost = r2(+mc.rate * qty); o.src = 'Manual cost'; o.ref = 'typed by ' + (userName(mc.by) || 'Admin') + (mc.note ? ' – ' + mc.note : ''); o.how = 'manual'; o.manual = true; return o; }
   const I = gmIndex(), c = coOf(inv, 'mat_si'), k = gmName(nm), d0 = Date.parse(inv.date || '') || 0, days = x => Math.abs(((Date.parse(x.date || '') || d0) - d0) / 864e5);
   const sc = x => (l.item && x.item === l.item ? 50 : 0) + poNameScore(k, x.nm) - Math.min(days(x), 120) / 120;   // a purchase entered a few days after the sale still matches
   let C = (e && I.get(c + '|' + e)) || [], how = 'ENQ ' + e; if (!C.length && e){ C = I.get(c + '|B:' + enqBase(e)) || []; how = 'ENQ ' + enqBase(e); }
@@ -1631,7 +1635,7 @@ function gmLine(l, inv){ const qty = +l.qty || 0, sale = r2(+l.value || +l.taxab
     if (!C.length) return o; }
   const b = C.slice().sort((a, x) => sc(x) - sc(a))[0];
   o.prate = b.rate; o.cost = r2(b.rate * qty); o.src = b.src; o.ref = b.no + (b.sup ? ' · ' + b.sup : '') + (how === 'name' ? ' (matched by product name)' : ''); o.how = how; return o; }
-function gmInv(x){ const L = (x.lines || []).map(l => gmLine(l, x));
+function gmInv(x){ const L = (x.lines || []).map((l, i) => gmLine(l, x, i));
   // an invoice made only of charges (a separate transport invoice): nothing is bought for it, so all of it is margin
   const only = L.length > 0 && L.every(l => l.svc); if (only) L.forEach(l => { l.svc = false; l.cost = 0; l.prate = 0; l.src = 'Charges'; l.ref = 'no purchase – full margin'; l.chg = true; });
   const G = L.filter(l => !l.svc), ok = G.filter(l => l.cost != null);
@@ -1646,7 +1650,7 @@ function viewGM(){
   const P = pg(R, 'gm', 15), mons = [...new Set([...D.mat_si.values()].filter(inCo('mat_si')).map(x => String(x.date || '').slice(0, 7)).filter(Boolean))].sort().reverse(), open = F.gmOpen || (F.gmOpen = new Set());
   const rows = P.items.map(r => { const id = r.x.id, on = open.has(id), ex = userName(partyTeam(r.x.party).exec) || '';
     const det = on ? `<tr class="gmdet"><td colspan="9" class="gmdc"><div class="tw"><table class="gml"><thead><tr><th>Product</th><th>ENQ</th><th class="r">Qty</th><th class="r">Sale rate</th><th class="r">Sale value</th><th class="r">Purchase rate</th><th class="r">Purchase value</th><th class="r">Margin</th><th class="r">Margin %</th><th>Purchase from</th></tr></thead><tbody>${r.L.map(l => { const mm = l.cost == null ? null : r2(l.sale - l.cost);
-      return `<tr${l.svc ? ' style="opacity:.65"' : ''}><td class="wrap">${esc(l.name)}</td><td class="mono">${esc(l.enq || '—')}</td><td class="r num">${qtyF(l.qty)} ${esc(l.unit)}</td><td class="r num">${inr(l.rate)}</td><td class="r num">${inr(l.sale)}</td>${l.svc ? `<td colspan="4" class="r" style="color:var(--ink2)">Service / charges – not in margin</td><td></td>` : l.cost == null ? `<td colspan="4" class="r" style="color:var(--bad)">No purchase invoice${l.enq ? ' with ENQ ' + esc(l.enq) : ' (no ENQ on the line, no same-name purchase near the date)'}</td><td></td>` : `<td class="r num">${inr(l.prate)}</td><td class="r num">${inr(l.cost)}</td><td class="r num"><b>${inr(mm)}</b></td><td class="r">${gmPct(l.sale ? mm / l.sale * 100 : 0)}</td><td class="wrap" style="font-size:12px">${esc(l.src)}: ${esc(l.ref)}</td>`}</tr>`; }).join('')}</tbody></table></div></td></tr>` : '';
+      return `<tr${l.svc ? ' style="opacity:.65"' : ''}><td class="wrap">${esc(l.name)}</td><td class="mono">${esc(l.enq || '—')}</td><td class="r num">${qtyF(l.qty)} ${esc(l.unit)}</td><td class="r num">${inr(l.rate)}</td><td class="r num">${inr(l.sale)}</td>${l.svc ? `<td colspan="4" class="r" style="color:var(--ink2)">Service / charges – not in margin</td><td></td>` : l.cost == null ? `<td colspan="4" class="r" style="color:var(--bad)">No purchase invoice${l.enq ? ' with ENQ ' + esc(l.enq) : ' (no ENQ on the line, no same-name purchase near the date)'}</td><td>${canGMCost() ? `<button class="btn sm pri" data-act="gmCost" data-id="${esc(r.x.id)}" data-i="${l.li}">Enter cost</button>` : ''}</td>` : `<td class="r num">${inr(l.prate)}</td><td class="r num">${inr(l.cost)}</td><td class="r num"><b>${inr(mm)}</b></td><td class="r">${gmPct(l.sale ? mm / l.sale * 100 : 0)}</td><td class="wrap" style="font-size:12px">${l.manual ? '<span class="pill warn">Manual cost</span> ' : esc(l.src) + ': '}${esc(l.ref)}${canGMCost() && !l.chg ? ` <button class="btn sm" data-act="gmCost" data-id="${esc(r.x.id)}" data-i="${l.li}" title="Type the purchase rate by hand">✎ ${l.manual ? 'Change' : 'Set cost'}</button>` : ''}</td>`}</tr>`; }).join('')}</tbody></table></div></td></tr>` : '';
     return `<tr class="gmrow" data-act="gmTog" data-id="${esc(id)}" tabindex="0" style="cursor:pointer"><td>${on ? '▾' : '▸'}</td><td class="mono nowrap">${esc(r.x.no)}</td><td class="nowrap">${esc(fmtD(r.x.date))}</td><td class="wrap">${esc(r.x.party)}${ex ? `<div style="font-size:12px;color:var(--ink2)">${esc(ex)}</div>` : ''}</td><td class="r num">${inr(r.sale)}</td><td class="r num">${r.cost || !r.miss ? inr(r.cost) : '—'}</td><td class="r num"><b>${r.cost || !r.miss ? inr(r.m) : '—'}</b></td><td class="r">${r.cost || !r.miss ? gmPct(r.pct) : '—'}</td><td style="font-size:12px">${r.chg ? '<span class="pill good">Charges only · full margin</span>' : r.miss ? `<span class="pill bad">${r.miss} line${r.miss === 1 ? '' : 's'} without cost</span>` : '<span class="pill good">All lines costed</span>'}${r.svc ? `<div style="color:var(--ink2);margin-top:2px">+ ${inr(r.svcAmt)} charges</div>` : ''}</td></tr>` + det; }).join('');
   return `<div class="head"><div><h1>Gross Margin</h1><p class="sub">Each sales invoice: basic sale value minus basic purchase cost, line by line. The purchase rate comes from this company's purchase invoice with the same ENQ number (no GRN or PO rates). Tap an invoice to see its products.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${XB('xGM')}</div></div>
   <div class="bar sfb"><label class="sf"><span>Search</span><input data-f="gmq" type="search" placeholder="Invoice, customer, product, ENQ" value="${esc(F.gmq || '')}" autocomplete="off"></label>
@@ -1751,6 +1755,19 @@ const POACT = {
   poFill:() => { const d = F.mi, po = d && D.mat_po.get(d.po); if (!po) return; const add = poToGrn(po).lines.filter(x => !d.lines.some(l => l.po === po.id && l.pl === x.pl)); d.lines = d.lines.filter(l => String(l.name || '').trim() || (l.item && l.item !== '__new') || +l.qty).concat(add); toastOk(`Added ${add.length} product${add.length === 1 ? '' : 's'} from ${po.no}.`); forceRender = true; render(); },
   saleSkip:() => { if ((F.dcQ || []).length) saleOpen(F.dcQ.shift()); },
   poUnlink:() => { const d = F.mi; if (!d) return; delete d.po; delete d.poNo; d.lines.forEach(l => { delete l.po; delete l.pl; delete l.enq; delete l.exWhy; }); forceRender = true; render(); },
+  gmCost:t => { if (!canGMCost()) return; const x = D.mat_si.get(t.dataset.id), i = +t.dataset.i, l = x && (x.lines || [])[i]; if (!l) return; const cur = D.gm_cost.get(gmcId(x, i)), has = cur && cur.rate !== null && cur.rate !== '';
+    openModal(`<h2>Purchase cost – ${esc(x.no)}</h2><p class="sub">${esc(l.name)} · ${qtyF(+l.qty || 0)} ${esc(l.unit || '')} · sale rate ${inr(+l.rate || 0)}</p>
+      <label class="f">Purchase rate per unit (basic, without GST)<input id="gmc_rate" type="number" min="0" step="0.01" inputmode="decimal" value="${has ? esc(cur.rate) : ''}" placeholder="0.00"></label>
+      <label class="f">Note (optional)<input id="gmc_note" type="text" maxlength="120" value="${esc(has && cur.note || '')}" placeholder="e.g. bill not yet in Tally, supplier name"></label>
+      <div class="err" id="gmc_err" role="alert"></div>
+      <div class="acts">${has ? '<button class="btn" data-act="gmCostClr" data-k="' + esc(gmcId(x, i)) + '">Remove manual cost</button>' : ''}<button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="gmCostSave" data-id="${esc(x.id)}" data-i="${i}">Save cost</button></div>`); },
+  gmCostSave:async t => { if (!canGMCost()) return; const x = D.mat_si.get(t.dataset.id), i = +t.dataset.i, v = String($('#gmc_rate').value).trim(), r = +v;
+    if (v === '' || !isFinite(r) || r < 0){ $('#gmc_err').textContent = 'Type the purchase rate per unit, for example 370.'; return; }
+    const id = gmcId(x, i), l = (x.lines || [])[i] || {}; t.disabled = true;
+    try { await Store.set('gm_cost', id, {id, si:x.id, no:x.no, i, name:l.name || '', rate:r2(r), note:String($('#gmc_note').value || '').trim(), by:S.me, at:nowISO()}); closeModal(); toastOk('Purchase cost saved for ' + x.no + '.'); forceRender = true; render(); }
+    catch(e){ t.disabled = false; $('#gmc_err').textContent = 'Not saved: ' + (e.message || e); } },
+  gmCostClr:async t => { if (!canGMCost()) return; const id = t.dataset.k, cur = D.gm_cost.get(id); if (!cur) return closeModal();
+    await Store.set('gm_cost', id, {...cur, rate:null, note:'', by:S.me, at:nowISO()}); closeModal(); toastOk('Manual cost removed.'); forceRender = true; render(); },
   gmTog:t => { const s = F.gmOpen || (F.gmOpen = new Set()), id = t.dataset.id; s.has(id) ? s.delete(id) : s.add(id); forceRender = true; render(); },
   xGM:() => { const mon = F.gmm == null ? TODAY.slice(0, 7) : F.gmm, R = [...D.mat_si.values()].filter(inCo('mat_si')).filter(x => !mon || String(x.date || '').slice(0, 7) === mon).sort((a, b) => String(a.date).localeCompare(String(b.date))).map(gmInv), out = [];
     R.forEach(r => r.L.forEach(l => out.push([r.x.no, r.x.date, r.x.party, l.name, l.enq, l.qty, l.rate, l.sale, l.svc ? 'Charges' : l.cost == null ? '' : l.prate, l.svc ? '' : l.cost == null ? '' : l.cost, l.svc || l.cost == null ? '' : r2(l.sale - l.cost), l.svc || l.cost == null || !l.sale ? '' : r2((l.sale - l.cost) / l.sale * 100), l.svc ? 'Not in margin' : l.cost == null ? 'Cost not found' : l.src + ': ' + l.ref])));
