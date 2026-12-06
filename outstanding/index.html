@@ -1691,7 +1691,13 @@ function gmLine(l, inv, li){ const qty = +l.qty || 0, sale = r2(+l.value || +l.t
   const b = C.slice().sort((a, x) => sc(x) - sc(a))[0];
   o.pex = enqExec(e || b.enq, nm) || I.get('PX|' + (b.enq || e)) || (/samraj/i.test(b.sup) ? '' : supExecName(b.sup, b.gst)) || '';
   o.prate = b.rate; o.cost = r2(b.rate * qty); o.src = b.src; o.ref = b.no + (b.sup ? ' · ' + b.sup : '') + (how === 'name' ? ' (matched by product name)' : ''); o.how = how; return o; }
+// purchase executive by product name (enq_map rows with "match", optionally only for customers whose name holds "party") – these
+// win over the ENQ mapping, e.g. every "Yamaha Miniature" is Wasim's, UltraTech's cookies are Rahul's (Santhosh 06-12-2026)
+let GM_NR = null; const gmLow = v => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+function gmNameExec(nm, party){ if (!GM_NR || GM_NR.v !== DV) GM_NR = {v:DV, R:[...D.enq_map.values()].filter(r => r.match).map(r => ({m:gmLow(r.match), p:gmLow(r.party), n:(r.pp && userName(r.pp)) || r.ppName || ''})).filter(r => r.m && r.n).sort((a, b) => (!!b.p - !!a.p) || b.m.length - a.m.length)};
+  const n = gmLow(nm), c = gmLow(party), r = GM_NR.R.find(r => n.includes(r.m) && (!r.p || c.includes(r.p))); return r ? r.n : ''; }
 function gmInv(x){ const L = (x.lines || []).map((l, i) => gmLine(l, x, i));
+  L.forEach(l => { if (l.svc) return; const n = gmNameExec(l.name, x.party); if (n) l.pex = n; });
   // an invoice made only of charges (a separate transport invoice): nothing is bought for it, so all of it is margin
   const only = L.length > 0 && L.every(l => l.svc); if (only) L.forEach(l => { l.svc = false; l.cost = 0; l.prate = 0; l.src = 'Charges'; l.ref = 'no purchase – full margin'; l.chg = true; });
   const T = partyTeam(x.party); if (T.plabel) L.forEach(l => { if (!l.pex && !l.svc) l.pex = T.plabel; });
