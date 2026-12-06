@@ -55,10 +55,14 @@ function mailBody(party: string, rows: any[], kind: string, remN: number, today:
   if (kind === 'inv') return p('Dear Sir/Madam,') + p(`Please find attached our ${inv} for your reference. Kindly account the same in your books.`) + table +
     p('Kindly arrange the payment on or before the due date as per the agreed payment terms.') + sign;
   if (kind === 'ack') return (remN ? `<div style="text-align:center;font-weight:bold;font-size:15px;margin:0 0 12px">${remN <= 5 ? 'Follow-up ' + remN : 'Reminder ' + (remN - 5)}</div>` : '') + p('Dear Sir/Madam,') +
-    p(`We have supplied the material against the ${inv} below and shared the invoice copy with you. Kindly confirm the following:`) + table +
-    `<ol style="margin:0 0 12px;padding-left:22px"><li style="margin:0 0 4px">Have you received the invoice copy?</li><li style="margin:0 0 4px">Has the ${inv} been accounted in your books?</li><li style="margin:0 0 4px">Will the payment of ${RS(total)} be released on the due date as per the agreed payment terms?</li></ol>` +
-    p('If you are not the right person for this, please share the mail ID of the person who handles invoices and payments, so that we can write to them.') +
-    p(`Kindly reply to this mail to acknowledge the ${inv}.`) + sign;
+    // polite requests, no questions (Santhosh, 06-12-2026)
+    p('Greetings from Expert Corporate Solutions.') +
+    p(`We have supplied the material against the ${inv} listed below, and the invoice ${rows.length > 1 ? 'copies have' : 'copy has'} been shared with you for your reference.`) + table +
+    p(`We kindly request you to acknowledge the receipt of the above ${inv} and confirm that ${rows.length > 1 ? 'they have' : 'it has'} been accounted in your books.`) +
+    p(`We also request you to kindly arrange the payment of ${RS(total)} on or before the due date, as per the agreed payment terms.`) +
+    p(`In case ${rows.length > 1 ? 'these invoices are' : 'this invoice is'} handled by another person or team at your end, we request you to kindly share their email ID, so that we may coordinate with them directly.`) +
+    p('Your acknowledgement at your earliest convenience would be greatly appreciated.') +
+    p('Thank you for your continued support and cooperation.') + `<p style="margin:0">Best Regards,<br>Accounts Department<br>Expert Corporate Solutions</p>`;
   if (kind === 'rem') return `<div style="text-align:center;font-weight:bold;font-size:15px;margin:0 0 12px">Reminder ${remN || 1}</div>` + p('Dear Sir/Madam,') +
     p(`We have not yet received any reply to our previous mail regarding the outstanding ${inv} below. The payment of ${RS(total)} is still pending.`) + table +
     p('Kindly reply to this mail and confirm the date on which the payment will be released, so that we can update our records accordingly.') + sign;
@@ -270,6 +274,9 @@ async function runCron() {
     const dd = rows.filter((e: any) => e.due).map((e: any) => dn(e.due) - dn(today)), dmin = dd.length ? Math.min(...dd) : null;
     const k = nextKind(t, rows, today);
     if (k.kind === 'fu' && (dmin == null || dmin > 7)) continue;
+    // payment follow-ups (7 days before the due date): once every 2 days (Santhosh, 06-12-2026)
+    const lastFu = [...(t.log || [])].reverse().find((x: any) => x.kind === 'fu');
+    if (k.kind === 'fu' && lastFu && dn(today) - dn(new Date(Date.parse(lastFu.at) + IST).toISOString().slice(0, 10)) < 2) continue;
     // acknowledgement follow-ups: the first one 2 days after the invoice mail (next day when the thread began with an
     // acknowledgement mail), then every day (IST days; the Sunday stop above still applies)
     if (k.kind === 'ack' && dn(today) - dn(new Date(Date.parse(t.lastAt || 0) + IST).toISOString().slice(0, 10)) < ackGap(t)) continue;
