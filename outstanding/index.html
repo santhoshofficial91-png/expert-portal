@@ -1060,7 +1060,7 @@ const coOf = (d, col) => FIXED_CO[col] || (d && (d.co === 'B' || d.co === 'E') ?
 const curCo = () => { if (F.co !== 'B' && F.co !== 'E'){ try { F.co = localStorage.getItem('eo_co') === 'E' ? 'E' : 'B'; } catch(e){ F.co = 'B'; } } return F.co; };
 const inCo = (col, co) => d => coOf(d, col) === (co || curCo());
 const CO_VIEWS = {po_new:'po', pi_new:'pi', so_new:'so', si_new:'si', mat_po:1, mat_pi:1, mat_so:1, mat_si:1, po_rep:1, gm:1, ledgers:1, cn_new:'cn', dn_new:'dn', mat_cn:1, mat_dn:1, pay_new:1, rcpt_new:1, jv_new:1, mat_pay:1, mat_rcpt:1, mat_jv:1};
-function coBar(){ const c = curCo(); return `<div class="cobar" role="tablist" aria-label="Company">${['B', 'E'].map(k => `<button class="cotab${c === k ? ' on' : ''}" role="tab" aria-selected="${c === k}" data-act="coSet" data-co="${k}">${COS[k].name}</button>`).join('')}</div>`; }
+function coBar(){ const c = curCo(), sam = S.view === 'gm' && F.gmSam; return `<div class="cobar" role="tablist" aria-label="Company">${['B', 'E'].map(k => `<button class="cotab${c === k && !sam ? ' on' : ''}" role="tab" aria-selected="${c === k && !sam}" data-act="coSet" data-co="${k}">${COS[k].name}</button>`).join('')}${S.view === 'gm' ? `<button class="cotab${sam ? ' on' : ''}" role="tab" aria-selected="${!!sam}" data-act="gmSamOn">Samraj Marketing</button>` : ''}</div>`; }
 const coWrap = (v, html) => { const m = typeof CO_VIEWS[v] === 'string' ? CO_VIEWS[v] : ''; if (m && F[m] && !F[m].id && F[m].co !== curCo()) F[m].co = curCo(); return CO_VIEWS[v] ? coBar() + html : html; };
 const isInter = g => /^\d{2}[A-Z]/.test(String(g || '').toUpperCase()) && String(g).slice(0, 2) !== '33';
 const itemLbl = id => { const x = D.inv_items.get(id); return x ? `${x.part} · ${x.name}` : ''; };
@@ -1764,7 +1764,45 @@ async function siMgrXls(inv){ const X = await loadXlsx(), R = siRows(inv), A = [
   inv.forEach((x, k) => { if (k) A.push([]); siRows([x]).forEach(r => A.push([r.type, fmtD(r.date), r.no, r.party, r.name, r.qty, r.unit, r2(r.rate), r.value])); A.push(['', '', '', '', '', '', '', 'Total ' + x.no, r2(siRows([x]).reduce((a, r) => a + r.value, 0))]); });
   const ws = X.utils.aoa_to_sheet(A); ws['!cols'] = [12, 12, 18, 34, 44, 8, 7, 16, 16].map(w => ({wch:w})); const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Invoices');
   return {filename:'Invoice_details_' + TODAY + '.xlsx', content:X.write(wb, {bookType:'xlsx', type:'base64'}), contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}; }
+/* ---------- Samraj Marketing margin (Santhosh, 06-12-2026) ----------
+   Samraj's sales = Expert's purchase invoices from Samraj Marketing; Samraj's purchase = Branditude's sales invoices to Samraj.
+   Each line of a Samraj → Expert invoice is matched to the Branditude → Samraj line with the same ENQ (then the same ENQ number
+   without the letter; best product name and nearest date win); its rate × the qty sold = Samraj's cost. */
+const isSam = p => /samraj/i.test(String(p || ''));
+let SAMI = null, SAMV = -1;
+function samIndex(){ if (SAMI && SAMV === DV) return SAMI; SAMV = DV; return (SAMI = (() => { const M = new Map();
+  [...D.mat_si.values()].filter(x => coOf(x, 'mat_si') === 'B' && isSam(x.party)).forEach(x => (x.lines || []).forEach(l => { const e = gmEnq(l.name, l.enq), q = +l.qty || 0, v = +l.value || q * (+l.rate || 0), o = {no:x.no, date:x.date, name:l.name, rate:q ? v / q : +l.rate || 0};
+    if (!e) return; [e, 'B:' + enqBase(e)].forEach(k => (M.get(k) || M.set(k, []).get(k)).push(o)); })); return M; })()); }
+function samLine(l, x){ const e = gmEnq(l.name, l.enq), q = +l.qty || 0, sale = r2(+l.value || q * (+l.rate || 0)), M = samIndex();
+  const C = (e && (M.get(e) || M.get('B:' + enqBase(e)))) || [], d0 = Date.parse(x.date || 0) || 0;
+  const best = C.map(o => [o, poNameScore(gmName(l.name), gmName(o.name)) * 1000 - Math.abs((Date.parse(o.date || 0) || 0) - d0) / 864e5]).sort((a, b) => b[1] - a[1])[0];
+  const b = best && best[0], cost = b ? r2(b.rate * q) : null;
+  return {name:l.name, enq:e, qty:q, unit:l.unit || '', rate:+l.rate || (q ? sale / q : 0), sale, prate:b ? b.rate : null, cost, ref:b ? b.no + ' · ' + fmtD(b.date) : ''}; }
+function samRows(){ const mon = F.gmm == null ? TODAY.slice(0, 7) : F.gmm;
+  return [...D.mat_pi.values()].filter(x => coOf(x, 'mat_pi') === 'E' && isSam(x.party || x.supName)).filter(x => !mon || String(x.date || '').slice(0, 7) === mon)
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.no).localeCompare(String(a.no), undefined, {numeric:true}))
+    .map(x => { const L = (x.lines || []).map(l => samLine(l, x)), ok = L.filter(l => l.cost != null), sale = r2(L.reduce((a, l) => a + l.sale, 0)), saleOk = r2(ok.reduce((a, l) => a + l.sale, 0)), cost = r2(ok.reduce((a, l) => a + l.cost, 0));
+      return {x, L, sale, saleOk, cost, m:r2(saleOk - cost), pct:saleOk ? (saleOk - cost) / saleOk * 100 : 0, miss:L.length - ok.length, enqs:[...new Set(L.map(l => l.enq).filter(Boolean))].join(', ')}; })
+    .filter(r => cfOk('gms', ['', r.x.no, fmtD(r.x.date) + ' ' + r.x.date, r.enqs, inr(r.sale), inr(r.cost), inr(r.m), r.pct.toFixed(1) + '%', r.miss ? r.miss + ' line without cost' : 'All lines costed'])); }
+function viewGMSam(){
+  const mon = F.gmm == null ? TODAY.slice(0, 7) : F.gmm, R = samRows(), P = pg(R, 'gms', 15), open = F.gmOpen || (F.gmOpen = new Set());
+  const mons = [...new Set([...D.mat_pi.values()].filter(x => coOf(x, 'mat_pi') === 'E' && isSam(x.party || x.supName)).map(x => String(x.date || '').slice(0, 7)).filter(Boolean))].sort().reverse();
+  const S = R.reduce((a, r) => (a.s += r.sale, a.k += r.saleOk, a.c += r.cost, a.m += r.m, a.n += r.miss, a), {s:0, k:0, c:0, m:0, n:0});
+  const bMon = [...D.mat_si.values()].filter(x => coOf(x, 'mat_si') === 'B' && isSam(x.party) && (!mon || String(x.date || '').slice(0, 7) === mon)), bTot = r2(bMon.reduce((a, x) => a + (+x.taxable || (x.lines || []).reduce((b, l) => b + (+l.value || 0), 0)), 0));
+  const rows = P.items.map(r => { const id = 'sam_' + r.x.id, on = open.has(id);
+    const det = on ? `<tr class="gmdet"><td colspan="9" class="gmdc"><div class="tw"><table class="gml"><thead><tr><th>Product</th><th>ENQ</th><th class="r">Qty</th><th class="r">Samraj sale rate</th><th class="r">Sale value</th><th class="r">Branditude rate</th><th class="r">Cost</th><th class="r">Margin</th><th class="r">Margin %</th><th>Branditude invoice</th></tr></thead><tbody>${r.L.map(l => { const mm = l.cost == null ? null : r2(l.sale - l.cost);
+      return `<tr><td class="wrap">${esc(l.name)}</td><td class="mono">${esc(l.enq || '—')}</td><td class="r num">${qtyF(l.qty)} ${esc(l.unit)}</td><td class="r num">${inr(l.rate)}</td><td class="r num">${inr(l.sale)}</td>${l.cost == null ? `<td colspan="4" class="r" style="color:var(--bad)">No Branditude invoice to Samraj${l.enq ? ' with ENQ ' + esc(l.enq) : ' (no ENQ in the name)'}</td><td></td>` : `<td class="r num">${inr(l.prate)}</td><td class="r num">${inr(l.cost)}</td><td class="r num"><b>${inr(mm)}</b></td><td class="r">${l.sale ? gmPct(mm / l.sale * 100) : '—'}</td><td class="mono" style="font-size:12px">${esc(l.ref)}</td>`}</tr>`; }).join('')}</tbody></table></div></td></tr>` : '';
+    return `<tr class="gmrow" data-act="gmTog" data-id="${esc(id)}" tabindex="0" style="cursor:pointer"><td>${on ? '▾' : '▸'}</td><td class="mono nowrap">${esc(r.x.no)}</td><td class="nowrap">${esc(fmtD(r.x.date))}</td><td class="wrap mono" style="font-size:12px">${esc(r.enqs || '—')}</td><td class="r num">${inr(r.sale)}</td><td class="r num">${r.cost || !r.miss ? inr(r.cost) : '—'}</td><td class="r num"><b>${r.cost || !r.miss ? inr(r.m) : '—'}</b></td><td class="r">${r.saleOk ? gmPct(r.pct) : '—'}</td><td style="font-size:12px">${r.miss ? `<span style="color:var(--bad)">${r.miss} line${r.miss === 1 ? '' : 's'} without cost</span>` : 'All lines costed'}</td></tr>` + det; }).join('');
+  const cf = `<tr class="cfr"><td></td>${Array.from({length:8}, (_, j) => `<td><input id="cf_gms_${j + 1}" data-f="cf_gms_${j + 1}" type="text" placeholder="Type to filter" value="${esc(F['cf_gms_' + (j + 1)] || '')}" autocomplete="off" aria-label="Filter column ${j + 2}"></td>`).join('')}</tr>`;
+  return `<div class="head"><div><h1>Samraj Marketing – Gross Margin</h1><p class="sub">Samraj's sales = Expert's purchase invoices from Samraj Marketing. Samraj's purchase = Branditude's sales invoices to Samraj Marketing, matched line by line on the ENQ number. Tap an invoice to see its products.</p></div></div>
+  <div class="bar sfb"><label class="sf"><span>Month</span><select data-f="gmm"><option value="">All months</option>${mons.map(m => `<option value="${m}" ${mon === m ? 'selected' : ''}>${esc(new Date(m + '-01T00:00:00').toLocaleDateString('en-IN', {month:'short', year:'numeric'}))}</option>`).join('')}</select></label></div>
+  <div class="note info" style="margin:0 0 10px">This month: Expert bought <b>${inr(r2(S.s))}</b> from Samraj (${R.length} invoices) · Branditude sold <b>${inr(bTot)}</b> to Samraj (${bMon.length} invoices) · difference <b>${inr(r2(S.s - bTot))}</b>. The table below matches each product to its Branditude invoice by ENQ, so a product sold and bought in different months is still counted correctly.</div>
+  <div class="tw"><table class="gmt"><thead><tr class="ttop"><td colspan="4" class="r"><b>Total (${R.length} invoice${R.length === 1 ? '' : 's'})</b></td><td class="r num"><b>${inr(r2(S.s))}</b></td><td class="r num"><b>${inr(r2(S.c))}</b></td><td class="r num"><b>${inr(r2(S.m))}</b></td><td class="r"><b>${S.k ? (S.m / S.k * 100).toFixed(1) + '%' : '—'}</b></td><td style="font-size:12px">${S.n ? S.n + ' lines without cost' : ''}</td></tr>
+  <tr><th></th><th>Samraj invoice no</th><th>Date</th><th>ENQ</th><th class="r">Samraj sale (basic)</th><th class="r">Samraj cost (Branditude, basic)</th><th class="r">Gross margin</th><th class="r">Margin %</th><th>Check</th></tr>${cf}</thead><tbody>${rows || '<tr><td colspan="9" class="empty">No Samraj invoice for this month.</td></tr>'}</tbody></table></div>${P.html}
+  <p style="font-size:12px;color:var(--ink2);margin-top:8px">Margin % is worked out only on lines whose Branditude invoice was found.</p>`;
+}
 function viewGM(){
+  if (F.gmSam) return viewGMSam();
   const mon = F.gmm == null ? TODAY.slice(0, 7) : F.gmm, R = gmRows();
   const P = pg(R, 'gm', 15), mons = [...new Set([...D.mat_si.values()].filter(inCo('mat_si')).map(x => String(x.date || '').slice(0, 7)).filter(Boolean))].sort().reverse(), open = F.gmOpen || (F.gmOpen = new Set());
   const K = gmCnList(R), cnTot = r2(K.list.reduce((a, c) => a + c.val, 0)), lastPg = !R.length || P.items.includes(R[R.length - 1]);
@@ -1910,6 +1948,7 @@ const POACT = {
   gmCostClr:async t => { if (!canGMCost()) return; const id = t.dataset.k, cur = D.gm_cost.get(id); if (!cur) return closeModal();
     await Store.set('gm_cost', id, {...cur, rate:null, note:'', by:S.me, at:nowISO()}); closeModal(); toastOk('Manual cost removed.'); forceRender = true; render(); },
   gmPick:t => { const k = t.dataset.k, ty = t.dataset.t; F.gmPick = F.gmPick && F.gmPick.k === k && F.gmPick.t === ty ? null : {t:ty, k}; F.pgs = {...(F.pgs || {}), gm:1}; forceRender = true; render(); },
+  gmSamOn:() => { F.gmSam = true; forceRender = true; render(); },
   gmPickClr:() => { F.gmPick = null; forceRender = true; render(); },
   gmTog:t => { const s = F.gmOpen || (F.gmOpen = new Set()), id = t.dataset.id; s.has(id) ? s.delete(id) : s.add(id); forceRender = true; render(); },
   xGM:async () => { const mon = F.gmm == null ? TODAY.slice(0, 7) : F.gmm, R = gmRows().reverse(), K = gmCnList(R), out = [];
@@ -3943,7 +3982,7 @@ const MATACT = {
   ...POACT,
   ...AVACT,
   moTab:t => { F.moTab = t.dataset.t; forceRender = true; render(); },
-  coSet:t => { const c = t.dataset.co === 'E' ? 'E' : 'B'; F.co = c; try { localStorage.setItem('eo_co', c); } catch(e){}
+  coSet:t => { const c = t.dataset.co === 'E' ? 'E' : 'B'; F.co = c; F.gmSam = false; try { localStorage.setItem('eo_co', c); } catch(e){}
     // ledgers and accounting vouchers belong to one company: a new payment / receipt / journal starts again in the other company,
     // an open voucher or ledger of the other company closes
     if (F.acv && !F.acv.d.id && F.acv.d.co !== c) F.acv.d = {...acNewDoc(F.acv.t), co:c};
