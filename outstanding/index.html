@@ -1676,6 +1676,16 @@ function enqExec0(e, nm){ if (!e || !D.enq_map.size) return ''; const k = gmName
 /* Overall tab (Santhosh, 06-12-2026): Expert's sales to customers against Branditude's purchases from the real suppliers, by ENQ –
    the Samraj step in the middle (Branditude → Samraj → Expert) is left out, so the margin is the whole group's margin. */
 const gmCo = () => F.gmOv ? 'E' : curCo();
+// Stock Journal (Santhosh 06-12-2026): the purchase is often entered under another product and moved by a Stock Journal to the
+// product name used in the sale – when no purchase matches, the Destination line of a Stock Journal (same ENQ, else same name) gives the rate
+let GM_SJ = null;
+function gmSJ(e, k, d0){
+  if (!GM_SJ || GM_SJ.v !== DV){ const L = []; D.mat_sj.forEach(d => (d.lines || []).forEach(l => { const nm = (D.inv_items.get(l.item) || {}).name || l.tname || ''; if (nm && +l.rate > 0) L.push({nm:gmName(nm), enq:gmEnq(nm), rate:+l.rate, date:d.date || '', no:d.no + (d.tallyNo ? ' (Tally ' + d.tallyNo + ')' : '')}); })); GM_SJ = {v:DV, L}; }
+  if (!GM_SJ.L.length) return null; const days = x => Math.abs(((Date.parse(x.date) || d0) - d0) / 864e5), W = Math.max(1, poWords(k).length);
+  let C = e ? GM_SJ.L.filter(x => x.enq === e) : []; if (!C.length && e) C = GM_SJ.L.filter(x => x.enq && enqBase(x.enq) === enqBase(e));
+  if (!C.length) C = GM_SJ.L.filter(x => normName(x.nm) === normName(k) || (poNameScore(k, x.nm) >= 2 && poNameScore(k, x.nm) / W >= .7));
+  return C.length ? C.slice().sort((a, b) => (poNameScore(k, b.nm) - poNameScore(k, a.nm)) || (days(a) - days(b)))[0] : null; }
+const gmSJSet = (o, sj, qty) => { o.prate = sj.rate; o.cost = r2(sj.rate * qty); o.src = 'Stock Journal'; o.ref = sj.no; o.how = 'sj'; return o; };
 function gmLine(l, inv, li){ const qty = +l.qty || 0, sale = r2(+l.value || +l.taxable || +l.amount || qty * (+l.rate || 0)), nm = String(l.name || (l.item ? itemLbl(l.item) : '')), e = gmEnq(nm, l.enq);
   const svc = GM_SVC.test(nm), o = {name:nm, enq:e, qty, unit:l.unit || '', rate:+l.rate || (qty ? sale / qty : 0), sale, svc, cost:null, prate:0, src:'', ref:'', how:''};
   if (svc) return o;
@@ -1687,8 +1697,8 @@ function gmLine(l, inv, li){ const qty = +l.qty || 0, sale = r2(+l.value || +l.t
   if (!C.length) o.pex = enqExec(e, nm);
   if (!C.length){ // no ENQ (or no purchase with it): the same product name bought within 60 days before or after the sale
     const W = Math.max(1, poWords(k).length); C = (I.get(c + '|*') || []).filter(x => days(x) <= 60 && (normName(x.nm) === normName(k) || (poNameScore(k, x.nm) >= 2 && poNameScore(k, x.nm) / W >= .7))); how = 'name';
-    if (!C.length){ o.pex = enqExec(e, nm); return o; } }
-  if (F.gmOv){ C = C.filter(x => !isSam(x.sup)); if (!C.length){ o.pex = o.pex || enqExec(e, nm); return o; } }
+    if (!C.length){ o.pex = enqExec(e, nm); const sj = gmSJ(e, k, d0); return sj ? gmSJSet(o, sj, qty) : o; } }
+  if (F.gmOv){ C = C.filter(x => !isSam(x.sup)); if (!C.length){ o.pex = o.pex || enqExec(e, nm); const sj = gmSJ(e, k, d0); return sj ? gmSJSet(o, sj, qty) : o; } }
   const b = C.slice().sort((a, x) => sc(x) - sc(a))[0];
   o.pex = enqExec(e || b.enq, nm) || I.get('PX|' + (b.enq || e)) || (/samraj/i.test(b.sup) ? '' : supExecName(b.sup, b.gst)) || '';
   o.prate = b.rate; o.cost = r2(b.rate * qty); o.src = b.src; o.ref = b.no + (b.sup ? ' · ' + b.sup : '') + (how === 'name' ? ' (matched by product name)' : ''); o.how = how; return o; }
@@ -2395,7 +2405,7 @@ function sjFormHTML(){
     ${tbl('sjo', d.out, 'Source (Consumption)', 'Items taken out of stock.')}
     ${tbl('sj', d.lines, 'Destination (Production)', 'Items added to stock.')}
     <div class="nibox" style="margin-top:12px" id="sj_diff">${sjDiffHTML(d)}</div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><label class="btn" style="cursor:pointer">📄 Import Tally XML<input type="file" id="sjxml" accept=".xml,text/xml,application/xml" hidden></label></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn" data-act="sjSample">Download sample format</button><label class="btn" style="cursor:pointer">Import Excel<input type="file" id="sjxls" accept=".xlsx,.xls,.csv" hidden></label><label class="btn" style="cursor:pointer">📄 Import Tally XML<input type="file" id="sjxml" accept=".xml,text/xml,application/xml" hidden></label></div>
     ${sjXmlBox()}
     <div class="err" id="sj_err"></div><div class="acts" style="justify-content:flex-start"><button class="btn pri" data-act="sjSave">${d.id ? 'Save changes' : 'Save Stock Journal'}</button><button class="btn" data-act="sjCancel">Cancel</button></div>
     <p class="mut" style="margin:6px 0 0">Saving takes the Source quantities out of the closing stock and adds the Destination quantities.</p></div>`;
@@ -2433,6 +2443,29 @@ function sjXmlBox(){
       return `<tr><td class="mono">${esc(x.no)}</td><td>${esc(fmtD(x.date))}</td><td class="r num">${x.out.length} items · ${inr(sjVal(x.out))}</td><td class="r num">${x.lines.length} items · ${inr(sjVal(x.lines))}</td><td>${dup ? `<span class="mut">Already saved as ${esc(dup.no)}</span>` : `<button class="btn sm pri" data-act="sjXmlLoad" data-i="${i}">Load</button>`}</td></tr>`; }).join('')}</tbody></table></div>
     <button class="btn" style="margin-top:8px" data-act="sjXmlClr">Close</button></div>`;
 }
+// Excel: one row per item – Source / Destination, stock name (or part no), quantity, rate; added to the form to check and save
+const SJ_COLS = ['Source / Destination *', 'Stock name *', 'Part no', 'Quantity *', 'Rate / piece'];
+async function sjXlsRead(f){
+  const X = await loadXlsx(), wb = X.read(await f.arrayBuffer(), {type:'array'}), aoa = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, defval:'', raw:false});
+  const hi = aoa.findIndex(r => r.some(c => /stock name|item name|part no/i.test(String(c)))); if (hi < 0) throw new Error('No "Stock name" heading found. Use the sample format.');
+  const h = aoa[hi].map(c => String(c).toLowerCase().replace(/\*/g, '').trim()), ci = re => h.findIndex(c => re.test(c));
+  const I = {side:ci(/source|destination|type|side/), name:ci(/stock name|item name|^name/), part:ci(/part/), qty:ci(/qty|quantity/), rate:ci(/rate|value \/|per piece/)};
+  const g = (r, k) => I[k] < 0 ? '' : String(r[I[k]] ?? '').trim(), num = v => +String(v).replace(/[₹,\s]/g, '') || 0, byPart = new Map(); D.inv_items.forEach(x => { if (x.part) byPart.set(String(x.part).trim(), x.id); });
+  const out = [], lines = [], bad = [];
+  aoa.slice(hi + 1).forEach((r, i) => { if (!r.some(c => String(c).trim())) return; const row = hi + i + 2, sd = g(r, 'side'), nm = g(r, 'name'), qty = num(g(r, 'qty')), rate = num(g(r, 'rate'));
+    const side = /^\s*(s|source|consum|out)/i.test(sd) ? 'out' : /^\s*(d|dest|produc|in)/i.test(sd) ? 'in' : '';
+    if (!side){ bad.push(`Row ${row}: write Source or Destination`); return; } if (!(qty > 0)){ bad.push(`Row ${row}: quantity`); return; } if (!nm && !g(r, 'part')){ bad.push(`Row ${row}: stock name`); return; }
+    const item = (g(r, 'part') && byPart.get(g(r, 'part'))) || (nm && sjItemOf(nm)) || '', st = item ? stockMap(F.sj && F.sj.id).get(item) : null, rt = rate || (side === 'out' && st ? r2(st.rate) : 0);
+    (side === 'out' ? out : lines).push({item, tname:item ? '' : nm || 'Part ' + g(r, 'part'), qty, rate:rt, value:r2(qty * rt)}); });
+  return {out, lines, bad};
+}
+document.addEventListener('change', async ev => { const t = ev.target; if (t.id !== 'sjxls' || !t.files || !t.files[0] || !F.sj) return; const f = t.files[0]; t.value = '';
+  try { const r = await sjXlsRead(f), d = F.sj, keep = L => L.filter(l => l.item || +l.qty || l.tname);
+    d.out = [...keep(d.out), ...r.out]; d.lines = [...keep(d.lines), ...r.lines]; if (!d.out.length) d.out.push(blankLine('sj')); if (!d.lines.length) d.lines.push(blankLine('sj'));
+    const miss = [...r.out, ...r.lines].filter(l => !l.item).length;
+    SJX = {msg:`${f.name}: added ${r.out.length} Source and ${r.lines.length} Destination item${r.out.length + r.lines.length === 1 ? '' : 's'}.${miss ? ` ${miss} not found in the Stock List – pick them (shown in red).` : ''}${r.bad.length ? ' Skipped: ' + r.bad.join(' · ') : ''} Check and press Save Stock Journal.`, bad:!!(miss || r.bad.length)};
+  } catch(e){ SJX = {msg:e.message || String(e), bad:true}; }
+  forceRender = true; render(); });
 const sjItemOf = nm => { const m = D.mat_map.get(mapKey(nm)); if (m && D.inv_items.has(m.item)) return m.item; const n = normName(nm), x = [...D.inv_items.values()].find(i => normName(i.name) === n); return x ? x.id : ''; };
 document.addEventListener('change', async ev => { const t = ev.target; if (t.id !== 'sjxml' || !t.files || !t.files[0]) return; const f = t.files[0]; t.value = '';
   try { const list = sjParse(await xmlText(f)); SJX = list.length ? {file:f.name, list} : {msg:'No Stock Journal voucher found in ' + f.name + '.', bad:true}; } catch(e){ SJX = {msg:'Could not read the XML: ' + (e.message || e), bad:true}; }
@@ -2461,6 +2494,7 @@ async function sjSave(t){
 const SJACT = {
   sjSave:t => sjSave(t).catch(e => { t.disabled = false; toast('Could not save: ' + (e.message || e)); }),
   sjCancel:() => { F.sj = null; F.sjo = null; SJX = null; ACT.nav({dataset:{k:'mat_sj'}}); },
+  sjSample:() => exportSheet('Stock_journal_import_sample', 'Stock journal', SJ_COLS, [['Source', 'A+ Cookies -TAMILNADU CENTRAL-THIRUCHIRAPPALLI8060-A', '', '137', '889.09'], ['Destination', 'A+ Cookies -TAMILNADU SOUTH-MADURAI-8060-A', '', '21', '889.09'], ['Destination', 'A+ Cookies -TAMILNADU NORTH-CHENNAI -NORTH-8060-A', '', '116', '889.09']], [22, 50, 10, 12, 14]),
   sjXmlClr:() => { SJX = null; forceRender = true; render(); },
   sjXmlLoad:t => { const x = SJX && SJX.list[+t.dataset.i]; if (!x) return; const mk = l => ({item:sjItemOf(l.name), tname:l.name, qty:l.qty, rate:l.rate, value:l.value});
     F.sj = {...sjBlank(), date:x.date, tallyNo:x.no, remarks:x.remarks, guid:x.guid, out:x.out.map(mk), lines:x.lines.map(mk)};
