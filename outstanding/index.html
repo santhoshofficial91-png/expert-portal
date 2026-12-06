@@ -435,7 +435,7 @@ async function hashPw(pw, salt){
 }
 
 /* ---------- storage (shared db when available, local fallback) ---------- */
-const COLS_DB = ['por','dlv','ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps','gm_cost','enq_map'];   // enq_map: ENQ → purchase / sales executive, from the order process sheets   // gm_cost: purchase rate typed by Admin / Sub Admin on the Gross Margin page   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
+const COLS_DB = ['por','dlv','ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps','gm_cost','enq_map','acl'];   // acl: department access matrix (Users & Access, Admin only)   // enq_map: ENQ → purchase / sales executive, from the order process sheets   // gm_cost: purchase rate typed by Admin / Sub Admin on the Gross Margin page   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
 const D = {}; COLS_DB.forEach(c => D[c] = new Map());
 const hasOut = u => !u || !Array.isArray(u.mods) || u.mods.includes('out'); // Payment Request-only people are not Customer Outstanding users
 const ALLU = new Map();   // every user doc (Sales and Purchase), used only by the Create pages
@@ -596,7 +596,8 @@ function issuesOf(e){
   if (!e.ref) r.push('Ref No missing');
   return r;
 }
-const me = () => D.users.get(S.me);
+let ACL_AS = null;   // set only for a moment while the Admin's Users & Access page works out today's access of each person
+const me = () => D.users.get(ACL_AS || S.me);
 const role = () => me()?.role;
 const isAdm = () => role() === 'Admin';
 // stock items and their lists (brand, category, sub category, unit, GST): Admin and Abinaya change them, everyone else only sees them
@@ -5020,6 +5021,41 @@ const NAV = [
   ['edits','Edit History',viewEdits,()=>true],
   ['activity','Activity log',viewActivity,()=>true]
 ];
+
+/* ---------- department access matrix (Santhosh, 06-12-2026) ----------
+   Users & Access → "Access by department": departments across the top, menu pages down the side. A page shows only when it is
+   ticked for the person's column. Admin, Sub Admins (and PR Sub Admins) are not limited. Managers use the "Managers" column, except
+   Jayaraj and Velkumaran, who use their own department's column. Excoso counts as Purchase. Pages that are not in the matrix
+   (Create, Backup) keep their old rule. Inside a page the old rules (whose data, edit, delete) do not change. */
+const ACL_OWN_DEPT = ['74d4815e-c232-48cd-9cea-dfaa56a21e48', 'b3c64770-a3dd-4fb9-baac-5b957db9e704'];
+const ACL_DEPTS = ['Sales', 'Purchase', 'Delivery', 'Branding', 'HR', 'Accounts', 'CRM'];
+function aclCol(u, id){
+  if (!u || u.role === 'Admin' || u.role === 'Sub Admin' || u.prDept === 'Sub Admin') return null;
+  const d = u.prDept === 'Excoso' ? 'Purchase' : u.prDept, dc = ACL_DEPTS.includes(d) ? d : null;
+  if (u.role === 'Manager') return ACL_OWN_DEPT.includes(id) ? dc : 'Managers';
+  return u.role === 'Executive' ? dc : null;
+}
+const aclDoc = () => { const x = D.acl.get('matrix'); return x && x.rows && x.cols ? x : null; };
+const NAV_G0 = {};
+NAV.forEach(n => { NAV_G0[n[0]] = n[3]; n[3] = () => aclGate(n[0]); });
+function g0(k){ try { return !!(NAV_G0[k] && NAV_G0[k]()); } catch(e){ return false; } }
+function aclGate(k){
+  const orig = g0(k), A = aclDoc(); if (!A) return orig;
+  const id = ACL_AS || S.me, col = aclCol(me(), id); if (!col) return orig;
+  const key = 'out:' + k, rows = Object.keys(A.rows).filter(r => (A.rows[r] || []).includes(key));
+  if (!rows.length) return orig;
+  const on = A.cols[col] || [];
+  for (const r of rows){
+    if (!on.includes(r)) continue;
+    const mine = A.rows[r].filter(x => x.startsWith('out:')).map(x => x.slice(4));
+    // ticked: the pages of that row the person could already open (e.g. the register without Create); if none, the first one
+    if (mine.some(g0)){ if (orig) return true; } else if (mine[0] === k) return true;
+  }
+  return false;
+}
+// Users & Access (Admin): today's pages of each person, before the matrix (used to fill the matrix the first time)
+window.aclSeed = ids => { const out = {}, me0 = S.me; try { ids.forEach(id => { ACL_AS = id; S.me = id; if (!D.users.get(id)) return; out[id] = NAV.map(n => n[0]).filter(g0).map(k => 'out:' + k); }); } finally { ACL_AS = null; S.me = me0; } return out; };
+window.aclReady = () => !!loaded.users;
 
 /* ---------- shell ---------- */
 function render(){

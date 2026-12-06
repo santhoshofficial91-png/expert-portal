@@ -112,6 +112,23 @@ td select,td input[type=text]{padding:6px 8px;font-size:13px}
 .chk{display:flex;align-items:center;gap:8px;margin:8px 0;font-weight:600}
 .chk input{width:auto}
 .fr{display:flex;gap:10px;justify-content:flex-end;margin-top:16px}
+.acm-wrap{overflow:auto;max-height:72vh;border:1px solid #e3e7ee;border-radius:12px;background:#fff}
+.acm{border-radius:0;min-width:760px}
+.acm th,.acm td{border-bottom:1px solid #eceff3;padding:7px 8px}
+.acm thead th{position:sticky;top:0;z-index:3;background:#f4f6f9;text-transform:none;letter-spacing:0;font-size:12.5px;color:#1d2433;vertical-align:bottom;text-align:center;min-width:92px}
+.acm thead th:first-child{left:0;z-index:4;text-align:left;min-width:210px}
+.acm thead th small{display:block;font-weight:400;color:#667085;font-size:11px;margin-top:3px;line-height:1.3}
+.acm tbody th{position:sticky;left:0;z-index:2;background:#fff;text-transform:none;letter-spacing:0;font-size:13px;color:#1d2433;font-weight:600;text-align:left}
+.acm tr.acg th{background:#eef1f6;color:#3b4a63;font-size:12px;font-weight:700;padding-top:10px}
+.acm tr.acg td{background:#eef1f6}
+.acm td{text-align:center}
+.acm td input{width:20px;height:20px;cursor:pointer;accent-color:#2f7a5b}
+.acm td.chg{background:#fff4d6}
+.acm-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.acm-tabs{display:flex;gap:6px;margin:6px 0 12px}
+.acm-tabs button{border:1px solid #d5dbe5;background:#fff;border-radius:99px;padding:8px 14px;font-weight:600;cursor:pointer;min-height:38px}
+.acm-tabs button.on{background:#2f7a5b;border-color:#2f7a5b;color:#fff}
+@media (max-width:640px){.acm thead th:first-child,.acm tbody th{min-width:150px;max-width:150px;white-space:normal}}
 .note{background:#fff7e0;border:1px solid #f2dc8f;color:#7a5b00;padding:9px 12px;border-radius:8px;margin:12px 0;font-size:12.5px}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1c2330;color:#fff;padding:10px 16px;border-radius:8px;z-index:99;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.on{opacity:1}
@@ -271,7 +288,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261206070926';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261206073117';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -293,7 +310,25 @@ function show(which){
   $('#sideshow').classList.toggle('hide', which !== 'app');
 }
 const isAdmin = () => !!P && P.role === 'Admin' && (P.mods || []).includes('out');
-const myMods = () => (P && P.mods ? P.mods.filter(m => MODULES[m]) : []);
+/* department access matrix (Santhosh, 06-12-2026): Users & Access → Access by department. Same person → column rule as the modules. */
+let ACL = null;
+const ACL_OWN_DEPT = ['74d4815e-c232-48cd-9cea-dfaa56a21e48', 'b3c64770-a3dd-4fb9-baac-5b957db9e704'];   // Jayaraj, Velkumaran: own department column
+const ACL_DEPTS = ['Sales', 'Purchase', 'Delivery', 'Branding', 'HR', 'Accounts', 'CRM'], ACL_COLS = [...ACL_DEPTS, 'Managers'];
+function aclColS(u){
+  if (!u || u.role === 'Admin' || u.role === 'Sub Admin' || u.prDept === 'Sub Admin') return null;
+  const d = u.prDept === 'Excoso' ? 'Purchase' : u.prDept, dc = ACL_DEPTS.includes(d) ? d : null;
+  if (u.role === 'Manager') return ACL_OWN_DEPT.includes(u.id) ? dc : 'Managers';
+  return u.role === 'Executive' ? dc : null;
+}
+async function loadAcl(){ try { const {data} = await sb.from('docs').select('data').eq('col', 'acl').eq('id', 'matrix').maybeSingle(); const x = data && data.data; ACL = x && x.rows && x.cols ? x : null; } catch(e){} }
+setInterval(async () => { if (!P) return; const was = JSON.stringify(ACL); await loadAcl(); if (JSON.stringify(ACL) !== was){ buildNav(); if (current && !viewAllowed(current)) openView(defaultView()); } }, 180000);
+// with a matrix, Payment Request opens only when the person's column has a Payment Request / Purchase page from that module ticked
+const myMods = () => {
+  if (!P || !P.mods) return [];
+  let m = P.mods.filter(x => MODULES[x]); const c = aclColS(P);
+  if (ACL && c){ const on = ACL.cols[c] || [], pay = on.some(r => (ACL.rows[r] || []).some(k => k.startsWith('pay:'))); m = m.filter(x => x !== 'pay'); if (pay && P.prRole) m.push('pay'); }
+  return m;
+};
 
 /* ---------- session / login ---------- */
 async function boot(){
@@ -315,7 +350,7 @@ async function enter(){
   const {data, error} = await sb.rpc('my_profile');
   if (error || !data){ await sb.auth.signOut(); showLogin('This account has no portal profile. Ask the Admin.'); return; }
   if (data.active === false){ await sb.auth.signOut(); showLogin('This account is not active. Ask the Admin.'); return; }
-  P = data;
+  P = data; await loadAcl();
   if (!myMods().length){ await sb.auth.signOut(); showLogin('No module access has been given to this account. Ask the Admin.'); return; }
   $('#meName').textContent = P.name || P.username;
   $('#meRole').textContent = '@' + P.username;
@@ -593,9 +628,75 @@ async function ensurePrMgr(id, dept){
 // PR "sub admin" is stored as prRole executive + prDept Sub Admin (that is how the Payment Request rules work)
 const uiPrRole = u => (u.prRole === 'executive' && u.prDept === 'Sub Admin') ? 'sub admin' : (u.prRole || '');
 function prStore(role, dept){ return role === 'sub admin' ? {prRole: 'executive', prDept: 'Sub Admin'} : {prRole: role, prDept: dept}; }
+/* rows of the matrix: one row per menu page, under its menu heading. out: = Customer Outstanding module, pay: = Payment Request
+   module. Register + Create of the same voucher are one row. Admin-only pages (Create users, Backup, Pending Request approval,
+   Request With Manager, Users & Access) are not in the matrix. */
+const ACL_ROWS = [
+  ['General', [['dash', 'Dashboard', ['out:dashboard']], ['chat', 'Chat', ['out:chat']], ['wa', 'Send WhatsApp Alert', ['out:wa']], ['mail', 'Send Payment Mail', ['out:mail']], ['activity', 'Activity log', ['out:activity']], ['edits', 'Edit History', ['out:edits']]]],
+  ['Sales', [['so', 'Sales Order', ['out:mat_so', 'out:so_new']], ['si', 'Sales Invoice', ['out:mat_si', 'out:si_new']], ['cn', 'Credit Note', ['out:mat_cn', 'out:cn_new']], ['dc', 'Delivery Challan', ['out:mat_dc', 'out:dc_new']], ['rdc', 'Returnable DC', ['out:mat_rdc', 'out:rdc_new']], ['gm', 'Gross Margin', ['out:gm']], ['smp', 'Pending Samples', ['out:smp_pend']], ['contacts', 'Customer Contacts', ['out:contacts']], ['cust', 'Customer List', ['out:cust_list']]]],
+  ['Purchase', [['csup', 'Supplier List', ['pay:csup']], ['pom', 'PO Master', ['pay:po']], ['po', 'Purchase Order', ['out:mat_po', 'out:po_new']], ['pi', 'Purchase Invoice', ['out:mat_pi', 'out:pi_new']], ['dn', 'Debit Note', ['out:mat_dn', 'out:dn_new']], ['grn', 'GRN', ['out:mat_in', 'out:mat_in_new']], ['rn', 'Receipt Note', ['out:mat_rn', 'out:rn_new']], ['porep', 'PO vs Received', ['out:po_rep']], ['pod', 'PO Details', ['pay:pod']], ['por_new', 'Raise PO Request', ['out:por_new']], ['por_mine', 'Pending PO Request', ['out:por_mine']], ['por_recv', 'Request Received (PO desk)', ['out:por_recv']]]],
+  ['Delivery Request', [['dlv_so', 'Pending SO', ['out:dlv_so']], ['dlv_new', 'Create Delivery Request', ['out:dlv_new']], ['dlv_list', 'Delivery Request list', ['out:dlv_my', 'out:dlv_all']], ['dlv_done', 'Delivered', ['out:dlv_done']], ['dlv_inv', 'Invoice Requests', ['out:dlv_inv']]]],
+  ['Payment Request', [['pr_pay', 'Supplier Payment Request', ['pay:pay']], ['pr_paid', 'Supplier Paid Request', ['pay:paid']], ['pr_sent', 'Supplier Request Sent', ['pay:sent']], ['pr_exp', 'Expenses Request', ['pay:exp']], ['pr_expaid', 'Expenses Paid Request', ['pay:expaid']], ['pr_esent', 'Expenses Request Sent', ['pay:esent']]]],
+  ['Inventory', [['inv_item', 'Create Stock Item', ['out:inv_item']], ['inv_stock', 'Stock List', ['out:inv_stock']], ['cls', 'Closing Stock Details', ['out:cls_stock']], ['ps', 'Physical Stock', ['out:mat_ps', 'out:ps_new']], ['inv_brand', 'Brand', ['out:inv_brand']], ['inv_cat', 'Category', ['out:inv_cat']], ['inv_sub', 'Sub Category', ['out:inv_sub']], ['inv_unit', 'Units', ['out:inv_unit']], ['inv_gst', 'GST Percentage', ['out:inv_gst']]]],
+  ['Accounts', [['ledgers', 'Ledgers', ['out:ledgers']], ['outst', 'Outstanding', ['out:outstanding']], ['cus_out', 'CUS Outstanding', ['out:cus_out']], ['billing', 'Billing', ['out:billing']], ['coll', 'Collection', ['out:collection']], ['rcpt', 'Receipt', ['out:mat_rcpt', 'out:rcpt_new']], ['payv', 'Payment (voucher)', ['out:mat_pay', 'out:pay_new']], ['jv', 'Journal', ['out:mat_jv', 'out:jv_new']]]]
+];
+const aclRowMap = () => Object.fromEntries(ACL_ROWS.flatMap(g => g[1].map(r => [r[0], r[2]])));
+let ACC_TAB = 'matrix', ACM = null, ACM0 = null, ACM_NOTE = '', ACC_HAVE = null;
+// first time: work out each person's pages today from the two modules (loaded hidden), then tick a row for a column when anyone in it has it
+async function aclSeedNow(){
+  const gov = USERS.filter(u => u.active !== false && aclColS(u));
+  const load = path => new Promise(res => { const f = document.createElement('iframe'); f.setAttribute('aria-hidden', 'true'); f.tabIndex = -1;
+    f.style.cssText = 'position:fixed;width:2px;height:2px;right:0;bottom:0;border:0;opacity:0;pointer-events:none;z-index:-1';
+    f.src = path + '?embed=1&acl=1&v=' + BUILD; document.body.appendChild(f); let n = 0;
+    const t = setInterval(() => { n++; let w = null; try { w = f.contentWindow; } catch(e){} if (w && w.aclReady && w.aclReady()){ clearInterval(t); setTimeout(() => res(f), 800); } else if (n > 120){ clearInterval(t); res(f); } }, 500); });
+  const [fo, fp] = await Promise.all([load(MODULES.out.path), load(MODULES.pay.path)]);
+  let have = {};
+  try { const o = fo.contentWindow.aclSeed ? fo.contentWindow.aclSeed(gov.filter(u => hasMod(u, 'out')).map(u => u.id)) : {}; Object.keys(o).forEach(id => { have[id] = [...(have[id] || []), ...o[id]]; }); } catch(e){}
+  try { const o = fp.contentWindow.aclSeed ? fp.contentWindow.aclSeed(gov.filter(u => hasMod(u, 'pay') && u.prRole).map(u => ({id: u.id, prRole: u.prRole, prDept: u.prDept, name: u.name}))) : {}; Object.keys(o).forEach(id => { have[id] = [...(have[id] || []), ...o[id]]; }); } catch(e){}
+  fo.remove(); fp.remove();
+  const rows = aclRowMap(), cols = {}; ACL_COLS.forEach(c => { cols[c] = []; });
+  gov.forEach(u => { const c = aclColS(u), h = have[u.id] || []; Object.keys(rows).forEach(r => { if (rows[r].some(k => h.includes(k)) && !cols[c].includes(r)) cols[c].push(r); }); });
+  return {cols, seeded: Object.keys(have).length, have};
+}
+function acmHTML(){
+  const ppl = c => USERS.filter(u => u.active !== false && aclColS(u) === c).map(u => u.name);
+  const head = ACL_COLS.map(c => { const n = ppl(c); return `<th scope="col">${esc(c)}<small>${n.length ? n.map(esc).join(', ') : 'nobody yet'}</small></th>`; }).join('');
+  const body = ACL_ROWS.map(([g, rows]) => `<tr class="acg"><th scope="rowgroup">${esc(g)}</th>${ACL_COLS.map(c => { const all = rows.every(r => (ACM[c] || []).includes(r[0])); return `<td><input type="checkbox" class="acm-g" data-g="${esc(g)}" data-c="${esc(c)}" ${all ? 'checked' : ''} aria-label="All ${esc(g)} pages for ${esc(c)}"></td>`; }).join('')}</tr>` +
+    rows.map(r => `<tr><th scope="row">${esc(r[1])}</th>${ACL_COLS.map(c => { const v = (ACM[c] || []).includes(r[0]), was = (ACM0[c] || []).includes(r[0]); return `<td class="${v !== was ? 'chg' : ''}"><input type="checkbox" class="acm-c" data-r="${r[0]}" data-c="${esc(c)}" ${v ? 'checked' : ''} aria-label="${esc(r[1])} for ${esc(c)}"></td>`; }).join('')}</tr>`).join('')).join('');
+  const dirty = JSON.stringify(ACM) !== JSON.stringify(ACM0);
+  return `<div class="note">Tick the pages each department can see in its menu. Admin and Sub Admins always see everything. Managers use the <b>Managers</b> column, except Jayaraj and Velkumaran, who use their department's column. Excoso people are in Purchase. Inside a page, whose data a person sees and who can edit or delete stays as before.</div>
+    ${ACM_NOTE ? `<div class="note" style="background:#eaf6f0;border-color:#a9d8c2;color:#1f5c43">${ACM_NOTE}</div>` : ''}
+    <div class="acm-bar"><button class="btn" id="acmSave" ${dirty ? '' : 'disabled'}>Save access</button>${dirty ? '<button class="btn sec" id="acmUndo">Undo changes</button><span class="mut">Changed boxes are yellow. Nothing changes for anyone until you press Save access.</span>' : `<span class="mut">${ACL && ACL.at ? 'Last saved ' + esc(new Date(ACL.at).toLocaleString('en-IN', {day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'})) + (ACL.byName ? ' by ' + esc(ACL.byName) : '') : 'Not saved yet'}</span>`}</div>
+    <div class="acm-wrap"><table class="acm"><thead><tr><th scope="col">Page</th>${head}</tr></thead><tbody>${body}</tbody></table></div>${acmDiffHTML()}`;
+}
+// per person: pages the ticks add or take away compared with the old rules (a column is shared, so e.g. an executive gets a page
+// that only the department's manager had before)
+function acmDiffHTML(){
+  if (!ACC_HAVE) return '<p class="mut" style="margin-top:12px">Checking what changes for each person…</p>';
+  const rows = aclRowMap(), lab = Object.fromEntries(ACL_ROWS.flatMap(g => g[1].map(r => [r[0], r[1]])));
+  const L = USERS.filter(u => u.active !== false && aclColS(u)).map(u => {
+    const c = aclColS(u), on = ACM[c] || [], h = ACC_HAVE[u.id] || [], had = r => rows[r].some(k => h.includes(k));
+    const mods = [...(hasMod(u, 'out') ? ['out:'] : []), ...(hasMod(u, 'pay') || on.some(r => rows[r].some(k => k.startsWith('pay:'))) ? ['pay:'] : [])];
+    const add = Object.keys(rows).filter(r => on.includes(r) && !had(r) && rows[r].some(k => mods.some(m => k.startsWith(m)))), cut = Object.keys(rows).filter(r => !on.includes(r) && had(r));
+    return {u, c, add, cut};
+  }).filter(x => x.add.length || x.cut.length);
+  if (!L.length) return '<p class="mut" style="margin-top:12px">Everyone sees exactly the pages they saw before.</p>';
+  return `<h3 style="margin:18px 0 6px;font-size:15px">What changes for each person (compared with the old rules)</h3><div style="overflow:auto"><table><thead><tr><th>Person</th><th>Column</th><th>Gets</th><th>Loses</th></tr></thead><tbody>${L.map(x => `<tr><td><b>${esc(x.u.name)}</b></td><td>${esc(x.c)}</td><td style="color:#12805c">${x.add.map(r => esc(lab[r])).join(', ') || '—'}</td><td style="color:#b42318">${x.cut.map(r => esc(lab[r])).join(', ') || '—'}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function acmDraw(){ const b = $('#acmBody'); if (b) b.innerHTML = acmHTML(); }
 async function renderAccess(){
   const pg = $('#page'); pg.innerHTML = '<h2>Users &amp; Access</h2><div class="sub">Loading…</div>';
   if (!(await loadUsers())) return;
+  await loadAcl();
+  const tabs = `<div class="acm-tabs" role="tablist"><button role="tab" data-acct="matrix" class="${ACC_TAB === 'matrix' ? 'on' : ''}" aria-selected="${ACC_TAB === 'matrix'}">Access by department</button><button role="tab" data-acct="people" class="${ACC_TAB === 'people' ? 'on' : ''}" aria-selected="${ACC_TAB === 'people'}">People</button></div>`;
+  if (ACC_TAB === 'matrix'){
+    pg.innerHTML = `<div><h2>Users &amp; Access</h2><div class="sub" style="margin:0 0 6px">Departments across the top, menu pages down the side.</div></div>${tabs}<div id="acmBody"><div class="sub">${ACL ? 'Loading…' : 'Working out what each department can open today (about 20 seconds)…'}</div></div>`;
+    if (ACL){ ACM0 = JSON.parse(JSON.stringify(ACL.cols)); ACL_COLS.forEach(c => { if (!ACM0[c]) ACM0[c] = []; }); ACM = JSON.parse(JSON.stringify(ACM0)); ACM_NOTE = ''; ACC_HAVE = null; acmDraw();
+      aclSeedNow().then(sd => { ACC_HAVE = sd.have; if (ACC_TAB === 'matrix' && current === 'access'){ const w = $('.acm-wrap'), sx = w && w.scrollLeft, sy = w && w.scrollTop; acmDraw(); const w2 = $('.acm-wrap'); if (w2){ w2.scrollLeft = sx; w2.scrollTop = sy; } } }); }
+    else { const sd = await aclSeedNow(); ACC_HAVE = sd.have; ACM0 = {}; ACL_COLS.forEach(c => { ACM0[c] = []; }); ACM = sd.cols; ACM_NOTE = `These ticks are what each department can open today (worked out for ${sd.seeded} people). A department's column is shared by everyone in it, so the list below shows who gets or loses a page. Untick what a department should not see, then press <b>Save access</b>.`; acmDraw(); }
+    return;
+  }
+  pg.innerHTML = '<h2>Users &amp; Access</h2>' + tabs + '<div class="sub">Loading…</div>';
   const mgrs = allMgrs();
   const rows = USERS.map(u => {
     const pay = hasMod(u, 'pay'), out = hasMod(u, 'out'), me = u.id === P.id;
@@ -612,17 +713,31 @@ async function renderAccess(){
       <td><div class="row-actions"><button class="btn sm" data-a="save">Save</button><button class="btn sm sec" data-a="pw">Password</button></div></td></tr>`;
   }).join('');
   pg.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px">
-      <div><h2>Users &amp; Access</h2><div class="sub" style="margin:0">Tick which modules each person can open. Payment Request role, department and manager apply only when that module is ticked.</div></div>
+      <div><h2>Users &amp; Access</h2>${tabs}<div class="sub" style="margin:0">Tick which modules each person can open. Payment Request role, department and manager apply only when that module is ticked.</div></div>
       <button class="btn" id="addUser">+ Add user</button></div>
     <div class="note">Customer Outstanding role, areas and linked manager are edited inside Customer Outstanding → Users. Payment Request-only people appear here only.</div>
     <div style="overflow:auto"><table><thead><tr><th>Person</th><th>Customer Outstanding</th><th>Payment Request</th><th>PR role</th><th>PR dept</th><th>PR manager</th><th>Sub Admin rights</th><th>Inventory / Alerts</th><th>Active</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
   $('#addUser').onclick = () => addUserModal(mgrs);
 }
 $('#page').addEventListener('change', ev => {
-  const t = ev.target; if (!t.matches || !t.matches('.pr-role')) return;
+  const t = ev.target;
+  if (t.matches && t.matches('.acm-c')){ const c = t.dataset.c, r = t.dataset.r; ACM[c] = (ACM[c] || []).filter(x => x !== r); if (t.checked) ACM[c].push(r); const sx = $('.acm-wrap') && $('.acm-wrap').scrollLeft, sy = $('.acm-wrap') && $('.acm-wrap').scrollTop; acmDraw(); const w = $('.acm-wrap'); if (w){ w.scrollLeft = sx; w.scrollTop = sy; } const el = document.querySelector(`.acm-c[data-r="${r}"][data-c="${CSS.escape(c)}"]`); if (el) el.focus(); return; }
+  if (t.matches && t.matches('.acm-g')){ const c = t.dataset.c, g = ACL_ROWS.find(x => x[0] === t.dataset.g); const ids = g[1].map(r => r[0]); ACM[c] = (ACM[c] || []).filter(x => !ids.includes(x)); if (t.checked) ACM[c].push(...ids); const w0 = $('.acm-wrap'), sx = w0 && w0.scrollLeft, sy = w0 && w0.scrollTop; acmDraw(); const w = $('.acm-wrap'); if (w){ w.scrollLeft = sx; w.scrollTop = sy; } return; }
+  if (!t.matches || !t.matches('.pr-role')) return;
   t.closest('tr').querySelectorAll('.pr-edit, .pr-poadd').forEach(cb => { cb.disabled = t.value !== 'sub admin'; if (cb.disabled) cb.checked = false; });
 });
 $('#page').addEventListener('click', async ev => {
+  const tb = ev.target.closest && ev.target.closest('[data-acct]'); if (tb){ ACC_TAB = tb.dataset.acct; renderAccess(); return; }
+  if (ev.target.id === 'acmUndo'){ ACM = JSON.parse(JSON.stringify(ACM0)); acmDraw(); return; }
+  if (ev.target.id === 'acmSave'){
+    const b = ev.target; b.disabled = true; b.textContent = 'Saving…';
+    const cols = {}; ACL_COLS.forEach(c => { const ids = ACL_ROWS.flatMap(g => g[1].map(r => r[0])); cols[c] = ids.filter(r => (ACM[c] || []).includes(r)); });
+    const doc = {rows: aclRowMap(), cols, at: new Date().toISOString(), by: P.id, byName: P.name || ''};
+    const {error} = await sb.from('docs').upsert({col: 'acl', id: 'matrix', data: doc});
+    if (error){ toast('Could not save: ' + error.message); b.disabled = false; b.textContent = 'Save access'; return; }
+    try { await sb.from('docs').upsert({col: 'activity', id: 'a_acl_' + Date.now().toString(36), data: {at: doc.at, by: P.id, byName: P.name || '', action: 'Users', detail: 'Department access matrix saved'}}); } catch(e){}
+    ACL = doc; ACM0 = JSON.parse(JSON.stringify(cols)); ACM = JSON.parse(JSON.stringify(cols)); ACM_NOTE = 'Saved. Each person\'s menu changes within about 3 minutes, or when they open the app again.'; acmDraw(); buildNav(); return;
+  }
   const b = ev.target.closest('button[data-a]'); if (!b) return;
   const tr = b.closest('tr'), u = USERS.find(x => x.id === tr.dataset.id); if (!u) return;
   if (b.dataset.a === 'pw') return pwModal(u);

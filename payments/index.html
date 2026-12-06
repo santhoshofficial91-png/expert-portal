@@ -911,8 +911,23 @@ async function boot(){
  document.documentElement.classList.toggle('nopoadd',isSub&&!poAdd);
  document.documentElement.classList.toggle('sub',isSub);document.documentElement.classList.toggle('ro',isSub&&!canEd);
  start({role:role,name:p.name,label:lab,id:p.id,username:p.username,dept:p.department||'',sub:isSub,canEdit:canEd});
- await loadAll(true);subRT();show(true);render(location.hash.slice(1)||'dash');return true}
+ await aclLoad();await loadAll(true);subRT();show(true);render(location.hash.slice(1)||'dash');return true}
 function menu(){if(ME&&ME.sub)return MENU.filter(function(x){return ['csup','dash','po','pay','paid'].indexOf(x[0])>=0});var A={admin:['csup','dash','po','pay','wmgr','paid','exp','expaid'],mgr:['csup','po','pay','paid','sent','exp','expaid','esent'],exe:['csup','po','pay','paid','sent','exp','expaid','esent']}[ME.role]||['dash'];if(expOnly())A=['exp','expaid','esent'];if(ME.role==='exe'&&ME.dept==='Sub Admin')A=['po'];if(expOnly())return A.map(function(k){return MENU.filter(function(x){return x[0]===k})[0]});return MENU.filter(function(x){return A.indexOf(x[0])>=0})}
+/* Department access matrix (Santhosh, 06-12-2026): same rules as Customer Outstanding (Users & Access → Access by department).
+   Admin and Sub Admins are not limited; managers use "Managers" (Jayaraj, Velkumaran: their department); Excoso = Purchase. */
+var ACL=null,ACL_OWN=['74d4815e-c232-48cd-9cea-dfaa56a21e48','b3c64770-a3dd-4fb9-baac-5b957db9e704'],ACL_DEPTS=['Sales','Purchase','Delivery','Branding','HR','Accounts','CRM'];
+function aclLoad(){try{return Promise.resolve(SB.from('docs').select('data').eq('col','acl').eq('id','matrix').maybeSingle()).then(function(r){var x=r&&r.data&&r.data.data;var was=JSON.stringify(ACL);ACL=x&&x.rows&&x.cols?x:null;if(ME&&JSON.stringify(ACL)!==was)render(CUR)}).catch(function(){})}catch(e){return Promise.resolve()}}
+setInterval(function(){if(ME)aclLoad()},180000);
+function aclColP(m){if(!m||m.role==='admin'||m.sub)return null;var d=m.dept==='Excoso'?'Purchase':m.dept,dc=ACL_DEPTS.indexOf(d)>=0?d:null;if(m.role==='mgr')return ACL_OWN.indexOf(m.id)>=0?dc:'Managers';return m.role==='exe'?dc:null}
+var menu0=menu;
+menu=function(){var b=menu0(),A=ACL,c=A&&aclColP(ME);if(!c)return b;var on=A.cols[c]||[],bk=b.map(function(x){return x[0]});
+ var ok=MENU.filter(function(x){var key='pay:'+x[0],rows=Object.keys(A.rows).filter(function(r){return (A.rows[r]||[]).indexOf(key)>=0});if(!rows.length)return bk.indexOf(x[0])>=0;
+  return rows.some(function(r){if(on.indexOf(r)<0)return false;var mine=A.rows[r].filter(function(y){return y.indexOf('pay:')===0}).map(function(y){return y.slice(4)});
+   return mine.some(function(y){return bk.indexOf(y)>=0})?bk.indexOf(x[0])>=0:mine[0]===x[0]})});
+ return ok.length?ok:[MENU.filter(function(x){return x[0]==='csup'})[0]]};
+// Users & Access (Admin): today's Payment Request pages of each person (fills the matrix the first time)
+window.aclSeed=function(us){var out={},m0=ME;try{us.forEach(function(u){ME={role:ROLEMAP[u.prRole]||'exe',dept:u.prDept||'',sub:false,id:u.id,name:u.name||'',label:''};out[u.id]=menu0().map(function(x){return 'pay:'+x[0]})})}finally{ME=m0}return out};
+window.aclReady=function(){return !!ME};
 
 $('lf').addEventListener('submit',async function(e){
   e.preventDefault();var u=$('u').value.trim().toLowerCase(),btn=$('lf').querySelector('button[type=submit],button');$('err').textContent='';if(btn)btn.disabled=true;
