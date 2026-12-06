@@ -1,7 +1,7 @@
 {
   "name": "ExpertOne",
   "short_name": "ExpertOne",
-  "description": "Expert Portal: outstanding, sales, purchase, stock and documents",
+  "description": "ExpertOne: outstanding, sales, purchase, stock and documents",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
