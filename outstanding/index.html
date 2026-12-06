@@ -1694,7 +1694,8 @@ function gmLine(l, inv, li){ const qty = +l.qty || 0, sale = r2(+l.value || +l.t
 function gmInv(x){ const L = (x.lines || []).map((l, i) => gmLine(l, x, i));
   // an invoice made only of charges (a separate transport invoice): nothing is bought for it, so all of it is margin
   const only = L.length > 0 && L.every(l => l.svc); if (only) L.forEach(l => { l.svc = false; l.cost = 0; l.prate = 0; l.src = 'Charges'; l.ref = 'no purchase – full margin'; l.chg = true; });
-  return Object.assign(gmTot(x, L, only, userName(partyTeam(x.party).exec) || ''), {ar:partyTeam(x.party).area || ''}); }
+  const T = partyTeam(x.party); if (T.plabel) L.forEach(l => { if (!l.pex && !l.svc) l.pex = T.plabel; });
+  return Object.assign(gmTot(x, L, only, userName(T.exec) || T.label || ''), {ar:T.area || ''}); }
 function gmTot(x, L, only, sx){ const G = L.filter(l => !l.svc), ok = G.filter(l => l.cost != null);
   const sale = r2(G.reduce((a, l) => a + l.sale, 0)), cost = r2(ok.reduce((a, l) => a + l.cost, 0)), saleOk = r2(ok.reduce((a, l) => a + l.sale, 0)), m = r2(saleOk - cost);
   return {x, L, sx, px:[...new Set(L.map(l => l.pex).filter(Boolean))].join(', '), sale, saleOk, cost, m, chg:only, pct:saleOk ? m / saleOk * 100 : 0, miss:G.length - ok.length, svc:L.length - G.length, svcAmt:r2(L.filter(l => l.svc).reduce((a, l) => a + l.sale, 0))}; }
@@ -1735,7 +1736,7 @@ function gmCns(){ const mon = F.gmm == null ? TODAY.slice(0, 7) : F.gmm, inM = x
   [...D.mat_cn.values()].filter(inCo('mat_cn', gmCo())).filter(inM).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.no).localeCompare(String(b.no), undefined, {numeric:true})).forEach(cn => {
     const refs = [...new Set([...(cn.bills || []).filter(b => b.type === 'agst').map(b => b.ref), cn.ref].map(gmNo).filter(Boolean))];
     const hit = refs.find(n => month.has(n)), inv = hit ? month.get(hit) : all.get(refs.find(n => all.has(n))), party = (inv || cn).party;
-    const c = {cn, no:cn.no || '', date:cn.date || '', party:cn.party || '', against:hit ? month.get(hit).no : refs.join(', '), inv, sx:userName(partyTeam(party).exec) || '', ar:partyTeam(party).area || '', val:r2(+cn.taxable || (cn.lines || []).reduce((a, l) => a + (+l.value || 0), 0))};
+    const c = {cn, no:cn.no || '', date:cn.date || '', party:cn.party || '', against:hit ? month.get(hit).no : refs.join(', '), inv, sx:userName(partyTeam(party).exec) || partyTeam(party).label || '', ar:partyTeam(party).area || '', val:r2(+cn.taxable || (cn.lines || []).reduce((a, l) => a + (+l.value || 0), 0))};
     if (hit) (under.get(month.get(hit).id) || under.set(month.get(hit).id, []).get(month.get(hit).id)).push(c); else other.push(c); });
   return {under, other}; }
 const gmCnCells = c => ['', c.no + ' ' + c.against, fmtD(c.date) + ' ' + c.date, c.party, c.sx, '', c.ar, inr(c.val) + ' ' + c.val, '', '', '', 'Credit note'];
@@ -2481,7 +2482,8 @@ function partyTeam(party){
   // an area set on the customer (Customer List → Edit) wins over the area of the latest billing / outstanding row (Santhosh, 05-12-2026)
   const area = c.area || (e ? e.sub : ''), aex = c.area ? (execs().find(x => (x.subs || []).includes(area))?.id || '') : e ? (e.assignedTo || execs().find(x => (x.subs || []).includes(area))?.id || '') : '';
   const ex = c.exec || aex, u = D.users.get(ex);
-  return {area, exec:ex || '', mgr:c.mgr || (u && u.managerId) || ''};
+  // label: a name that is not an app user (e.g. "Google" for online sales, "Others" for cash sales), shown where no executive is set
+  return {area, exec:ex || '', mgr:c.mgr || (u && u.managerId) || '', label:c.execLabel || '', plabel:c.pexLabel || ''};
 }
 let CR_MEMO = null;
 function custRows(){ const v = DV + '|' + D.cust_addr.size + '|' + D.billing.size + '|' + D.entries.size + '|' + D.contacts.size + '|' + D.mat_so.size + '|' + D.mat_si.size; if (CR_MEMO && CR_MEMO.v === v) return CR_MEMO.rows; const rows = custRows0(); CR_MEMO = {v, rows}; return rows; }
@@ -2493,11 +2495,11 @@ function custRows0(){
   D.ledgers.forEach(L => { if (L.kind === 'cust') add(L.name); });
   return [...M.values()].map(p => { const c0 = D.cust_addr.get(mapKey(p)), d = !c0 && last.get(normName(p)), c = c0 || (d ? {addr1:d.addr1 || '', addr2:d.addr2 || '', addr3:d.addr3 || '', gstin:String(d.gstin || '').toUpperCase()} : {}), ct0 = contactOf(p), ct = ct0 && ct0.party ? ct0 : [...D.contacts.values()].find(x => normName(x.party) === normName(p)), tm = partyTeam(p);
     const em = c.email || (ct ? (ct.to || (ct.people || [])[0]?.to || '') : '');
-    return {party:p, c, addr:[c.addr1, c.addr2, c.addr3].filter(Boolean).join(', '), gstin:c.gstin || '', email:em, mobile:c.mobile || '', area:tm.area, exec:tm.exec, mgr:tm.mgr}; })
+    return {party:p, c, addr:[c.addr1, c.addr2, c.addr3].filter(Boolean).join(', '), gstin:c.gstin || '', email:em, mobile:c.mobile || '', area:tm.area, exec:tm.exec, mgr:tm.mgr, label:tm.label}; })
     .sort((a, b) => a.party.localeCompare(b.party));
 }
 function viewCustList(){
-  const all = custRows(), clCells = r => [r.party, r.addr, r.gstin, r.email, r.mobile, r.area, exName(r.exec), exName(r.mgr)];
+  const all = custRows(), clCells = r => [r.party, r.addr, r.gstin, r.email, r.mobile, r.area, exName(r.exec) || r.label || '', exName(r.mgr)];
   const list = all.filter(r => cfOk('cl', clCells(r)));
   const P = pg(list, 'custlist', 10), ed = F.cled === '__new' ? {party:'', area:'', c:{}} : F.cled && all.find(r => normName(r.party) === normName(F.cled));
   const form = !ed ? '' : (() => { const c = F.clform; const inp = (k, lab) => `<label class="f">${lab}<input class="clf" data-k="${k}" id="cl_${k}" value="${esc(c[k] || '')}" autocomplete="off"></label>`;
@@ -2506,7 +2508,7 @@ function viewCustList(){
       <label class="f">Executive<select class="clf" data-k="exec" id="cl_exec"><option value="">From the area${ed.area ? ' (' + esc(ed.area) + ')' : ''}</option>${execs().sort((a, b) => a.name.localeCompare(b.name)).map(u => `<option value="${esc(u.id)}" ${c.exec === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></label>
       <label class="f">Manager<select class="clf" data-k="mgr" id="cl_mgr"><option value="">The executive's manager</option>${managers().map(u => `<option value="${esc(u.id)}" ${c.mgr === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></label></div>
       <div class="acts" style="justify-content:flex-start"><button class="btn pri" data-act="clSave">Save</button><button class="btn" data-act="clCancel">Cancel</button></div></div>`; })();
-  const body = P.items.map(r => `<tr><td class="wrap"><b>${esc(r.party)}</b></td><td class="wrap">${esc(r.addr)}</td><td class="mono">${esc(r.gstin)}</td><td class="wrap">${esc(r.email)}</td><td>${esc(r.mobile)}</td><td>${r.area ? esc(r.area) : '<span class="mut">—</span>'}</td><td>${esc(exName(r.exec))}</td><td>${esc(exName(r.mgr))}</td><td><button class="btn sm" data-act="clEdit" data-p="${esc(r.party)}">Edit</button></td></tr>`).join('');
+  const body = P.items.map(r => `<tr><td class="wrap"><b>${esc(r.party)}</b></td><td class="wrap">${esc(r.addr)}</td><td class="mono">${esc(r.gstin)}</td><td class="wrap">${esc(r.email)}</td><td>${esc(r.mobile)}</td><td>${r.area ? esc(r.area) : '<span class="mut">—</span>'}</td><td>${esc(exName(r.exec) || r.label || '')}</td><td>${esc(exName(r.mgr))}</td><td><button class="btn sm" data-act="clEdit" data-p="${esc(r.party)}">Edit</button></td></tr>`).join('');
   const r = IMP.cust, m = IMP.msg.cust || '';
   const imp = !F.climp ? '' : `<div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 4px">Import customers from Excel</h2><p class="mut" style="margin:0 0 8px">Columns: Ledger Name, Full Address, GSTIN / UIN. A customer already saved is updated with the address and GSTIN.</p>
       <div class="mai"><label class="btn" for="imp_cust" style="cursor:pointer">Choose Excel file</label><input id="imp_cust" type="file" accept=".xlsx,.xls,.csv" style="position:absolute;opacity:0;width:1px;height:1px">
@@ -3028,7 +3030,7 @@ function viewAvReg0(m){
   let L = [...D[K.col].values()].filter(inCo(K.col)).map(x => ({...x, _m:m, _sg:1}));
   if (BS) L = L.concat([...D[AVK[sub].col].values()].filter(inCo(AVK[sub].col)).map(x => ({...x, _m:sub, _sg:-1})));
   const parties = [...new Set(L.map(x => x.party).filter(Boolean))].sort();
-  const cust = m === 'so' || m === 'si' || m === 'cn', tm = x => cust ? partyTeam(x.party) : null, exN = x => cust ? (uname(tm(x).exec) || '') : (supExecName(x.party, x.gstin) || '');
+  const cust = m === 'so' || m === 'si' || m === 'cn', tm = x => cust ? partyTeam(x.party) : null, exN = x => cust ? (uname(tm(x).exec) || tm(x).label || '') : (supExecName(x.party, x.gstin) || '');
   const avCells = x => [fmtD(x.date), x.no, VTYPE[x._m], x.party, ...(cust ? [tm(x).area || ''] : []), exN(x), x.ref || '', x.enq || '', inr(x._sg * avTot(x).tx) + ' ' + x._sg * avTot(x).tx, inr(x._sg * avTot(x).total) + ' ' + x._sg * avTot(x).total];
   L = L.filter(x => cfDateOk('av' + m, x.date) && cfOk('av' + m, avCells(x)) && (!fp || x.party === fp) && (!q || [x.no, x.party, x.ref, x.enq, ...(x.lines || []).map(l => l.name)].join(' ').toLowerCase().includes(q))).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.no).localeCompare(String(b.no), undefined, {numeric:true})); // oldest first: 1, 2, 3… (Santhosh, 02-12-2026)
   const P = pg(L, 'av' + m, 15), tot = L.reduce((a, x) => a + x._sg * avTot(x).total, 0), ttx = L.reduce((a, x) => a + x._sg * avTot(x).tx, 0);
@@ -5725,8 +5727,8 @@ const XACT = {
 const xnm = (col, id) => D[col].get(id)?.name || '';
 const XACT2 = {
   xCust:() => exportSheet('Customer_List', 'Customers', ['Customer','Area','Address line 1','Address line 2','Address line 3','GSTIN','Email','Mobile','Executive','Manager'],
-    custRows().filter(r => cfOk('cl', [r.party, r.addr, r.gstin, r.email, r.mobile, r.area, exName(r.exec), exName(r.mgr)]))
-      .map(r => [r.party, r.area, r.c.addr1 || '', r.c.addr2 || '', r.c.addr3 || '', r.gstin, r.email, r.mobile, exName(r.exec), exName(r.mgr)]), [40,16,36,36,36,18,30,14,18,18]),
+    custRows().filter(r => cfOk('cl', [r.party, r.addr, r.gstin, r.email, r.mobile, r.area, exName(r.exec) || r.label || '', exName(r.mgr)]))
+      .map(r => [r.party, r.area, r.c.addr1 || '', r.c.addr2 || '', r.c.addr3 || '', r.gstin, r.email, r.mobile, exName(r.exec) || r.label || '', exName(r.mgr)]), [40,16,36,36,36,18,30,14,18,18]),
   xCustSample:() => exportSheet('Customer_import_sample', 'Sheet1', ['S.No','Ledger Name','Full Address','GSTIN / UIN'],
     [[1, 'ABC Private Limited', 'No.12, 1st Floor, Anna Salai, Teynampet, Chennai - 600018', '33AAACA1234B1Z5'], [2, 'XYZ Enterprises', 'Plot 5, MIDC Industrial Area, Andheri East, Mumbai - 400093', '']], [6,40,70,20]),
   xReg:t => { const m = t.dataset.m, col = MATCOL[m], dt = d => m === 'mi' ? String(d.at || d.invDate || '').slice(0, 10) : d.date;
