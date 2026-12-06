@@ -41,7 +41,7 @@ function mailBody(party: string, rows: any[], kind: string, remN: number, today:
   if (kind === 'ack' && over) kind = 'rem';
   const td = 'border:1px solid #000;padding:5px 10px;';
   const th = (t: string, x?: string) => `<th style="${td}font-weight:normal;text-align:center${x || ''}">${t}</th>`;
-  const lastCol = (kind === 'inv' || kind === 'ack') ? '' : (over ? 'Overdue' : 'Due in (days)');
+  const lastCol = (kind === 'inv' || kind === 'ack') ? '' : (over ? 'Overdue (days)' : 'Due in (days)');
   const cell = (e: any) => (kind === 'inv' || kind === 'ack') ? '' : `<td style="${td}text-align:center">${!e.due ? '—' : over ? ((od(e) as number) > 0 ? od(e) : '—') : (left(e) === 0 ? 'Today' : left(e))}</td>`;
   const cols = (kind === 'inv' || kind === 'ack') ? 4 : 5;
   const body = rows.map((e: any) => `<tr><td style="${td}text-align:center">${DS(e.date)}</td><td style="${td}text-align:center">${E(e.ref || '—')}</td><td style="${td}text-align:right">${N2(e.amount)}</td><td style="${td}text-align:center">${DS(e.due)}</td>${cell(e)}</tr>`).join('');
@@ -63,9 +63,14 @@ function mailBody(party: string, rows: any[], kind: string, remN: number, today:
     p(`In case ${rows.length > 1 ? 'these invoices are' : 'this invoice is'} handled by another person or team at your end, we request you to kindly share their email ID, so that we may coordinate with them directly.`) +
     p('Your acknowledgement at your earliest convenience would be greatly appreciated.') +
     p('Thank you for your continued support and cooperation.') + `<p style="margin:0">Best Regards,<br>Accounts Department<br>Expert Corporate Solutions</p>`;
+  // overdue reminder: polite but asks for immediate release; no date question, no "other person" line (Santhosh, 06-12-2026)
   if (kind === 'rem') return `<div style="text-align:center;font-weight:bold;font-size:15px;margin:0 0 12px">Reminder ${remN || 1}</div>` + p('Dear Sir/Madam,') +
-    p(`We have not yet received any reply to our previous mail regarding the outstanding ${inv} below. The payment of ${RS(total)} is still pending.`) + table +
-    p('Kindly reply to this mail and confirm the date on which the payment will be released, so that we can update our records accordingly.') + sign;
+    p('Greetings from Expert Corporate Solutions.') +
+    p(`This is a kind reminder that the payment against the ${inv} listed below has crossed the due date, as per the agreed payment terms.`) + table +
+    p(`As the due date has already passed, we kindly request you to release the overdue payment of ${RS(total)} immediately.`) +
+    p('In case the payment has already been released, we request you to kindly share the payment details (UTR number and date), so that we may reconcile the same at our end.') +
+    p('We look forward to your prompt support in this regard.') +
+    p('Thank you for your continued cooperation.') + `<p style="margin:0">Best Regards,<br>Accounts Department<br>Expert Corporate Solutions</p>`;
   if (kind === 'out') return p('Dear Sir/Madam,') + p(`This is a gentle reminder regarding the outstanding ${inv} below, which ${are} still pending for payment.`) + table +
     p(`The payment of ${RS(total)} is currently overdue by ${odDays.length > 1 && new Set(odDays).size > 1 ? 'up to ' : ''}${maxOd} days against the agreed payment terms.`) +
     p('We kindly request you to check the status and arrange for the payment release at the earliest. Also, please share the confirmed payment release date so that we can update our records accordingly.') + sign;
