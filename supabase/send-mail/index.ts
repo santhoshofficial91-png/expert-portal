@@ -41,7 +41,7 @@ function mailBody(party: string, rows: any[], kind: string, remN: number, today:
   if (kind === 'ack' && over) kind = 'rem';
   const td = 'border:1px solid #000;padding:5px 10px;';
   const th = (t: string, x?: string) => `<th style="${td}font-weight:normal;text-align:center${x || ''}">${t}</th>`;
-  const lastCol = (kind === 'inv' || kind === 'ack') ? '' : (over ? 'Overdue' : 'Due');
+  const lastCol = (kind === 'inv' || kind === 'ack') ? '' : (over ? 'Overdue' : 'Due in (days)');
   const cell = (e: any) => (kind === 'inv' || kind === 'ack') ? '' : `<td style="${td}text-align:center">${!e.due ? '—' : over ? ((od(e) as number) > 0 ? od(e) : '—') : (left(e) === 0 ? 'Today' : left(e))}</td>`;
   const cols = (kind === 'inv' || kind === 'ack') ? 4 : 5;
   const body = rows.map((e: any) => `<tr><td style="${td}text-align:center">${DS(e.date)}</td><td style="${td}text-align:center">${E(e.ref || '—')}</td><td style="${td}text-align:right">${N2(e.amount)}</td><td style="${td}text-align:center">${DS(e.due)}</td>${cell(e)}</tr>`).join('');
@@ -69,8 +69,15 @@ function mailBody(party: string, rows: any[], kind: string, remN: number, today:
   if (kind === 'out') return p('Dear Sir/Madam,') + p(`This is a gentle reminder regarding the outstanding ${inv} below, which ${are} still pending for payment.`) + table +
     p(`The payment of ${RS(total)} is currently overdue by ${odDays.length > 1 && new Set(odDays).size > 1 ? 'up to ' : ''}${maxOd} days against the agreed payment terms.`) +
     p('We kindly request you to check the status and arrange for the payment release at the earliest. Also, please share the confirmed payment release date so that we can update our records accordingly.') + sign;
-  return p('Dear Sir/Madam,') + p(`This is a gentle reminder that the payment of ${RS(total)} will become due ${dmin === 0 ? 'today' : dmin == null ? 'soon' : 'in ' + dmin + ' day' + (dmin === 1 ? '' : 's')}, as per the agreed payment terms.`) + table +
-    p('We kindly request you to arrange the payment on or before the due date to ensure timely settlement.') + sign;
+  // payment follow-up before the due date: polite requests, asks for the payment release date (Santhosh, 06-12-2026)
+  return `<div style="text-align:center;font-weight:bold;font-size:15px;margin:0 0 12px">Payment Follow-up</div>` + p('Dear Sir/Madam,') +
+    p('Greetings from Expert Corporate Solutions.') +
+    p(`This is a gentle reminder that the payment against the ${inv} listed below will become due ${dmin === 0 ? 'today' : dmin == null ? 'soon' : 'in ' + dmin + ' day' + (dmin === 1 ? '' : 's')}, as per the agreed payment terms.`) + table +
+    p(`We kindly request you to arrange the payment of ${RS(total)} on or before the ${rows.length > 1 ? 'respective due dates' : 'due date'}, as per the agreed payment terms.`) +
+    p('We also request you to kindly share the expected date of payment release, so that we may update our records accordingly.') +
+    p('In case the payment is handled by another person or team at your end, we request you to kindly share their email ID, so that we may coordinate with them directly.') +
+    p('Your confirmation at your earliest convenience would be greatly appreciated.') +
+    p('Thank you for your continued support and cooperation.') + `<p style="margin:0">Best Regards,<br>Accounts Department<br>Expert Corporate Solutions</p>`;
 }
 // Same rule as the app: after the due date Reminder N; invoice / acknowledgement threads not yet acknowledged and with the due date
 // more than 7 days away get acknowledgement mail N (Follow-up 1–5, then Reminder 1, 2 …); else a payment follow-up.
