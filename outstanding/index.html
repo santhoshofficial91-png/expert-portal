@@ -2396,7 +2396,7 @@ function sjRows(m, L, st){
   return L.map((l, i) => { const s = st.get(l.item);
     return `<tr><td><select class="mdi" id="${m}_l${i}_item" data-m="${m}" data-l="${i}" data-k="item" aria-label="Stock item">${itemOpts(l.item)}</select>${l.tname && !l.item ? `<div style="font-size:11px;color:#b42318;margin-top:2px">Tally: ${esc(l.tname)} – pick the matching stock item</div>` : ''}</td><td class="mut">${l.item ? qtyF(s ? s.q : 0) + ' now' : ''}</td><td>${lInp(m, i, 'qty', l.qty, {num:1, al:'Quantity'})}</td><td>${lInp(m, i, 'rate', l.rate, {num:1, al:'Rate'})}</td><td>${lInp(m, i, 'value', l.value, {num:1, al:'Value'})}</td><td><button class="btn sm dng" data-act="matDelL" data-m="${m}" data-i="${i}" aria-label="Remove row ${i + 1}">✕</button></td></tr>`; }).join(''); }
 function sjFormHTML(){
-  const d = F.sj, st = stockMap(d.id), head = '<thead><tr><th>Stock item *</th><th>In stock</th><th>Quantity *</th><th>Rate</th><th>Value</th><th></th></tr></thead>';
+  const box = SJX && SJX.list ? '' : sjXmlBox(), d = F.sj, st = stockMap(d.id), head = '<thead><tr><th>Stock item *</th><th>In stock</th><th>Quantity *</th><th>Rate</th><th>Value</th><th></th></tr></thead>';
   const tbl = (m, L, title, help) => `<h3 style="margin:14px 0 4px">${title}</h3><p class="mut" style="margin:0 0 6px;font-size:12px">${help}</p>
     <div class="tw"><table class="mtab">${head}<tbody>${sjRows(m, L, st)}</tbody><tfoot><tr><td colspan="2" class="r"><b>Total</b></td><td><b>${qtyF(sjQty(L))}</b></td><td></td><td class="num" id="${m}_tot"><b>${inr(sjVal(L))}</b></td><td></td></tr></tfoot></table></div>
     <button class="btn" style="margin-top:6px" data-act="matAddL" data-m="${m}">+ Add item</button>`;
@@ -2405,8 +2405,8 @@ function sjFormHTML(){
     ${tbl('sjo', d.out, 'Source (Consumption)', 'Items taken out of stock.')}
     ${tbl('sj', d.lines, 'Destination (Production)', 'Items added to stock.')}
     <div class="nibox" style="margin-top:12px" id="sj_diff">${sjDiffHTML(d)}</div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn" data-act="sjSample">Download sample format</button><label class="btn" style="cursor:pointer">Import Excel<input type="file" id="sjxls" accept=".xlsx,.xls,.csv" hidden></label><label class="btn" style="cursor:pointer">📄 Import Tally XML<input type="file" id="sjxml" accept=".xml,text/xml,application/xml" hidden></label></div>
-    ${sjXmlBox()}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn" data-act="sjSample">Download sample format</button><label class="btn" style="cursor:pointer">Import Excel<input type="file" id="sjxls" accept=".xlsx,.xls,.csv" hidden></label></div>
+    ${box}
     <div class="err" id="sj_err"></div><div class="acts" style="justify-content:flex-start"><button class="btn pri" data-act="sjSave">${d.id ? 'Save changes' : 'Save Stock Journal'}</button><button class="btn" data-act="sjCancel">Cancel</button></div>
     <p class="mut" style="margin:6px 0 0">Saving takes the Source quantities out of the closing stock and adds the Destination quantities.</p></div>`;
 }
@@ -2417,8 +2417,8 @@ function viewSJ(mode){
     F.sjo = {id:F.sj.id, lines:F.sj.out};   // the Source table edits F.sj.out through the common line inputs
     return `<div class="head"><div><h1>${F.sj.id ? 'Edit' : 'Create'} Stock Journal</h1><p class="sub">Move stock from Source items to Destination items</p></div><button class="btn" data-act="go" data-k="mat_sj">Stock Journal Register</button></div>${sjFormHTML()}`;
   }
-  return regHTML('sj', 'Stock Journal Register', `${D.mat_sj.size} stock journal${D.mat_sj.size === 1 ? '' : 's'}`, '<button class="btn pri" data-act="go" data-k="sj_new">+ Create Stock Journal</button>',
-    {extra:[{h:'Tally no', v:d => esc(d.tallyNo || '')}, {h:'Source → Destination', v:d => `<span class="mut" style="font-size:12px">${(d.out || []).length} → ${(d.lines || []).length} items · ${qtyF(sjQty(d.out))} → ${qtyF(sjQty(d.lines))} qty</span>`}]});
+  return regHTML('sj', 'Stock Journal Register', `${D.mat_sj.size} stock journal${D.mat_sj.size === 1 ? '' : 's'}`, '<button class="btn pri" data-act="go" data-k="sj_new">+ Create Stock Journal</button><label class="btn" style="cursor:pointer">📄 Import Tally XML<input type="file" id="sjxml" accept=".xml,text/xml,application/xml" hidden></label>',
+    {tabs:sjXmlBox(), extra:[{h:'Tally no', v:d => esc(d.tallyNo || '')}, {h:'Source → Destination', v:d => `<span class="mut" style="font-size:12px">${(d.out || []).length} → ${(d.lines || []).length} items · ${qtyF(sjQty(d.out))} → ${qtyF(sjQty(d.lines))} qty</span>`}]});
 }
 // Tally XML → stock journal vouchers {no, date, remarks, guid, out:[{name, qty, rate, value}], lines:[...]}
 const xmlUn = s => String(s || '').replace(/&#4;/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (a, n) => String.fromCharCode(+n)).replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
@@ -2436,8 +2436,15 @@ function sjParse(text){
   return out;
 }
 let SJX = null;   // {file, list, msg, bad}
+const sjDup = x => [...D.mat_sj.values()].find(s => (x.guid && s.guid === x.guid) || (x.no && String(s.tallyNo || '') === x.no && s.date === x.date));
+const sjMiss = x => [...x.out, ...x.lines].filter(l => !sjItemOf(l.name)).length;
 function sjXmlBox(){
-  if (!SJX) return ''; if (!SJX.list) return `<p role="status" style="margin:10px 0 0;font-weight:700;color:${SJX.bad ? '#b42318' : '#0c7d70'}">${esc(SJX.msg || '')}</p>`;
+  if (!SJX) return ''; if (SJX.list){ const ready = SJX.list.filter(x => !sjDup(x) && !sjMiss(x)).length;
+    return `<div class="nibox" style="margin:0 0 10px"><p style="margin:0 0 6px"><b>${esc(SJX.file)}</b>: ${SJX.list.length} stock journal voucher${SJX.list.length === 1 ? '' : 's'}${SJX.msg ? ' · ' + esc(SJX.msg) : ''}</p>
+    <div class="tw" style="max-height:300px;overflow:auto"><table><thead><tr><th>Tally no</th><th>Date</th><th class="r">Source</th><th class="r">Destination</th><th>Status</th></tr></thead><tbody>${SJX.list.map((x, i) => { const dup = sjDup(x), miss = sjMiss(x);
+      return `<tr><td class="mono">${esc(x.no)}</td><td>${esc(fmtD(x.date))}</td><td class="r num">${x.out.length} items · ${inr(sjVal(x.out))}</td><td class="r num">${x.lines.length} items · ${inr(sjVal(x.lines))}</td><td>${dup ? `<span class="mut">Already saved as ${esc(dup.no)}</span>` : miss ? `<span style="color:#b42318">${miss} item${miss === 1 ? '' : 's'} not in the Stock List</span> <button class="btn sm" data-act="sjXmlLoad" data-i="${i}">Open and pick</button>` : `<span style="color:#067647">Ready</span> <button class="btn sm" data-act="sjXmlLoad" data-i="${i}">Open</button>`}</td></tr>`; }).join('')}</tbody></table></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${ready ? `<button class="btn pri" data-act="sjXmlSaveAll" ${SJX.busy ? 'disabled' : ''}>${SJX.busy ? 'Saving…' : `Save ${ready} ready voucher${ready === 1 ? '' : 's'}`}</button>` : ''}<button class="btn" data-act="sjXmlClr">Close</button></div></div>`; }
+  if (!SJX.list) return `<p role="status" style="margin:10px 0 0;font-weight:700;color:${SJX.bad ? '#b42318' : '#0c7d70'}">${esc(SJX.msg || '')}</p>`;
   return `<div class="nibox" style="margin-top:10px"><p style="margin:0 0 6px"><b>${esc(SJX.file)}</b>: ${SJX.list.length} stock journal voucher${SJX.list.length === 1 ? '' : 's'}. Pick one to load into this form.</p>
     <div class="tw" style="max-height:260px;overflow:auto"><table><thead><tr><th>Tally no</th><th>Date</th><th class="r">Source</th><th class="r">Destination</th><th></th></tr></thead><tbody>${SJX.list.map((x, i) => { const dup = [...D.mat_sj.values()].find(s => (x.guid && s.guid === x.guid) || (x.no && String(s.tallyNo || '') === x.no && s.date === x.date));
       return `<tr><td class="mono">${esc(x.no)}</td><td>${esc(fmtD(x.date))}</td><td class="r num">${x.out.length} items · ${inr(sjVal(x.out))}</td><td class="r num">${x.lines.length} items · ${inr(sjVal(x.lines))}</td><td>${dup ? `<span class="mut">Already saved as ${esc(dup.no)}</span>` : `<button class="btn sm pri" data-act="sjXmlLoad" data-i="${i}">Load</button>`}</td></tr>`; }).join('')}</tbody></table></div>
@@ -2499,7 +2506,12 @@ const SJACT = {
   sjXmlLoad:t => { const x = SJX && SJX.list[+t.dataset.i]; if (!x) return; const mk = l => ({item:sjItemOf(l.name), tname:l.name, qty:l.qty, rate:l.rate, value:l.value});
     F.sj = {...sjBlank(), date:x.date, tallyNo:x.no, remarks:x.remarks, guid:x.guid, out:x.out.map(mk), lines:x.lines.map(mk)};
     const miss = [...F.sj.out, ...F.sj.lines].filter(l => !l.item).length;
-    SJX = {msg:`Loaded Tally voucher ${x.no}.${miss ? ` ${miss} item${miss === 1 ? '' : 's'} not found in the Stock List – pick them (shown in red); they are remembered for next time.` : ' All items found. Check and press Save Stock Journal.'}`, bad:!!miss}; forceRender = true; render(); },
+    SJX = {form:1, msg:`Loaded Tally voucher ${x.no}.${miss ? ` ${miss} item${miss === 1 ? '' : 's'} not found in the Stock List – pick them (shown in red); they are remembered for next time.` : ' All items found. Check and press Save Stock Journal.'}`, bad:!!miss}; F.justSaved = ''; ACT.nav({dataset:{k:'sj_new'}}); },
+  sjXmlSaveAll:async () => { if (!SJX || !SJX.list || SJX.busy) return; const L = SJX.list.filter(x => !sjDup(x) && !sjMiss(x)).sort((a, b) => String(a.date).localeCompare(String(b.date))); SJX.busy = true; forceRender = true; render(); let n = 0;
+    try { for (const x of L){ const mk = l => ({item:sjItemOf(l.name), qty:r2(l.qty), rate:r2(l.rate), value:r2(l.value)}), id = uid('sj');
+        await Store.set('mat_sj', id, {id, co:'E', godown:'ECS', no:vno('mat_sj', 'SJ', 'no', x.date, 'E'), date:x.date, tallyNo:x.no, remarks:x.remarks, guid:x.guid, out:x.out.map(mk), lines:x.lines.map(mk), by:S.me, at:nowISO()}); n++; }
+      await logAct('Inventory', `Stock Journal XML import: ${n} saved from ${SJX.file}`); SJX.msg = `Saved ${n} voucher${n === 1 ? '' : 's'}.`; } catch(e){ SJX.msg = `Saved ${n}; stopped: ${e.message || e}`; }
+    SJX.busy = false; forceRender = true; render(); },
   sjEdit:t => { const d = D.mat_sj.get(t.dataset.id); if (!d) return; F.sj = JSON.parse(JSON.stringify(d)); F.sj.out = F.sj.out || []; SJX = null; F.justSaved = ''; ACT.nav({dataset:{k:'sj_new'}}); },
   sjDel:async t => { if (!isAdm()) return; const d = D.mat_sj.get(t.dataset.id); if (!d || !confirm(`Delete ${d.no}? Stock changes back.`)) return; await Store.del('mat_sj', d.id); await logAct('Inventory', 'Stock Journal deleted: ' + d.no); forceRender = true; render(); },
   sjExport:async () => { const X = await loadXlsx(), rows = [];
