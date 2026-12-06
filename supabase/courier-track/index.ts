@@ -40,9 +40,12 @@ async function courierCode(no: string, name: string, known: string) {
   const d = await tm('/couriers/detect', { method: 'POST', body: JSON.stringify({ tracking_number: no }) });
   const list: string[] = Array.isArray(d.data) ? d.data.map((c: any) => c.courier_code).filter(Boolean) : [];
   if (hint && list.includes(hint)) return hint;
-  const w = String(name || '').toLowerCase().replace(/courier[s]?|express|logistics|pvt|ltd|\./g, ' ').trim().split(/\s+/).filter((x) => x.length > 1);
+  const w = String(name || '').toLowerCase().replace(/courier[s]?|express|logistics|pvt|ltd|\./g, ' ').trim().split(/\s+/)
+    .filter((x) => x.length > 2 && !/^(speed|parcel|parcels|service|services|cargo|transport|transports|carriers?|movers|packers|india|global|roadways|lines|agency|the|and)$/.test(x));
   const byName = list.find((c) => w.some((x) => c.includes(x)));
-  return byName || hint || list[0] || '';
+  // never guess: a number like 31072 also exists at DHL etc. (06-12-2026: a local transporter's LR got a DHL sea shipment from April).
+  // Track only when the courier name points to a courier TrackingMore knows.
+  return byName || hint || '';
 }
 const TXT: Record<string, string> = { pending: 'Waiting for the courier update', notfound: 'Not found yet at the courier', inforeceived: 'Booked with the courier', transit: 'In transit', pickup: 'Out for delivery', delivered: 'Delivered (courier)', undelivered: 'Delivery attempt failed', exception: 'Problem with the shipment', expired: 'Tracking expired' };
 function shape(t: any, code: string) {
@@ -85,6 +88,12 @@ async function trackDoc(id: string, force: boolean) {
   const r: any = await trackOne(no, String(d.cName || ''), sameNo ? String(d.trk.code || '') : '');
   const cur = (await getDoc('dlv', id)) || d;
   if (r.err) { await admin.from('docs').update({ data: { ...cur, trk: { ...(sameNo ? cur.trk : {}), no, err: r.err, at: nowISO() } } }).eq('col', 'dlv').eq('id', id); return { id, err: r.err }; }
+  // the newest scan must not be older than this dispatch (7 days margin): otherwise it is somebody else's shipment with the same number
+  const sent = String(d.dock?.date || d.date || '').slice(0, 10), newest = (r.trk.ev || []).map((e: any) => Date.parse(e.at)).filter((x: number) => x > 0).sort((a: number, b: number) => b - a)[0];
+  if (sent && newest && newest < Date.parse(sent) - 7 * 864e5) {
+    const err = `This number belongs to another shipment (${r.trk.code}, last scan ${String(r.trk.time || '').slice(0, 10)}, before this dispatch). Not tracked.`;
+    await admin.from('docs').update({ data: { ...cur, trk: { no, err, at: nowISO() } } }).eq('col', 'dlv').eq('id', id); return { id, err };
+  }
   const trk = { ...r.trk, no };
   const nd: any = { ...cur, trk };
   const want = appSt(trk.st);
