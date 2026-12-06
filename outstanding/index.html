@@ -840,7 +840,25 @@ const gmailLink = th => th.gmThread ? 'https://mail.google.com/mail/u/?authuser=
 let MAILCHK = 0;
 function mailAutoCheck(force){ if (!SB || (!force && Date.now() - MAILCHK < 5 * 60000)) return Promise.resolve(); MAILCHK = Date.now(); return mailCall({action:'check'}); }
 const atIST = iso => new Date(new Date(iso || Date.now()).getTime() + 330 * 60000).toISOString().slice(0, 10);
+// Santhosh, 06-12-2026: the server reads each customer reply (AI) – shows what they said, and a Reply box when they asked us something
+const RES_TXT = {done:'Purpose completed', pay_date:'Gave a payment date', question:'Asked us a question', other:'No confirmation yet – mails go on'};
+function lastReplyHTML(th){
+  const r = th.lastReply; if (!r) return '';
+  const add = (r.added || []).length ? `<br>Added to CC from their reply: <b>${(r.added || []).map(esc).join(', ')}</b>` : '';
+  return `<div class="note" style="margin:0 0 10px;background:#f4f6f9;border:1px solid #d5dbe5;color:#1d2433">Last customer reply <b>${atTxt(r.at)}</b> from ${esc(r.from || '')}: <i>“${esc(r.summary || '')}”</i> → <b>${esc(RES_TXT[r.result] || r.result)}</b>${r.payDate ? ' · payment date <b>' + fmtD(r.payDate) + '</b>' : ''}${add}</div>`;
+}
+function askHTML(th){
+  if (!th.askAt) return '';
+  return `<div class="note" style="margin:0 0 10px;background:#fff4e5;border:1px solid #e09a3a;color:#7a3e00"><b>❓ Customer asked us:</b> “${esc(th.askText || '')}” <span class="mut">(${esc(th.askFrom || '')}, ${atTxt(th.askAt)})</span><br>Automatic mails are <b>paused</b> for this thread until we reply. <a class="btn sm" target="_blank" rel="noopener" href="${gmailLink(th)}">Read it in Gmail</a></div>
+    <div class="card" style="margin:0 0 12px"><h2 style="margin:0 0 6px">Reply to the customer</h2><p class="mut" style="margin:0 0 8px">Goes in the same mail thread to the same To / CC. After it is sent the automatic mails start again.</p>
+    <textarea id="mansw" rows="5" style="width:100%" placeholder="Dear Sir/Madam,&#10;&#10;Please find the event date …">${esc(F.mansw || '')}</textarea>
+    <div style="margin:8px 0 0"><label class="btn" for="mansf" style="cursor:pointer">📎 Attach file</label><input id="mansf" type="file" multiple accept=".pdf,image/*,.xlsx,.xls,.doc,.docx" style="position:absolute;opacity:0;width:1px;height:1px"> <span class="mut">${(F.mansFiles || []).map(f => esc(f.name)).join(', ') || 'optional'}</span></div>
+    <div class="err" id="manserr"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn pri" data-act="mailAnswer">Send reply</button><button class="btn" data-act="mailAskSkip">No reply needed – continue mails</button></div></div>`;
+}
 function replyNote(th){
+  return askHTML(th) + lastReplyHTML(th) + replyNote0(th);
+}
+function replyNote0(th){
   if (!th.repliedAt && th.ackAt) return `<div class="note" style="margin:0 0 10px;background:#e7f6ec;border:1px solid #25a244;color:#0b5d22"><b>✔ Invoice acknowledged</b> by the customer on <b>${atTxt(th.ackAt)}</b>${th.ackFrom ? ' from ' + esc(th.ackFrom) : ''}. Acknowledgement mails stopped; payment follow-ups and reminders go as usual. <a class="btn sm" target="_blank" rel="noopener" href="${gmailLink(th)}" style="margin-left:6px">Read the reply in Gmail</a></div>`;
   if (!th.repliedAt) return '';
   return `<div class="note" style="margin:0 0 10px;background:#e7f6ec;border:1px solid #25a244;color:#0b5d22"><b>✉ Customer replied</b> on <b>${atTxt(th.repliedAt)}</b> from ${esc(th.replyFrom || '')}. Automatic mails are stopped for this thread. <a class="btn sm" target="_blank" rel="noopener" href="${gmailLink(th)}" style="margin-left:6px">Read the reply in Gmail</a></div>`;
@@ -867,7 +885,8 @@ function autoCard(th, rows){
   if (!rows.length) st = 'All invoices of this thread are Paid — no more automatic mails.';
   else if (!on) st = 'Automatic mails are switched OFF for all customers (Send Payment Mail page).';
   else if (paused) st = 'Automatic mails are <b>paused for this customer</b>.';
-  else if (th.repliedAt) st = 'Stopped because the customer replied.';
+  else if (th.askAt) st = 'Paused: the customer asked us a question. Reply above and the mails start again.';
+  else if (th.repliedAt) st = 'Stopped: the customer ' + (th.payDate ? 'gave the payment date ' + fmtD(th.payDate) : 'confirmed') + '.';
   else if (!over && nextKind(th, rows, TODAY).kind === 'ack'){ const gp = (!th.ackCount && th.type === 'inv') ? 2 : 1; let nd = Math.max(TDN, dnK(atIST(th.lastAt)) + gp); if (new Date(Date.UTC(1970, 0, 1 + nd)).getUTCDay() === 0) nd++; const nx = new Date(Date.UTC(1970, 0, 1 + nd)).toISOString().slice(0, 10); st = `Waiting for the customer to acknowledge the invoice. Next automatic mail: <b>Invoice acknowledgement – ${ackLabel(nextKind(th, rows, TODAY).remN)}</b> on <b>${fmtD(nx)}</b> at <b>${tm12(time)}</b> (then every day, not on Sunday).`; }
   else if (over) st = `Next automatic mail: <b>Reminder ${nextKind(th, rows, TODAY).remN}</b> at <b>${tm12(time)}</b>, Monday to Saturday (no mails on Sunday).`;
   else if (dmin != null && dmin <= 7) st = `Next automatic mail: <b>Follow-up</b> (due in ${dmin} day${dmin === 1 ? '' : 's'}) at <b>${tm12(time)}</b>, Monday to Saturday (no mails on Sunday).`;
@@ -875,7 +894,7 @@ function autoCard(th, rows){
   const err = th.autoErr ? `<br><span style="color:#b42318">Last automatic mail failed: ${esc(th.autoErr)}</span>` : '';
   return `<div class="card" style="margin-top:12px"><h2 style="margin:0 0 8px">Automatic mails</h2><div class="note info" style="margin:0 0 10px">${st}${err}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${paused ? `<button class="btn pri" data-act="custPause" data-k="${esc(th.party)}" data-on="0">Resume automatic mails for this customer</button>` : `<button class="btn" data-act="custPause" data-k="${esc(th.party)}" data-on="1">Pause automatic mails for this customer</button>`}${th.repliedAt ? '<button class="btn" data-act="mailResume">Customer replied but not paid – continue automatic mails</button>' : ''}</div>
-    <p class="mut" style="margin:6px 0 0">One mail a day, in this same thread, to the same To / CC, with the invoices of this thread that are still not Paid. It stops when the customer replies or the invoices are Paid.</p></div>`;
+    <p class="mut" style="margin:6px 0 0">One mail a day, in this same thread, to the same To / CC, with the invoices of this thread that are still not Paid. Each customer reply is read: the mails stop only when it completes what we asked (invoice accounted, or a payment date), pause when they ask us something, and go on when they only forward it inside their team (their colleagues are added to CC). They also stop when the invoices are Paid.</p></div>`;
 }
 const DN0 = s => dn(s);
 function autoGlobalHTML(){
@@ -905,7 +924,7 @@ function mailThreadsHTML(){
   setTimeout(autoCloseThreads, 500);
   const ts = [...D.mailthread.values()].filter(t => !threadAllPaid(t)).sort((a, b) => (!!b.repliedAt - !!a.repliedAt) || ((b.lastAt || '') < (a.lastAt || '') ? -1 : 1));
   if (!ts.length) return '<div class="card"><p class="mut" style="margin:0">No payment mails sent yet. Pick a customer to start.</p></div>';
-  return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px"><h2 style="margin:0">Open mail threads</h2><button class="btn sm" data-act="mailCheck">Check customer replies now</button></div><div class="tw"><table><thead><tr><th>Customer</th><th>Invoices</th><th>Status</th><th class="r">Mails sent</th><th>Last sent</th><th>By</th><th></th></tr></thead><tbody>${ts.map(t => `<tr><td class="wrap">${esc(t.party)}${t.contactName && t.contactName !== 'Main contact' ? `<div class="mut">→ ${esc(t.contactName)}</div>` : ''}</td><td class="mono" style="white-space:normal;max-width:260px">${esc((t.invs || []).join(', '))}</td><td>${t.repliedAt ? '<span class="pill" style="background:#e7f6ec;color:#0b5d22">✉ Customer replied</span>' : contactOf(t.party).autoPaused ? '<span class="pill" style="background:#fff7e0;color:#6b4e00">Paused</span>' : '<span class="pill" style="background:#e8f0fe;color:#1a4fb5">Auto</span>'}</td><td class="r num">${t.count}</td><td>${fmtD((t.lastAt || '').slice(0, 10))} ${t.lastAt ? new Date(t.lastAt).toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit', hour12:true}) : ''}</td><td>${esc((t.log || []).slice(-1)[0]?.byName || '')}</td><td><button class="btn sm" data-act="mailOpen" data-k="${esc(t.party)}" data-t="${esc(t.id)}">Open</button></td></tr>`).join('')}</tbody></table></div></div>`;
+  return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px"><h2 style="margin:0">Open mail threads</h2><button class="btn sm" data-act="mailCheck">Check customer replies now</button></div><div class="tw"><table><thead><tr><th>Customer</th><th>Invoices</th><th>Status</th><th class="r">Mails sent</th><th>Last sent</th><th>By</th><th></th></tr></thead><tbody>${ts.map(t => `<tr><td class="wrap">${esc(t.party)}${t.contactName && t.contactName !== 'Main contact' ? `<div class="mut">→ ${esc(t.contactName)}</div>` : ''}</td><td class="mono" style="white-space:normal;max-width:260px">${esc((t.invs || []).join(', '))}</td><td>${t.askAt ? '<span class="pill" style="background:#fff4e5;color:#7a3e00">❓ Customer asked – reply</span>' : t.repliedAt ? '<span class="pill" style="background:#e7f6ec;color:#0b5d22">✉ Customer confirmed</span>' : contactOf(t.party).autoPaused ? '<span class="pill" style="background:#fff7e0;color:#6b4e00">Paused</span>' : '<span class="pill" style="background:#e8f0fe;color:#1a4fb5">Auto</span>'}</td><td class="r num">${t.count}</td><td>${fmtD((t.lastAt || '').slice(0, 10))} ${t.lastAt ? new Date(t.lastAt).toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit', hour12:true}) : ''}</td><td>${esc((t.log || []).slice(-1)[0]?.byName || '')}</td><td><button class="btn sm" data-act="mailOpen" data-k="${esc(t.party)}" data-t="${esc(t.id)}">Open</button></td></tr>`).join('')}</tbody></table></div></div>`;
 }
 function viewContacts(){
   const parties = custParties(); [...D.contacts.values()].forEach(c => { if (c.party && !parties.includes(c.party)) parties.push(c.party); });
@@ -5007,6 +5026,7 @@ const DLVACT = {
     if (d.by && d.by !== S.me) Store.set('chats', uid('c'), {from:S.me, to:d.by, text:`✅ ${d.no} (${d.party}) is delivered and completed.`, at:nowISO()}).catch(() => {});
     toastOk(`${d.no} moved to Delivered.`); if (F.dlvI === d.id){ F.dlvI = null; F.dlvX = null; } forceRender = true; render(); },
 };
+document.addEventListener('input', ev => { if (ev.target.id === 'mansw') F.mansw = ev.target.value; });
 document.addEventListener('input', ev => { const t = ev.target;
   if (t.dataset && t.dataset.dl != null && F.dlv){ if (t.type === 'checkbox') return; F.dlv[t.dataset.dl] = t.value; return; }
   if (t.dataset && t.dataset.dll != null && F.dlv){ const l = F.dlv.lines[+t.dataset.dll]; if (l) l[t.dataset.k] = t.value; const sm = document.getElementById('dlv_sum'); if (sm) sm.innerHTML = dlvSumHTML(F.dlv); return; }
@@ -5758,6 +5778,13 @@ const ACT = {
   autoGlobal:async t => { const on = t.dataset.on === '1', time = val('agtime') || '10:00';
     if (!on && !confirm('Switch OFF automatic mails for all customers?')) return;
     await Store.set('meta', 'mailauto', {on, time, by:S.me, at:nowISO()}); await logAct('Payment mail automatic', on ? 'ON for all customers at ' + tm12(time) : 'OFF for all customers'); toastOk(on ? 'Automatic mails ON at ' + tm12(time) + ' daily' : 'Automatic mails OFF'); forceRender = true; render(); },
+  mailAnswer:async t => { const id = F.mthread, th = threadOf(id), txt = (val('mansw') || '').trim(), err = $('#manserr'); if (!th) return; if (!txt){ err.textContent = 'Write the reply first.'; return; }
+    t.disabled = true; t.textContent = 'Sending…';
+    const r = await mailCall({action:'answer', party:th.party, threadId:id, n:th.count || 0, text:txt, files:(F.mansFiles || []).map(f => ({filename:f.name, content:f.b64, contentType:f.type}))});
+    if (r.error){ err.textContent = r.error; t.disabled = false; t.textContent = 'Send reply'; return; }
+    await logAct('Payment mail', `${th.party} · reply to the customer's question sent`); F.mansw = ''; F.mansFiles = []; toastOk('Reply sent. Automatic mails start again.'); forceRender = true; render(); },
+  mailAskSkip:async () => { const id = F.mthread, th = threadOf(id); if (!th || !confirm('Continue the automatic mails without replying to the customer?')) return;
+    const r = await mailCall({action:'askSkip', party:th.party, threadId:id}); if (r.error){ toast(r.error); return; } await logAct('Payment mail automatic', th.party + ' · question marked as no reply needed'); forceRender = true; render(); },
   mailResume:async () => { const id = F.mthread, th = threadOf(id); if (!th || !confirm('Continue automatic mails in this thread even though the customer replied?')) return;
     const r = await mailCall({action:'resume', party:th.party, threadId:id}); if (r.error){ toast(r.error); return; } await logAct('Payment mail automatic', th.party + ' · continued after customer reply'); toastOk('Automatic mails will continue'); forceRender = true; render(); },
   mailBack:() => { F.matt = []; F.mperson = null; F.mparty = ''; F.mpq = ''; F.msel = null; F.mthread = ''; F.mto = F.mcc = undefined; forceRender = true; render(); },
@@ -6247,6 +6274,7 @@ document.addEventListener('input', ev => { const t = ev.target; if (t.classList 
 document.addEventListener('input', ev => { const t = ev.target; if (t.id === 'mto') F.mto = t.value; else if (t.id === 'mcc') F.mcc = t.value; });
 document.addEventListener('change', ev => { const t = ev.target;
   if (t.id === 'mparty'){ const v = t.value.trim(); const hit = custParties().find(x => x.toLowerCase() === v.toLowerCase()); F.matt = []; F.mperson = null; F.mparty = hit || ''; F.mpq = hit ? '' : v; F.msel = null; F.mthread = ''; F.mto = F.mcc = undefined; if (v && !hit) toast('Customer not found. Pick a name from the list.'); setTimeout(() => { forceRender = true; render(); }, 0); return; }
+  if (t.id === 'mansf'){ const files = [...t.files]; Promise.all(files.map(f => new Promise(res => { const r = new FileReader(); r.onload = () => res({name:f.name, size:f.size, type:f.type || 'application/pdf', b64:String(r.result).split(',')[1] || ''}); r.onerror = () => res(null); r.readAsDataURL(f); }))).then(x => { F.mansFiles = [...(F.mansFiles || []), ...x.filter(Boolean)].slice(0, 5); forceRender = true; render(); }); t.value = ''; return; }
   if (t.id === 'matt'){ const files = [...t.files]; Promise.all(files.map(f => new Promise(res => { const r = new FileReader(); r.onload = () => res({name:f.name, size:f.size, type:f.type || 'application/pdf', b64:String(r.result).split(',')[1] || ''}); r.onerror = () => res(null); r.readAsDataURL(f); })))
       .then(list => { F.matt = [...(F.matt || []), ...list.filter(Boolean)]; forceRender = true; render(); }); return; }
   if (t.id === 'it_cat' && t.tagName === 'SELECT'){ F.invCat = t.value; const keep = {}; ['it_name','it_code','it_comp','it_brand','it_unit','it_hsn','it_gst'].forEach(i => keep[i] = val(i)); setTimeout(() => { forceRender = true; render(); Object.keys(keep).forEach(i => { const e = document.getElementById(i); if (e && keep[i]) e.value = keep[i]; }); }, 0); return; }

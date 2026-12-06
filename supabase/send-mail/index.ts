@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import nodemailer from 'npm:nodemailer@6.9.14';
 import { ImapFlow } from 'npm:imapflow@1.0.164';
+import { simpleParser } from 'npm:mailparser@3.7.1';
 
 // Payment mail service.
 // One thread = one customer (or one person of a customer) + the invoices of its first mail. Later mails go into the same Gmail thread (Reply All).
@@ -119,7 +120,60 @@ async function sendInThread(o: { t: any; id: string; party: string; to: string[]
   return nt;
 }
 
-/* ---------- reply check through Gmail IMAP ---------- */
+/* ---------- reply check through Gmail IMAP ----------
+   Santhosh, 06-12-2026: a reply stops the mails only when it completes what the mail asked for.
+   - Invoice / acknowledgement mails: the customer says the invoice is received / accounted / booked → acknowledged.
+   - Follow-up, outstanding, reminder: the customer gives a payment date ("15th", "next week") or says it is paid → stopped.
+   - The customer asks us something (event date, PO copy, revised invoice …) → mails paused, Admin + Sub Admins notified;
+     they answer from the app (or Gmail) and the mails start again.
+   - Forwarded inside their team / "will check" / anything else → mails go on. A new mail ID of the customer's own domain
+     in their reply (To / CC / From) is added to the CC of the next mails.
+   Every new customer message is read once (lastSeen) by Gemini; its short summary is kept on the thread (lastReply). */
+const OUR = /@(expertcorporatesolutions\.com|expertone\.org|branditude\.in)$/i;
+const FREE = /@(gmail|yahoo|outlook|hotmail|rediffmail|live|icloud)\./i;
+const GKEY = Deno.env.get('GEMINI_API_KEY') || '';
+const GMODELS = (Deno.env.get('GEMINI_MODEL') || 'gemini-3.5-flash-lite,gemini-3.6-flash,gemini-3.8-flash').split(',').map((x) => x.trim()).filter(Boolean);
+// only the new text of a reply: cut the quoted earlier mail
+const fresh = (txt: string) => {
+  const L = String(txt || '').replace(/\r/g, '').split('\n'), out: string[] = [];
+  for (const l of L) {
+    if (/^\s*>/.test(l)) continue;
+    if (/^\s*On .{5,200}wrote:\s*$/i.test(l) || /^\s*-{2,}\s*Original Message/i.test(l) || /^\s*From:\s.*@/i.test(l) || /^\s*_{10,}\s*$/.test(l)) break;
+    out.push(l);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 4000);
+};
+async function classify(purpose: 'ack' | 'pay', text: string, subject: string, today: string) {
+  if (!GKEY) return { result: 'other', payDate: '', summary: 'Reply not read (GEMINI_API_KEY missing)', err: true };
+  const ask = purpose === 'ack'
+    ? 'We (Expert Corporate Solutions, accounts team) mailed our customer an invoice and asked them to confirm the invoice is received and accounted (booked) in their books.'
+    : 'We (Expert Corporate Solutions, accounts team) mailed our customer about an invoice payment that is due or overdue and asked for the payment date.';
+  const prompt = `${ask}\nToday is ${today}. Below is the new text of the customer's reply (earlier mails removed). Subject: ${subject}\n---\n${text}\n---\n` +
+    `Classify the reply:\n- "done": ${purpose === 'ack' ? 'they clearly say the invoice is received AND accounted / booked / processed / entered in their system (or they already paid)' : 'they clearly say the payment is done / released / processed (UTR etc.)'}.\n` +
+    `- "pay_date": they commit to a payment date or period (e.g. "15th", "next week", "by month end", "this Friday"). Put that date as YYYY-MM-DD in payDate (for a period, its last day).\n` +
+    `- "question": they ask US for something or something is missing from our side (event date, PO copy, revised invoice, delivery proof, GST details, a correction …).\n` +
+    `- "other": anything else (forwarded to a colleague, "will check", "noted", out-of-office, thanks, unclear).\n` +
+    `summary: one short English line (max 15 words) of what they said.`;
+  const schema = { type: 'OBJECT', properties: { result: { type: 'STRING', enum: ['done', 'pay_date', 'question', 'other'] }, payDate: { type: 'STRING' }, summary: { type: 'STRING' } }, required: ['result', 'summary'] };
+  for (const m of GMODELS) {
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${GKEY}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema } }), signal: AbortSignal.timeout(25000) });
+      if (!r.ok) continue;
+      const j = await r.json(); const x = JSON.parse(j?.candidates?.[0]?.content?.parts?.[0]?.text || '{}');
+      if (x.result) return { result: String(x.result), payDate: /^\d{4}-\d\d-\d\d$/.test(x.payDate || '') ? x.payDate : '', summary: String(x.summary || '').slice(0, 160) };
+    } catch (_) { /* next model */ }
+  }
+  return { result: 'other', payDate: '', summary: 'Reply could not be read automatically – please check it', err: true };
+}
+async function notifyTeam(title: string, body: string) {
+  const { data } = await admin.from('docs').select('id,data').eq('col', 'users');
+  const ids = (data ?? []).filter((r: any) => r.data && r.data.active !== false && (r.data.role === 'Admin' || r.data.role === 'Sub Admin')).map((r: any) => r.id);
+  // two checks can run at the same moment (5-minute job + "Check replies now"): one notice per thread and title in 12 hours
+  const { data: ex } = await admin.from('portal_notes').select('id').eq('title', title).gte('created_at', new Date(Date.now() - 12 * 3600e3).toISOString()).limit(1);
+  if (ex && ex.length) return;
+  if (ids.length) await admin.from('portal_notes').insert({ sender: null, sender_name: 'Payment mails', kind: 'event', title, body, audience: 'users', target: ids, link: 'out:mail' });
+}
 async function checkReplies(list: { id: string; t: any }[]) {
   if (!list.length || !MAIL_PASS) return 0;
   const cl = new ImapFlow({ host: 'imap.gmail.com', port: 993, secure: true, auth: { user: MAIL_USER, pass: MAIL_PASS }, logger: false });
@@ -136,29 +190,51 @@ async function checkReplies(list: { id: string; t: any }[]) {
           const uids = await cl.search({ header: { 'message-id': t.refs[0] } }, { uid: true });
           if (uids && uids.length) { for await (const m of cl.fetch(uids.slice(-1), { threadId: true }, { uid: true })) thr = m.threadId; }
         }
-        const upd: any = { ...t, lastCheck: new Date().toISOString() };
+        let upd: any = { ...t, lastCheck: new Date().toISOString() };
         if (thr) {
           upd.gmThread = thr;
           const uids = await cl.search({ threadId: thr }, { uid: true });
-          let best: any = null;
+          const since = new Date(Math.max(Date.parse(t.lastSeen || 0) || 0, Date.parse(t.startedAt || 0) || 0, Date.parse(t.repliedAt || 0) || 0));
+          const msgs: any[] = [];
           if (uids && uids.length) {
-            for await (const m of cl.fetch(uids, { envelope: true, internalDate: true }, { uid: true })) {
+            for await (const m of cl.fetch(uids, { envelope: true, internalDate: true, source: true }, { uid: true })) {
               const fromA = (m.envelope?.from?.[0]?.address || '').toLowerCase();
               const at = new Date(m.internalDate || m.envelope?.date || 0);
-              if (!fromA || fromA === MAIL_USER.toLowerCase() || at < new Date(t.startedAt)) continue;
-              if (!best || at > best.at) best = { at, from: fromA, name: m.envelope?.from?.[0]?.name || '', subject: m.envelope?.subject || '' };
+              if (!fromA || fromA === MAIL_USER.toLowerCase() || !(at > since)) continue;
+              msgs.push({ at, from: fromA, name: m.envelope?.from?.[0]?.name || '', subject: m.envelope?.subject || '', src: m.source,
+                to: (m.envelope?.to || []).map((x: any) => String(x.address || '').toLowerCase()), cc: (m.envelope?.cc || []).map((x: any) => String(x.address || '').toLowerCase()) });
             }
           }
-          if (best && (!t.repliedAt || new Date(t.repliedAt) < best.at)) {
-            const who = best.name ? `${best.name} <${best.from}>` : best.from;
-            let ack = false;
-            if ((t.type === 'inv' || t.type === 'ack') && !t.ackAt) {
-              const rows = (await threadRows(t)).filter((e: any) => e.status !== 'Paid');
-              ack = !!rows.length && nextKind(t, rows, TODAY())?.kind === 'ack';
-            }
-            if (ack) { upd.ackAt = best.at.toISOString(); upd.ackFrom = who; upd.ackSubject = best.subject; upd.startedAt = new Date().toISOString(); }
-            else { upd.repliedAt = best.at.toISOString(); upd.replyFrom = who; upd.replySubject = best.subject; }
+          msgs.sort((a, b) => a.at - b.at);
+          for (const mm of msgs) {
+            upd.lastSeen = mm.at.toISOString();
+            const who = mm.name ? `${mm.name} <${mm.from}>` : mm.from;
+            // our own team answered in the thread (e.g. from Gmail): a pending question is answered
+            if (OUR.test(mm.from)) { if (upd.askAt) { upd.askAt = null; upd.askDoneAt = mm.at.toISOString(); upd.askDoneBy = who; } continue; }
+            // the customer's colleagues tagged in the reply → CC of the next mails (same domain only)
+            const known = new Set([...emails(upd.to), ...emails(upd.cc)].map((x) => x.toLowerCase()));
+            const doms = new Set([...emails(upd.to), mm.from].map((x) => x.split('@')[1]).filter((d) => d && !FREE.test('@' + d) && !OUR.test('@' + d)));
+            const add = [...new Set([mm.from, ...mm.to, ...mm.cc])].filter((x) => x && !known.has(x) && !OUR.test(x) && x !== MAIL_USER.toLowerCase() && doms.has(x.split('@')[1]));
+            if (add.length) { upd.cc = [...emails(upd.cc), ...add]; upd.ccAdded = [...(upd.ccAdded || []), ...add.map((x) => ({ x, at: mm.at.toISOString() }))]; }
+            let text = '';
+            try { const pm: any = await simpleParser(mm.src); text = fresh(pm.text || String(pm.html || '').replace(/<[^>]+>/g, ' ')); } catch (_) { text = ''; }
+            const rows = (upd.type === 'inv' || upd.type === 'ack') && !upd.ackAt ? (await threadRows(upd)).filter((e: any) => e.status !== 'Paid') : [];
+            const purpose: 'ack' | 'pay' = rows.length && nextKind(upd, rows, TODAY())?.kind === 'ack' ? 'ack' : 'pay';
+            const c = await classify(purpose, text || mm.subject, mm.subject, TODAY());
+            upd.lastReply = { at: mm.at.toISOString(), from: who, result: c.result, summary: c.summary, payDate: c.payDate, purpose, added: add };
             found++;
+            if (c.result === 'question') {
+              upd.askAt = mm.at.toISOString(); upd.askFrom = who; upd.askText = c.summary;
+              await notifyTeam(`Customer question: ${upd.party}`, `${who} asked: ${c.summary}. Automatic mails are paused for this thread until we reply (Send Payment Mail → open the thread → Reply).`);
+            } else if (purpose === 'ack' && (c.result === 'done' || c.result === 'pay_date')) {
+              upd.ackAt = mm.at.toISOString(); upd.ackFrom = who; upd.ackSubject = mm.subject; upd.ackText = c.summary; upd.startedAt = new Date().toISOString(); upd.askAt = null;
+              if (c.payDate) upd.payDate = c.payDate;
+            } else if (purpose === 'pay' && (c.result === 'done' || c.result === 'pay_date')) {
+              upd.repliedAt = mm.at.toISOString(); upd.replyFrom = who; upd.replySubject = mm.subject; upd.replyText = c.summary; upd.askAt = null;
+              if (c.payDate) upd.payDate = c.payDate;
+            } else if (c.err) {
+              await notifyTeam(`Check customer reply: ${upd.party}`, `${who} replied but the reply could not be read automatically. Automatic mails go on; please read it in Gmail.`);
+            }
           }
         }
         await putDoc('mailthread', id, upd);
@@ -178,7 +254,7 @@ async function runCron() {
   const sunday = ist.getUTCDay() === 0;
   const [h, m] = time.split(':').map(Number), sm = h * 60 + m, inWindow = on && !sunday && mins >= sm && mins - sm < 180;
   const nowMs = Date.now();
-  const due = inWindow ? ths.filter(({ t }) => !t.repliedAt && t.lastDay !== today) : [];
+  const due = inWindow ? ths.filter(({ t }) => !t.repliedAt && !t.askAt && t.lastDay !== today) : [];
   const stale = ths.filter(({ t }) => !t.repliedAt && (!t.lastCheck || nowMs - new Date(t.lastCheck).getTime() > 20 * 60000));
   const toCheck = [...new Map([...due, ...stale].map((x) => [x.id, x])).values()];
   let replied = 0, sent = 0; const errs: string[] = [], skipped: string[] = [];
@@ -186,7 +262,7 @@ async function runCron() {
   try { replied = await checkReplies(toCheck); } catch (e) { errs.push('reply check: ' + (e as Error).message); }
   for (const { id } of due) {
     const t = await getDoc('mailthread', id);
-    if (!t || t.repliedAt || t.lastDay === today) continue;
+    if (!t || t.repliedAt || t.askAt || t.lastDay === today) continue;
     const c = await getDoc('contacts', pkey(t.party));
     if (c?.autoPaused) { skipped.push(t.party + ' (paused)'); continue; }
     const rows = (await threadRows(t)).filter((e: any) => e.status !== 'Paid').sort((a: any, b: any) => (a.due || '') < (b.due || '') ? -1 : 1);
@@ -248,9 +324,26 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
 
+    // Admin / Sub Admin answers the customer's question from the app, in the same Gmail thread; the automatic mails start again
+    if (body.action === 'answer') {
+      if (!t) return json({ error: 'Thread not found' }, 404);
+      if (!MAIL_PASS) return json({ error: 'Mail is not set up' }, 400);
+      const txt = String(body.text ?? '').trim(); if (!txt) return json({ error: 'Write the reply first' }, 400);
+      if (Number(body.n ?? -1) !== Number(t.count || 0)) return json({ error: 'This mail thread changed (someone else just sent a mail). Refresh and try again.' }, 409);
+      const html = txt.split(/\n{2,}/).map((x) => `<p style="margin:0 0 12px">${esc(x).replace(/\n/g, '<br>')}</p>`).join('') + `<p style="margin:0">Best Regards,<br>Accounts Department<br>Expert Corporate Solutions</p>`;
+      const files = (Array.isArray(body.files) ? body.files : []).filter((f: any) => f && f.filename && f.content).slice(0, 5).map((f: any) => ({ filename: String(f.filename).slice(0, 150), content: String(f.content), contentType: f.contentType ? String(f.contentType) : undefined }));
+      const nt = await sendInThread({ t, id: threadId, party: t.party, to: emails(t.to), cc: emails(t.cc), html, n: t.count || 0, inv: [], ids: [], amount: 0, by: user.id, byName: me?.name ?? '', kind: 'answer', files });
+      await putDoc('mailthread', threadId, { ...nt, askAt: null, askDoneAt: new Date().toISOString(), askDoneBy: me?.name ?? '', lastDay: TODAY() });
+      return json({ ok: true, count: nt.count });
+    }
+    if (body.action === 'askSkip') {
+      if (!t) return json({ error: 'Thread not found' }, 404);
+      await putDoc('mailthread', threadId, { ...t, askAt: null, askDoneAt: new Date().toISOString(), askDoneBy: (me?.name ?? '') + ' (no reply needed)' });
+      return json({ ok: true });
+    }
     if (body.action === 'resume') {
       if (!t) return json({ error: 'Thread not found' }, 404);
-      await putDoc('mailthread', threadId, { ...t, repliedAt: null, replyFrom: null, replySubject: null, replyIgnoredAt: new Date().toISOString(), startedAt: new Date().toISOString(), autoErr: null });
+      await putDoc('mailthread', threadId, { ...t, repliedAt: null, replyFrom: null, replySubject: null, askAt: null, lastSeen: new Date().toISOString(), replyIgnoredAt: new Date().toISOString(), startedAt: new Date().toISOString(), autoErr: null });
       return json({ ok: true });
     }
 
