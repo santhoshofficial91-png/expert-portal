@@ -4676,7 +4676,11 @@ function dlvTrkLine(d){
   const t = d.trk && d.trk.no === trkNo(d) ? d.trk : null, busy = TRK_ASK[d.id] === 1;
   const btn = dlvCanDispatch() ? `<button class="btn sm" data-act="dlvTrk" data-id="${esc(d.id)}" title="Check the courier status now" aria-label="Check the courier status of ${esc(d.no)} now" style="min-height:26px;padding:2px 8px">${busy ? '…' : '🔄'}</button>` : '';
   if (!t) return `<div style="margin-top:4px;font-size:11px" class="mut">📦 ${busy ? 'Checking the courier…' : 'Courier status not checked yet'} ${btn}</div>`;
-  if (t.err && !t.st) return `<div style="margin-top:4px;font-size:11px;color:#b45309">📦 ${esc(t.err)} ${btn}</div>`;
+  if (t.err && !t.st){
+    // short, wrapped message in the list; the full reason stays in the tooltip and in Courier details
+    const e = String(t.err), sh = /local transporter|not recognised/i.test(e) ? 'Local transporter – no online tracking' : /another shipment/i.test(e) ? 'Number belongs to another shipment – not tracked' : e;
+    return `<div title="${esc(e)}" style="margin-top:4px;font-size:11px;color:#b45309;white-space:normal;max-width:220px;line-height:1.35;overflow-wrap:anywhere">📦 ${esc(sh)} ${btn}</div>`;
+  }
   const last = String(t.last || '').replace(/,\s*\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?$/, '');
   return `<div style="margin-top:4px;font-size:11px;line-height:1.35;max-width:190px"><span class="pill ${trkCls(t.st)}" style="font-size:11px">📦 ${esc(t.txt || t.st)}</span> ${btn}${last ? `<div>${esc(last.length > 70 ? last.slice(0, 68) + '…' : last)}</div>` : ''}<div class="mut">${esc(trkTime(t.time))}${t.st === 'delivered' && !dlvClosed(d) ? ' · press ✔ Completed' : ''}</div><button class="btn sm" data-act="dlvTrkV" data-id="${esc(d.id)}" style="min-height:24px;padding:1px 8px;margin-top:2px">Courier details</button></div>`;
 }
