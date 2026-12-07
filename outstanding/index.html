@@ -6755,7 +6755,7 @@ async function tripSave(b){
     try {
       const q = await Store.sb.from('pr_expenses').insert({requester_id:S.me, req_name:(me() || {}).name || '', req_date:TODAY, purpose:`Delivery charges – trip sheet ${no} (${rows.length} trip${rows.length === 1 ? '' : 's'})`, paid_to:doc.paidTo, amount:tot, requester_remark:`Trip sheet ${no}${doc.mob ? ' · ' + doc.mob : ''}`, priority:T.pri || 'Medium', enq:`${no}: ${enqs.join(', ')}`.slice(0, 300), debit_to:'Delivery Charges', department:'Delivery'}).select('n').single();
       if (q.error) throw q.error; ex = 'EX-' + String(q.data.n).padStart(3, '0');
-      await Store.sb.from('pr_expenses').update({id:ex, pr_status:'Request Sent'}).eq('n', q.data.n);
+      const u = await Store.sb.from('pr_expenses').update({pr_status:'Request Sent'}).eq('n', q.data.n); if (u.error) throw u.error;
       await Store.set('dtrip', id, {...doc, exp:ex});
     } catch(e){ toast('Trip sheet saved, but the expense request was not made: ' + (e.message || e) + '. Make it in Payment Request with the remark "Trip sheet ' + no + '".'); }
     await logAct('Delivery', `Trip sheet ${no}: ${rows.length} rows, ${inr(tot)}${ex ? ' – expense ' + ex : ''}`);
