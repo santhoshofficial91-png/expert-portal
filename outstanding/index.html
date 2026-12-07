@@ -1714,7 +1714,7 @@ function gmNameExec(nm, party){ if (!GM_NR || GM_NR.v !== DV) GM_NR = {v:DV, R:[
    Outward = delivery to the customer (own vehicle and driver, transport / running bus booking, courier); everything else is inward.
    An ENQ's expenses are shared over all sales lines of that ENQ by sale value (an expense with only the number, e.g. 8072, over 8072-A, 8072-B …). */
 let GM_EXP = null;
-const gmExpOut = e => { const t = [e.purpose, e.debit_to, e.paid_to, e.department].join(' ').toLowerCase(); if (/packing|carton|forwarding|pick ?up|inward|to (our )?(office|godown)/.test(t)) return false; return /courier|deliver|despatch|dispatch|transport|driver|vehicle|lorry|\bbus\b|logistic|porter|freight|parcel/.test(t); };
+const gmExpOut = e => { const d = String(e.debit_to || '').trim().toLowerCase(); if (d === 'delivery charges') return true; if (['staff welfare', 'to pay charges', 'administration expenses', 'printing and stationeries', 'branding charges', 'loading and unloading charges', 'wages', 'others'].includes(d)) return false; const t = [e.purpose, e.debit_to, e.paid_to, e.department].join(' ').toLowerCase(); if (/packing|carton|forwarding|pick ?up|inward|to (our )?(office|godown)/.test(t)) return false; return /courier|deliver|despatch|dispatch|transport|driver|vehicle|lorry|\bbus\b|logistic|porter|freight|parcel/.test(t); };
 function gmExpLoad(){
   if (GM_EXP || !Store.sb) return; GM_EXP = {L:[], ok:false};
   Store.sb.from('pr_expenses').select('enq,purpose,paid_to,debit_to,department,amount,status,returned,req_date').neq('enq', '').limit(10000).then(q => {
