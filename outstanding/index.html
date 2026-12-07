@@ -4884,9 +4884,9 @@ function dlvPrintHTML(d){
 function dlvListView(title, sub, list, empty){
   if (F.dlvI && D.dlv.get(F.dlvI)) return viewDlvOne(D.dlv.get(F.dlvI));
   dlvTrkAuto(list);
-  const q = (F.dlq || '').trim().toLowerCase(), L = list.filter(d => !q || [d.no, d.party, d.enq, d.soNo, uname(d.by), d.status, d.vehicle, d.docket].join(' ').toLowerCase().includes(q));
+  const q = (F.dlq || '').trim().toLowerCase(), L = list.filter(d => !q || [d.no, d.party, d.enq, d.soNo, uname(d.by), d.status, d.vehicle, d.docket, d.driver, d.driverMob, d.tName, d.cName, d.lr, d.mode, d.tripNo, d.inv && d.inv.invNo].join(' ').toLowerCase().includes(q));
   return `<div class="head"><div><h1>${title}</h1><p class="sub">${sub}</p></div><div class="mut">${L.length} request${L.length === 1 ? '' : 's'}</div></div>
-  <div class="bar sfb"><label class="sf"><span>Search</span><input id="dlq" data-f="dlq" type="search" placeholder="DR no, customer, ENQ, vehicle, docket" value="${esc(F.dlq || '')}" autocomplete="off"></label></div>${dlvTable(L, empty)}`;
+  <div class="bar sfb"><label class="sf"><span>Search</span><input id="dlq" data-f="dlq" type="search" placeholder="DR no, customer, ENQ, driver / courier, vehicle" value="${esc(F.dlq || '')}" autocomplete="off"></label></div>${dlvTable(L, empty)}`;
 }
 const viewDlvMy = () => dlvListView('Delivery Request', 'Delivery requests you raised that are not delivered yet.', dlvAll().filter(d => dlvMine(d) && !dlvClosed(d)), 'No open delivery requests. Raise one from Pending SO.');
 const viewDlvAll = () => dlvListView('Delivery Request', dlvCanDispatch() ? 'All delivery requests not completed yet. Upload the courier docket (the courier details fill in and tracking starts by itself) or the invoice copy signed by the customer (it becomes Delivered by itself), then press ✔ Completed.' : 'All delivery requests not completed yet.', dlvAll().filter(d => !dlvClosed(d)).sort((a, b) => String(a.dlvDate || '9').localeCompare(String(b.dlvDate || '9'))), 'No open delivery requests.');
