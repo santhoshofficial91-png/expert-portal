@@ -6689,9 +6689,11 @@ const cpoQty = d => (d.lines || []).reduce((a, l) => a + (+l.qty || 0), 0);
 const cpoCells = d => [fmtD(String(d.at || '').slice(0, 10)), uname(d.by) || '', fmtD(d.poDate), d.poNo, d.customer, (d.lines || []).length > 1 ? 'MULTI PO ' + d.lines.map(l => l.name).join(' ') : ((d.lines || [])[0] || {}).name || '', String(cpoQty(d)), inr(+d.basic || 0) + ' ' + d.basic, inr(+d.net || 0) + ' ' + d.net, cpoSOs(d).map(s => s.no).join(' ') || 'Not matched', d.enq || ''];
 async function cpoFiles(id){ const q = await Store.sb.storage.from('pr-files').list('cpo/' + id, {limit:20, sortBy:{column:'created_at', order:'asc'}}); if (q.error) throw q.error; return (q.data || []).filter(f => f.name && f.id); }
 async function cpoOpen(id, dl){ let L = []; try { L = await cpoFiles(id); } catch(e){ toast('Could not open: ' + e.message); return; } if (!L.length){ toast('The PO file is not found.'); return; }
-  const d = D.cpo.get(id) || {}, ext = (L[0].name.match(/\.\w+$/) || [''])[0], nm = 'PO_' + (String(d.customer || 'customer').replace(/[^A-Za-z0-9]+/g, '_').slice(0, 40) + '_' + String(d.poNo || '').replace(/[^A-Za-z0-9]+/g, '-')) + ext;
+  const d = D.cpo.get(id) || {}, ext = (L[0].name.match(/\.\w+$/) || [''])[0], nm = cpoFileName(d.customer, d.poNo, ext);
   const q = await Store.sb.storage.from('pr-files').createSignedUrl('cpo/' + id + '/' + L[0].name, 3600, dl ? {download:nm} : undefined); if (q.error){ toast('Could not open: ' + q.error.message); return; }
   if (dl){ const a = document.createElement('a'); a.href = q.data.signedUrl; a.download = nm; document.body.appendChild(a); a.click(); a.remove(); } else window.open(q.data.signedUrl, '_blank', 'noopener'); }
+// the PO file is saved (and downloaded / mailed) as "<Customer full name>  <PO no>" – Santhosh 07-12-2026
+const cpoFileName = (cust, po, ext) => String(cust || 'Customer').replace(/[^\w !\-.()&,+@']+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 90) + '  ' + String(po || '').replace(/[^\w\-.()]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) + ext;
 const cpoLineAmt = l => r2(+l.amount || (+l.qty || 0) * (+l.rate || 0));
 const cpoBasicOf = x => r2((x.lines || []).reduce((a, l) => a + cpoLineAmt(l), 0));
 async function cpoRead(c){ c.busy = true; c.reject = ''; c.bad = false; forceRender = true; render();
@@ -6734,7 +6736,7 @@ async function cpoSave(i, b){
   c.saving = true; b.disabled = true; b.textContent = 'Saving…';
   const id = c.edit || uid('cp'), old = c.edit ? D.cpo.get(c.edit) : null;
   try {
-    if (c.file){ const nm = Date.now().toString(36) + '_' + String(c.file.name).replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80); const q = await Store.sb.storage.from('pr-files').upload('cpo/' + id + '/' + nm, c.file, {contentType:c.file.type || 'application/pdf', upsert:false}); if (q.error) throw q.error; }
+    if (c.file){ const nm = cpoFileName(x.customer, x.poNo, (String(c.file.name).match(/\.\w+$/) || [/pdf/i.test(c.file.type) ? '.pdf' : '.jpg'])[0].toLowerCase()); const q = await Store.sb.storage.from('pr-files').upload('cpo/' + id + '/' + nm, c.file, {contentType:c.file.type || 'application/pdf', upsert:false}); if (q.error) throw q.error; }
     const doc = {...(old || {}), id, customer:x.customer, gstin:String(x.gstin || '').toUpperCase(), poNo:x.poNo, poDate:x.poDate, enq:String(x.enq || '').trim().toUpperCase(), lines:x.lines.map(l => ({name:String(l.name).trim(), qty:+l.qty || 0, unit:l.unit || '', rate:+l.rate || 0, amount:cpoLineAmt(l)})), basic:r2(+x.basic), net:+x.net ? r2(+x.net) : 0, remarks:String(x.remarks || '').trim(), by:old ? old.by : S.me, at:old ? old.at : nowISO()};
     if (old){ doc.editedBy = S.me; doc.editedAt = nowISO(); }
     await Store.set('cpo', id, doc); await logAct('Sales', `Customer PO ${old ? 'edited' : 'uploaded'}: ${x.customer} ${x.poNo} ${inr(doc.basic)}`);
