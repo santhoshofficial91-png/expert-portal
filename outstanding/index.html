@@ -6669,7 +6669,10 @@ const PBACT = {
    CRM, Admin and Sub Admin upload the customer's purchase order (PDF / photo). The AI reads PO date, PO number, customer, products,
    qty, rate, basic and net value. When a Sales Order imported from Tally carries the same PO number (Tally "Reference No."), the SO
    number shows against it by itself. Files: storage pr-files/cpo/<id>/… (kept); records: docs collection cpo. */
-const cpoCan = () => isTop() || (me() || {}).prDept === 'CRM';
+const cpoCan = () => isTop() || role() === 'Manager' || (me() || {}).prDept === 'CRM';
+// the same customer PO cannot be uploaded twice: same PO number and the same customer (name or GSTIN); a long PO number alone is enough
+const cpoDup = (x, skip) => { const k = pbInvKey(x.poNo); if (!k) return null; return [...D.cpo.values()].find(d => d.id !== skip && pbInvKey(d.poNo) === k && (cpoSame(d.customer, x.customer) || (x.gstin && d.gstin === x.gstin) || k.length >= 8)) || null; };
+const cpoDupMsg = d => `This customer PO is already uploaded by ${uname(d.by) || 'someone'} on ${fmtD(String(d.at || '').slice(0, 10))} (${d.customer} · ${d.poNo}). The same PO cannot be uploaded twice.`;
 // "PO/CHN/GA/0098/27 dt:26.11.2026" → POCHNGA009827; text without a digit ("Mail confirmation") is not a PO number
 const cpoKey = s => { const k = String(s || '').toUpperCase().replace(/\s*\b(DT|DTD|DATED|DATE)\b[\s.:-]*\d.*$/, '').replace(/[^0-9A-Z]/g, '').replace(/^0+/, ''); return k.length >= 4 && /\d/.test(k) ? k : ''; };
 const soCustPo = so => (so.xi && so.xi.refNo) || so.ref || so.refNo || (so.xi && so.xi.orderNo) || '';
@@ -6700,7 +6703,8 @@ async function cpoRead(c){ c.busy = true; c.reject = ''; c.bad = false; forceRen
     c.busy = false; c.ok = false; forceRender = true; render(); return; }
   if (r){ c.ok = true; const lines = (r.lines || []).filter(l => String(l.name || '').trim()).map(l => ({name:String(l.name).trim(), qty:+l.qty || 0, unit:String(l.unit || '').trim(), rate:+l.rate || 0, amount:+l.amount || 0}));
     Object.assign(c.x, {customer:String(r.customer_name || '').trim(), gstin:String(r.customer_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''), poNo:String(r.po_no || '').trim(), poDate:ymdOk(r.po_date), enq:String(r.enq || '').trim().toUpperCase(), lines});
-    c.x.basic = +r.basic || cpoBasicOf(c.x); c.x.net = +r.total || ''; c.msg = 'Read by AI – check and press Save.'; }
+    c.x.basic = +r.basic || cpoBasicOf(c.x); c.x.net = +r.total || ''; c.msg = 'Read by AI – check and press Save.';
+    const dp = cpoDup(c.x, c.edit); if (dp){ c.reject = cpoDupMsg(dp) + ' Not uploaded.'; c.ok = false; } }
   else { c.msg = 'Could not read it (' + ((err && err.message) || err) + '). Press Read again.'; c.bad = true; }
   c.busy = false; forceRender = true; render(); }
 async function cpoPick(files){ F.cpq = F.cpq || [];
@@ -6726,8 +6730,7 @@ async function cpoSave(i, b){
   if (!x.poDate || !x.poNo || !x.customer) return bad('Fill PO date, customer PO no and customer.');
   if (!x.lines.length) return bad('Add at least one product.');
   if (!(+x.basic > 0)) x.basic = cpoBasicOf(x); if (!(+x.basic > 0)) return bad('Fill the basic value.');
-  const dup = [...D.cpo.values()].find(d => d.id !== c.edit && pbInvKey(d.poNo) === pbInvKey(x.poNo) && (cpoSame(d.customer, x.customer) || (x.gstin && d.gstin === x.gstin)));
-  if (dup) return bad(`This PO is already uploaded by ${uname(dup.by) || 'someone'} on ${fmtD(String(dup.at || '').slice(0, 10))}.`);
+  const dup = cpoDup(x, c.edit); if (dup) return bad(cpoDupMsg(dup));
   c.saving = true; b.disabled = true; b.textContent = 'Saving…';
   const id = c.edit || uid('cp'), old = c.edit ? D.cpo.get(c.edit) : null;
   try {
@@ -6744,7 +6747,7 @@ function viewCpoUp(){
     const sub = op ? `<tr><td colspan="12" style="background:var(--bg2,#f8fafc);padding:6px 10px"><table style="width:auto;min-width:min(100%,560px)"><thead><tr><th>#</th><th>Product</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Value</th></tr></thead><tbody>${(d.lines || []).map((l, j) => `<tr><td>${j + 1}</td><td class="wrap">${esc(l.name)}</td><td class="r num">${esc(l.qty)} ${esc(l.unit || '')}</td><td class="r num">${inr(+l.rate || 0)}</td><td class="r num">${inr(+l.amount || 0)}</td></tr>`).join('')}</tbody></table>${d.remarks ? `<div class="mut" style="font-size:12px;margin-top:4px">Remarks: ${esc(d.remarks)}</div>` : ''}</td></tr>` : '';
     return `<tr><td class="nowrap">${fmtD(String(d.at || '').slice(0, 10))}</td><td>${esc(uname(d.by) || '—')}</td><td class="nowrap">${fmtD(d.poDate)}</td><td class="mono"><button class="link" data-act="cpoTog" data-id="${esc(d.id)}" aria-expanded="${op}" title="Show the products">${op ? '▾' : '▸'} ${esc(d.poNo)}</button></td><td class="wrap">${esc(d.customer)}</td><td class="wrap" style="max-width:260px">${multi ? `<button class="link" data-act="cpoTog" data-id="${esc(d.id)}"><span class="pill info">MULTI PO · ${n} products</span></button>` : esc(((d.lines || [])[0] || {}).name || '—')}</td><td class="r num">${multi ? '—' : esc(cpoQty(d))}</td><td class="r num">${inr(+d.basic || 0)}</td><td class="r num">${+d.net ? inr(+d.net) : '—'}</td><td class="nowrap">${so.length ? so.map(s => `<span class="pill good mono">${esc(s.no)}</span>`).join(' ') : '<span class="mut" style="font-size:12px">Not matched</span>'}</td><td class="mono" style="font-size:12px">${esc(d.enq || '—')}</td>
       <td><div style="display:flex;gap:4px;flex-wrap:wrap"><button class="btn sm" data-act="cpoView" data-id="${esc(d.id)}">👁 View</button><button class="btn sm" data-act="cpoView" data-dl="1" data-id="${esc(d.id)}">⬇</button>${ed ? `<button class="btn sm" data-act="cpoEdit" data-id="${esc(d.id)}">Edit</button>` : ''}${isAdm() ? `<button class="btn sm dng" data-act="cpoDel" data-id="${esc(d.id)}">Delete</button>` : ''}</div></td></tr>${sub}`; }).join('');
-  return `<div class="head"><div><h1>Upload Customer PO</h1><p class="sub">Upload the customer's purchase order here (PDF or photo, one PO per file). The AI reads it; check and Save. When the Sales Order from Tally has the same PO number (Reference No.), its SO number shows by itself. Click a PO number to see its products.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn pri" style="cursor:pointer">📤 Upload Customer PO<input type="file" id="cpofile" accept="application/pdf,.pdf,image/*" multiple hidden></label><button class="btn" data-act="cpoX">Export Excel</button></div></div>
+  return `<div class="head"><div><h1>Upload Customer PO</h1><p class="sub">Upload the customer's purchase order here (PDF or photo, one PO per file; the same PO cannot be uploaded twice). The AI reads it; check and Save. When the Sales Order from Tally has the same PO number (Reference No.), its SO number shows by itself. Click a PO number to see its products.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn pri" style="cursor:pointer">📤 Upload Customer PO<input type="file" id="cpofile" accept="application/pdf,.pdf,image/*" multiple hidden></label><button class="btn" data-act="cpoX">Export Excel</button></div></div>
   ${q.map(cpoCard).join('')}
   <h3 style="margin:14px 0 6px">Customer POs (${L.length})</h3><div class="tw"><table><thead><tr><th>Uploaded</th><th>Uploaded by</th><th>PO date</th><th>Customer PO no</th><th>Customer</th><th>Product</th><th class="r">Qty</th><th class="r">Basic value</th><th class="r">Net value</th><th>SO no</th><th>ENQ</th><th>View / Download</th></tr>${cfRow('cpo', 11, 1)}</thead><tbody>${body || '<tr><td colspan="12" class="empty">No customer POs uploaded yet. Press Upload Customer PO.</td></tr>'}</tbody></table></div>${P.html}`;
 }
