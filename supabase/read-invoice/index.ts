@@ -50,8 +50,16 @@ const PURCHASE_SCHEMA = {
   required: ['inv_no', 'inv_date', 'supplier_name', 'supplier_gstin', 'lines', 'po_ref', 'cgst', 'sgst', 'igst', 'total'],
 };
 // a supplier's bill uploaded by staff (Purchase Bills Upload): only the header – who sold, who it is billed to, number, date, total
-const PBILL = `This is a supplier's tax invoice / bill for goods or services bought by one of our companies (Expert Corporate Solutions or Branditude). It may be a photo, a scan or a PDF.
-Extract only the header:
+const PBILL = `Our staff uploaded this file as a supplier's bill for goods or services bought by one of our companies (Expert Corporate Solutions or Branditude). It may be a photo, a scan or a PDF, and it may also be something else uploaded by mistake.
+First decide doc_type:
+- "tax_invoice": a proper printed (or computer-made) GST tax invoice / bill from a supplier, showing an invoice number, the supplier's name and the supplier's GSTIN.
+- "payment_advice": a bank payment advice / transfer receipt / UPI or IMPS screenshot.
+- "statement": a statement of account / ledger / outstanding list.
+- "handwritten": a handwritten slip, chit or note.
+- "quotation": a quotation, proforma, estimate, PO or delivery challan (not a tax invoice).
+- "other": a photo of goods, a chat screenshot, a blank or unreadable image, or anything else.
+is_invoice: true only for "tax_invoice" where the invoice number and the supplier's 15-character GSTIN can be read. reason: one short sentence on what the document is (and what is missing when is_invoice is false).
+Then extract only the header:
 - inv_no: the invoice / bill number as printed. inv_date: the invoice date as YYYY-MM-DD.
 - supplier_name and supplier_gstin: the SELLER who issued the bill.
 - buyer_name and buyer_gstin: the "Bill to" / "Buyer" / "Consignee (Bill to)" party – this is one of our companies.
@@ -61,8 +69,8 @@ Extract only the header:
 Return only JSON.`;
 const PBILL_SCHEMA = {
   type: 'OBJECT',
-  properties: { inv_no: { type: 'STRING' }, inv_date: { type: 'STRING' }, supplier_name: { type: 'STRING' }, supplier_gstin: { type: 'STRING' }, buyer_name: { type: 'STRING' }, buyer_gstin: { type: 'STRING' }, enq: { type: 'STRING' }, po_ref: { type: 'STRING' }, total: { type: 'NUMBER' } },
-  required: ['inv_no', 'inv_date', 'supplier_name', 'supplier_gstin', 'buyer_name', 'buyer_gstin', 'enq', 'po_ref', 'total'],
+  properties: { doc_type: { type: 'STRING', enum: ['tax_invoice', 'payment_advice', 'statement', 'handwritten', 'quotation', 'other'] }, is_invoice: { type: 'BOOLEAN' }, reason: { type: 'STRING' }, inv_no: { type: 'STRING' }, inv_date: { type: 'STRING' }, supplier_name: { type: 'STRING' }, supplier_gstin: { type: 'STRING' }, buyer_name: { type: 'STRING' }, buyer_gstin: { type: 'STRING' }, enq: { type: 'STRING' }, po_ref: { type: 'STRING' }, total: { type: 'NUMBER' } },
+  required: ['doc_type', 'is_invoice', 'reason', 'inv_no', 'inv_date', 'supplier_name', 'supplier_gstin', 'buyer_name', 'buyer_gstin', 'enq', 'po_ref', 'total'],
 };
 const DC = `This is a delivery challan, sample DC or receipt note for goods (samples) given to or returned by a customer. ${OUR}
 Extract: doc_no (the challan / note number), doc_date (YYYY-MM-DD), party (the customer name, never our own companies), lines: one entry per product row with name, qty (number) and value (row value in rupees, number, 0 if not printed). Return only JSON.`;
