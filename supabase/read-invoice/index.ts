@@ -155,7 +155,29 @@ For each invoice extract:
 - total: the grand total.
 Numbers must be plain numbers without commas or currency signs. Skip tax, round-off and total rows. Return only JSON.`;
 const SALES_SCHEMA = { type: 'OBJECT', properties: { invoices: { type: 'ARRAY', items: SALE_SCHEMA } }, required: ['invoices'] };
-const KINDS: Record<string, [string, unknown]> = { sales: [SALES, SALES_SCHEMA], supplier: [PROMPT, schema], purchase: [PURCHASE, PURCHASE_SCHEMA], dc: [DC, DC_SCHEMA], po: [PO, PO_SCHEMA], sale: [SALE, SALE_SCHEMA], dlvdoc: [DLVDOC, DLVDOC_SCHEMA], pbill: [PBILL, PBILL_SCHEMA] };
+// a customer's Purchase Order sent TO us (Customer PO Upload): who ordered, PO number / date, products, values
+const CPO = `Our staff uploaded this file as a CUSTOMER'S PURCHASE ORDER: an order placed BY a customer ON one of our companies (Expert Corporate Solutions or Branditude), so our company is the supplier / vendor on it. It may be a photo, a scan, a PDF or a mail print, and it may also be something else uploaded by mistake.
+First decide doc_type:
+- "purchase_order": a purchase order / work order / service order from a customer to us, showing an order number.
+- "quotation": our own quotation, proforma or estimate.
+- "invoice": a tax invoice or delivery challan.
+- "other": a chat, a mail without order details, a handwritten note, a blank or unreadable image, or anything else.
+is_po: true only for "purchase_order" where the order number can be read. reason: one short sentence on what the document is (and what is missing when is_po is false).
+Then extract:
+- po_no: the customer's PO / order number exactly as printed (for example 4501977015 or PO/CHN/GA/0098/27). po_date: the PO date as YYYY-MM-DD.
+- customer_name and customer_gstin: the BUYER who issued the order (never our own companies).
+- enq: our enquiry / quotation reference if printed (4 to 5 digits, sometimes with -A, -B), else "".
+- lines: one entry per product row, in order: name (full description joined into one readable line), qty (number), unit, rate (price per unit before tax), amount (row value before tax).
+- basic: the total before tax (sum of the rows). total: the grand total / net value with tax (0 if not printed).
+Numbers must be plain numbers without commas or currency signs. Skip tax, freight-only, round-off and total rows. Return only JSON.`;
+const CPO_SCHEMA = {
+  type: 'OBJECT',
+  properties: { doc_type: { type: 'STRING', enum: ['purchase_order', 'quotation', 'invoice', 'other'] }, is_po: { type: 'BOOLEAN' }, reason: { type: 'STRING' }, po_no: { type: 'STRING' }, po_date: { type: 'STRING' }, customer_name: { type: 'STRING' }, customer_gstin: { type: 'STRING' }, enq: { type: 'STRING' },
+    lines: { type: 'ARRAY', items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, qty: { type: 'NUMBER' }, unit: { type: 'STRING' }, rate: { type: 'NUMBER' }, amount: { type: 'NUMBER' } }, required: ['name', 'qty', 'unit', 'rate', 'amount'] } },
+    basic: { type: 'NUMBER' }, total: { type: 'NUMBER' } },
+  required: ['doc_type', 'is_po', 'reason', 'po_no', 'po_date', 'customer_name', 'customer_gstin', 'enq', 'lines', 'basic', 'total'],
+};
+const KINDS: Record<string, [string, unknown]> = { sales: [SALES, SALES_SCHEMA], supplier: [PROMPT, schema], purchase: [PURCHASE, PURCHASE_SCHEMA], dc: [DC, DC_SCHEMA], po: [PO, PO_SCHEMA], sale: [SALE, SALE_SCHEMA], dlvdoc: [DLVDOC, DLVDOC_SCHEMA], pbill: [PBILL, PBILL_SCHEMA], cpo: [CPO, CPO_SCHEMA] };
 
 async function ask(model: string, mime: string, data: string, ms: number, prompt = PROMPT, sch: unknown = schema) {
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {

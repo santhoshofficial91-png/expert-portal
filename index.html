@@ -288,7 +288,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261207160718';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261207163424';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -491,8 +491,8 @@ function buildNav(){
   // 5 Payment Request
   h += prG;
   // 5b Purchase Bills Upload: supplier bills uploaded by staff (instead of WhatsApp) and the ones booked in the books
-  const pbl = [get('pb_up'), get('pb_book')].filter(Boolean);
-  if (pbl.length) h += groupHTML('pbills', 'Purchase Bills Upload', sub(pbl), anyOn(pbl));
+  const pbl = [get('pb_up'), get('pb_book'), get('cpo_up')].filter(Boolean);
+  if (pbl.length) h += groupHTML('pbills', 'Purchase Bills & Customer PO Upload', sub(pbl), anyOn(pbl));
   // 6 Inventory: create stock item, stock list, closing stock, physical stock, then the masters
   const inv = [get('inv_item'), get('inv_stock'), get('cls_stock'), vch('mat_ps', 'ps_new'), vch('mat_sj', 'sj_new'), ...['inv_brand', 'inv_cat', 'inv_sub', 'inv_unit', 'inv_gst'].map(get)].filter(Boolean);
   if (inv.length) h += groupHTML('inventory', 'Inventory', sub(inv), anyOn(inv));
