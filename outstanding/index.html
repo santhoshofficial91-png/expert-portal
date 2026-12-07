@@ -6549,23 +6549,31 @@ const pbCells = d => { const s = pbStat(d); return [fmtD(String(d.at || '').slic
 async function pbFiles(id){ const q = await Store.sb.storage.from('pr-files').list('pbill/' + id, {limit:20, sortBy:{column:'created_at', order:'asc'}}); if (q.error) throw q.error; return (q.data || []).filter(f => f.name && f.id); }
 async function pbOpen(id){ let L = []; try { L = await pbFiles(id); } catch(e){ toast('Could not open: ' + e.message); return; } if (!L.length){ toast('No file kept for this bill.'); return; }
   const q = await Store.sb.storage.from('pr-files').createSignedUrl('pbill/' + id + '/' + L[0].name, 3600); if (q.error){ toast('Could not open: ' + q.error.message); return; } window.open(q.data.signedUrl, '_blank', 'noopener'); }
+// a photo is made smaller (long side 1600 px) before the AI reads it: faster, and the AI is less likely to time out
+async function pbSmall(f){ if (!/^image\/(jpeg|png|webp)$/.test(f.type) || f.size < 400000) return f;
+  try { const bm = await createImageBitmap(f), k = Math.min(1, 1600 / Math.max(bm.width, bm.height)), c = document.createElement('canvas'); c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k); c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);
+    const b = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.85)); return b ? new File([b], f.name.replace(/\.\w+$/, '') + '.jpg', {type:'image/jpeg'}) : f; } catch(e){ return f; } }
+async function pbRead(c){ c.busy = true; c.bad = false; forceRender = true; render();
+  const small = await pbSmall(c.file); let r = null, err = null;
+  for (let k = 0; k < 2 && !r; k++){ try { r = await aiDoc(small, 'pbill'); } catch(e){ err = e; if (k === 0){ c.msg = 'The AI is busy – trying again…'; forceRender = true; render(); await new Promise(ok => setTimeout(ok, 3000)); } } }
+  if (r){ const x = c.x; Object.assign(x, {co:x.co || pbCoOf(r.buyer_gstin, r.buyer_name), supplier:String(r.supplier_name || '').trim(), gstin:String(r.supplier_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''), invNo:String(r.inv_no || '').trim(), invDate:ymdOk(r.inv_date), amount:+r.total || '', enq:String(r.enq || '').trim(), po:String(r.po_ref || '').trim()}); c.msg = 'Read by AI – check and press Save.'; }
+  else { c.msg = 'Could not read it (' + ((err && err.message) || err) + '). Press Read again, or fill the boxes and press Save.'; c.bad = true; }
+  c.busy = false; forceRender = true; render(); }
 // files picked: each file is one bill; the AI reads it, then the person checks the boxes and saves
 async function pbPick(files){
   F.pbq = F.pbq || [];
   for (const f of files){
     if (!(/pdf/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type))){ toast(f.name + ': send a PDF or a photo.'); continue; }
     if (f.size > 10485760){ toast(f.name + ': the file is over 10 MB.'); continue; }
-    const c = {k:uid('q'), file:f, name:f.name, busy:true, x:{co:'', supplier:'', gstin:'', invNo:'', invDate:'', amount:'', enq:'', po:'', remarks:''}}; F.pbq.push(c); forceRender = true; render();
-    try { const r = await aiDoc(f, 'pbill'); Object.assign(c.x, {co:pbCoOf(r.buyer_gstin, r.buyer_name), supplier:String(r.supplier_name || '').trim(), gstin:String(r.supplier_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''), invNo:String(r.inv_no || '').trim(), invDate:ymdOk(r.inv_date), amount:+r.total || '', enq:String(r.enq || '').trim(), po:String(r.po_ref || '').trim()}); c.msg = 'Read by AI – check and press Save.'; }
-    catch(e){ c.msg = 'Could not read it (' + (e.message || e) + '). Fill the boxes and press Save.'; c.bad = true; }
-    c.busy = false; forceRender = true; render();
+    const c = {k:uid('q'), file:f, name:f.name, busy:true, x:{co:'', supplier:'', gstin:'', invNo:'', invDate:'', amount:'', enq:'', po:'', remarks:''}}; F.pbq.push(c);
+    await pbRead(c);
   }
 }
 function pbCard(c, i){
   const x = c.x, f = (k, lb, t, o = '') => `<label class="sf"><span>${lb}</span><input class="mdi" data-pbq="${i}" data-k="${k}" type="${t || 'text'}" value="${esc(x[k] ?? '')}" ${o}></label>`;
   return `<div class="card" style="margin-bottom:10px;padding:12px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><b>📄 ${esc(c.name || (c.edit ? 'Edit bill' : 'Bill'))}</b>${c.busy ? '<span class="pill">Reading…</span>' : `<span class="mut" style="font-size:12px;${c.bad ? 'color:#b42318' : ''}">${esc(c.msg || '')}</span>`}</div>
     <div class="bar sfb" style="margin:0"><label class="sf"><span>Bill to *</span><select class="mdi" data-pbq="${i}" data-k="co"><option value="">Select</option>${['E', 'B'].map(k => `<option value="${k}" ${x.co === k ? 'selected' : ''}>${PB_CO[k]}</option>`).join('')}</select></label>${f('supplier', 'Supplier *')}${f('invNo', 'Bill no *')}${f('invDate', 'Bill date *', 'date')}${f('amount', 'Bill amount (with GST) *', 'number', 'step="0.01" min="0"')}${f('enq', 'ENQ')}${f('po', 'PO no')}${f('remarks', 'Remarks')}</div>
-    <div class="err" id="pbe_${i}" role="alert"></div><div style="display:flex;gap:8px;margin-top:6px"><button class="btn pri sm" data-act="pbSave" data-i="${i}" ${c.busy || c.saving ? 'disabled' : ''}>${c.saving ? 'Saving…' : 'Save'}</button><button class="btn sm" data-act="pbDrop" data-i="${i}">Cancel</button></div></div>`;
+    <div class="err" id="pbe_${i}" role="alert"></div><div style="display:flex;gap:8px;margin-top:6px"><button class="btn pri sm" data-act="pbSave" data-i="${i}" ${c.busy || c.saving ? 'disabled' : ''}>${c.saving ? 'Saving…' : 'Save'}</button>${c.bad && c.file && !c.busy ? `<button class="btn sm" data-act="pbRead" data-i="${i}">↻ Read again</button>` : ''}<button class="btn sm" data-act="pbDrop" data-i="${i}">Cancel</button></div></div>`;
 }
 document.addEventListener('input', ev => { const t = ev.target; if (t.dataset && t.dataset.pbq != null && F.pbq && F.pbq[+t.dataset.pbq]) F.pbq[+t.dataset.pbq].x[t.dataset.k] = t.value; });
 document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.pbq != null && F.pbq && F.pbq[+t.dataset.pbq]) F.pbq[+t.dataset.pbq].x[t.dataset.k] = t.value; if (t.id === 'pbfile' && t.files && t.files.length){ const L = [...t.files]; t.value = ''; pbPick(L); } });
@@ -6606,6 +6614,7 @@ function viewPbBook(){
 }
 const PBACT = {
   pbSave:t => pbSave(+t.dataset.i, t),
+  pbRead:t => { const c = F.pbq && F.pbq[+t.dataset.i]; if (c && c.file) pbRead(c); },
   pbDrop:t => { F.pbq.splice(+t.dataset.i, 1); forceRender = true; render(); },
   pbView:t => pbOpen(t.dataset.id),
   pbEdit:t => { const d = D.pbill.get(t.dataset.id); if (!d) return; F.pbq = F.pbq || []; if (F.pbq.some(c => c.edit === d.id)) return; F.pbq.unshift({k:uid('q'), edit:d.id, name:'Edit ' + d.invNo, msg:'Change and press Save.', x:{co:d.co, supplier:d.supplier, gstin:d.gstin, invNo:d.invNo, invDate:d.invDate, amount:d.amount, enq:d.enq, po:d.po, remarks:d.remarks}}); ACT.nav({dataset:{k:'pb_up'}}); forceRender = true; render(); window.scrollTo(0, 0); },

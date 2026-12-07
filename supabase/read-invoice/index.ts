@@ -209,10 +209,12 @@ Deno.serve(async (req) => {
     // whole request must finish well inside the app's 40 s wait
     const t0 = Date.now();
     let last: Error | null = null;
-    for (const m of MODELS) {
-      const left = (body.kind === 'sales' ? 52_000 : 38_000) - (Date.now() - t0);
+    for (let i = 0; i < MODELS.length; i++) {
+      const m = MODELS[i], left = (body.kind === 'sales' ? 52_000 : 38_000) - (Date.now() - t0);
       if (left < 4_000) break;
-      try { return json({ ok: true, model: m, ms: Date.now() - t0, result: await ask(m, mime, data, left, kind[0], kind[1]) }); }
+      // a slow or busy model must leave time for the next one (07-12-2026: one model timed out and used the whole wait)
+      const cap = i < MODELS.length - 1 ? Math.min(left, body.kind === 'sales' ? 30_000 : 17_000) : left;
+      try { return json({ ok: true, model: m, ms: Date.now() - t0, result: await ask(m, mime, data, cap, kind[0], kind[1]) }); }
       catch (e) { last = e as Error; console.log('gemini', m, last.name, last.message); if ((e as { status?: number }).status === 400 && !/model/i.test(last.message)) break; }
     }
     return json({ error: last?.message || 'Could not read the invoice.' }, 502);
