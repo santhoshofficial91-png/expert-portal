@@ -6556,7 +6556,7 @@ async function pbSmall(f){ if (!/^image\/(jpeg|png|webp)$/.test(f.type) || f.siz
 async function pbRead(c){ c.busy = true; c.bad = false; forceRender = true; render();
   const small = await pbSmall(c.file); let r = null, err = null;
   for (let k = 0; k < 2 && !r; k++){ try { r = await aiDoc(small, 'pbill'); } catch(e){ err = e; if (k === 0){ c.msg = 'The AI is busy – trying again…'; forceRender = true; render(); await new Promise(ok => setTimeout(ok, 3000)); } } }
-  if (r){ const x = c.x; Object.assign(x, {co:x.co || pbCoOf(r.buyer_gstin, r.buyer_name), supplier:String(r.supplier_name || '').trim(), gstin:String(r.supplier_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''), invNo:String(r.inv_no || '').trim(), invDate:ymdOk(r.inv_date), amount:+r.total || '', enq:String(r.enq || '').trim(), po:String(r.po_ref || '').trim()}); c.msg = 'Read by AI – check and press Save.'; }
+  if (r){ const x = c.x; Object.assign(x, {co:x.co || pbCoOf(r.buyer_gstin, r.buyer_name), supplier:String(r.supplier_name || '').trim(), gstin:String(r.supplier_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''), invNo:String(r.inv_no || '').trim(), invDate:ymdOk(r.inv_date), amount:+r.total || '', enq:String(r.enq || '').trim(), po:String(r.po_ref || '').trim()}); pbPoFill(x); c.msg = 'Read by AI – check and press Save.'; }
   else { c.msg = 'Could not read it (' + ((err && err.message) || err) + '). Press Read again, or fill the boxes and press Save.'; c.bad = true; }
   c.busy = false; forceRender = true; render(); }
 // files picked: each file is one bill; the AI reads it, then the person checks the boxes and saves
@@ -6569,18 +6569,36 @@ async function pbPick(files){
     await pbRead(c);
   }
 }
+// the purchase team (Vignesh Raja, Karthik, Sundar and their people; Wasim and Dhivya buy too) must give the PO number,
+// except for a bill under ₹10,000 (a sample) – Santhosh 07-12-2026
+const PB_PO_TEAM = ['Vignesh Raja', 'Karthik', 'Sundar', 'Wasim', 'Dhivya'];
+const pbNeedPo = () => { const u = me() || {}, mgr = u.managerId && (D.users.get(u.managerId) || {}).name; return PB_PO_TEAM.includes(u.name) || PB_PO_TEAM.slice(0, 3).includes(mgr); };
+const pbMand = x => ['co', 'supplier', 'invNo', 'invDate', 'amount', ...(pbNeedPo() && !(+x.amount > 0 && +x.amount < 10000) ? ['po'] : [])];
+const pbEmpty = (x, k) => k === 'amount' ? !(+x[k] > 0) : !String(x[k] ?? '').trim();
+// "PO 123", "123" or "PO/123/26-27" all find PO/123/… in the app (the latest one with that number)
+function pbPoOf(v){ const n = (String(v || '').match(/\d+/) || [''])[0]; if (!n) return null; const N = +n;
+  return [...D.mat_po.values()].filter(po => +((String(po.no || '').match(/\d+/) || ['-1'])[0]) === N).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0] || null; }
+function pbPoFill(x){ const po = pbPoOf(x.po); if (!po) return null; const e = po.enq || ((po.lines || []).map(l => l.enq || enqOf(l.name)).find(Boolean)) || ''; if (e && !String(x.enq || '').trim()) x.enq = e; return po; }
+// light brown boxes for what still has to be filled; Save opens only when they are filled
+function pbMarks(i){ const c = F.pbq && F.pbq[i]; if (!c || c.busy) return; const M = pbMand(c.x);
+  document.querySelectorAll(`[data-pbq="${i}"]`).forEach(el => { const k = el.dataset.k, need = M.includes(k) && pbEmpty(c.x, k); el.style.background = need ? '#f3e3cf' : ''; el.style.borderColor = need ? '#b7791f' : ''; const h = el.closest('label') && el.closest('label').querySelector('.pbmf'); if (h) h.style.display = need ? '' : 'none'; });
+  const b = document.querySelector(`[data-act="pbSave"][data-i="${i}"]`), miss = M.filter(k => pbEmpty(c.x, k)).length; if (b && !c.saving) b.disabled = !!miss;
+  const pn = document.getElementById('pbpo_' + i); if (pn){ const po = String(c.x.po || '').trim() ? pbPoOf(c.x.po) : null; pn.textContent = po ? `${po.no} · ${po.supName || ''}${po.enq ? ' · ENQ ' + po.enq : ''}` : String(c.x.po || '').trim() ? 'PO not found in the app' : (pbNeedPo() && +c.x.amount > 0 && +c.x.amount < 10000 ? 'Below ₹10,000: sample, PO not needed' : ''); } }
 function pbCard(c, i){
-  const x = c.x, f = (k, lb, t, o = '') => `<label class="sf"><span>${lb}</span><input class="mdi" data-pbq="${i}" data-k="${k}" type="${t || 'text'}" value="${esc(x[k] ?? '')}" ${o}></label>`;
+  const x = c.x, f = (k, lb, t, o = '') => `<label class="sf"><span>${lb}</span><input class="mdi" data-pbq="${i}" data-k="${k}" type="${t || 'text'}" value="${esc(x[k] ?? '')}" ${o}><small class="pbmf" style="display:none;color:#92400e;font-size:11px;font-weight:600">Mandatory – fill</small>${k === 'po' ? `<small id="pbpo_${i}" style="color:var(--ink2);font-size:11px"></small>` : ''}</label>`;
   return `<div class="card" style="margin-bottom:10px;padding:12px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><b>📄 ${esc(c.name || (c.edit ? 'Edit bill' : 'Bill'))}</b>${c.busy ? '<span class="pill">Reading…</span>' : `<span class="mut" style="font-size:12px;${c.bad ? 'color:#b42318' : ''}">${esc(c.msg || '')}</span>`}</div>
-    <div class="bar sfb" style="margin:0"><label class="sf"><span>Bill to *</span><select class="mdi" data-pbq="${i}" data-k="co"><option value="">Select</option>${['E', 'B'].map(k => `<option value="${k}" ${x.co === k ? 'selected' : ''}>${PB_CO[k]}</option>`).join('')}</select></label>${f('supplier', 'Supplier *')}${f('invNo', 'Bill no *')}${f('invDate', 'Bill date *', 'date')}${f('amount', 'Bill amount (with GST) *', 'number', 'step="0.01" min="0"')}${f('enq', 'ENQ')}${f('po', 'PO no')}${f('remarks', 'Remarks')}</div>
+    <div class="bar sfb" style="margin:0"><label class="sf"><span>Bill to *</span><select class="mdi" data-pbq="${i}" data-k="co"><option value="">Select</option>${['E', 'B'].map(k => `<option value="${k}" ${x.co === k ? 'selected' : ''}>${PB_CO[k]}</option>`).join('')}</select><small class="pbmf" style="display:none;color:#92400e;font-size:11px;font-weight:600">Mandatory – fill</small></label>${f('supplier', 'Supplier *')}${f('invNo', 'Bill no *')}${f('invDate', 'Bill date *', 'date')}${f('amount', 'Bill amount (with GST) *', 'number', 'step="0.01" min="0"')}${f('enq', 'ENQ')}${f('po', pbNeedPo() ? 'PO no *' : 'PO no')}${f('remarks', 'Remarks')}</div>
     <div class="err" id="pbe_${i}" role="alert"></div><div style="display:flex;gap:8px;margin-top:6px"><button class="btn pri sm" data-act="pbSave" data-i="${i}" ${c.busy || c.saving ? 'disabled' : ''}>${c.saving ? 'Saving…' : 'Save'}</button>${c.bad && c.file && !c.busy ? `<button class="btn sm" data-act="pbRead" data-i="${i}">↻ Read again</button>` : ''}<button class="btn sm" data-act="pbDrop" data-i="${i}">Cancel</button></div></div>`;
 }
-document.addEventListener('input', ev => { const t = ev.target; if (t.dataset && t.dataset.pbq != null && F.pbq && F.pbq[+t.dataset.pbq]) F.pbq[+t.dataset.pbq].x[t.dataset.k] = t.value; });
-document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.pbq != null && F.pbq && F.pbq[+t.dataset.pbq]) F.pbq[+t.dataset.pbq].x[t.dataset.k] = t.value; if (t.id === 'pbfile' && t.files && t.files.length){ const L = [...t.files]; t.value = ''; pbPick(L); } });
+document.addEventListener('input', ev => { const t = ev.target; if (t.dataset && t.dataset.pbq != null && F.pbq && F.pbq[+t.dataset.pbq]){ F.pbq[+t.dataset.pbq].x[t.dataset.k] = t.value; pbMarks(+t.dataset.pbq); } });
+document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.pbq != null && F.pbq && F.pbq[+t.dataset.pbq]){ const i = +t.dataset.pbq, x = F.pbq[i].x; x[t.dataset.k] = t.value;
+    if (t.dataset.k === 'po'){ const e0 = x.enq; pbPoFill(x); if (x.enq !== e0){ const el = document.querySelector(`[data-pbq="${i}"][data-k="enq"]`); if (el) el.value = x.enq; } } pbMarks(i); } if (t.id === 'pbfile' && t.files && t.files.length){ const L = [...t.files]; t.value = ''; pbPick(L); } });
 async function pbSave(i, b){
   const c = F.pbq && F.pbq[i]; if (!c) return; const x = c.x, er = document.getElementById('pbe_' + i) || {}, bad = m => { er.textContent = m; return false; };
   x.supplier = String(x.supplier || '').trim(); x.invNo = String(x.invNo || '').trim();
   if (!x.co) return bad('Pick Bill to: Expert or Branditude.'); if (!x.supplier || !x.invNo || !x.invDate || !(+x.amount > 0)) return bad('Fill supplier, bill no, bill date and amount.');
+  if (pbMand(x).includes('po') && !String(x.po || '').trim()) return bad('Fill the PO number (PO 123, 123 or PO/123/26-27). Only a bill under ₹10,000 (sample) can be saved without it.');
+  const po = pbPoFill(x); if (po) x.po = po.no;
   const dup = [...D.pbill.values()].find(d => d.id !== c.edit && d.co === x.co && pbInvKey(d.invNo) === pbInvKey(x.invNo) && (normName(d.supplier) === normName(x.supplier) || (x.gstin && d.gstin === x.gstin)));
   if (dup) return bad(`This bill is already uploaded by ${uname(dup.by) || 'someone'} on ${fmtD(String(dup.at || '').slice(0, 10))}.`);
   c.saving = true; b.disabled = true; b.textContent = 'Saving…';
@@ -6602,7 +6620,8 @@ function pbTable(L, key, booked){
       <td><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start"><button class="btn sm" data-act="pbView" data-id="${esc(d.id)}">👁 Bill</button>${ed ? `<button class="btn sm" data-act="pbEdit" data-id="${esc(d.id)}">Edit</button>` : ''}${isAdm() ? `<button class="btn sm dng" data-act="pbDel" data-id="${esc(d.id)}">Delete</button>` : ''}</div></td></tr>`; }).join('');
   return `<div class="tw"><table><thead><tr><th>Uploaded</th><th>Uploaded by</th><th>Bill to</th><th>Supplier</th><th>Bill no</th><th>Bill date</th><th class="r">Amount</th><th>ENQ / PO</th><th>${booked ? 'Invoice Booked' : 'Status'}</th><th></th></tr>${cfRow(key, 9, 1)}</thead><tbody>${body || `<tr><td colspan="10" class="empty">${booked ? 'No booked bills yet.' : 'No bills waiting.'}</td></tr>`}</tbody></table></div>${P.html}`;
 }
-function viewPbUp(){
+function pbMarkAll(){ (F.pbq || []).forEach((c, i) => pbMarks(i)); }
+function viewPbUp(){ setTimeout(pbMarkAll, 0);
   const L = pbAll().filter(d => pbStat(d).st !== 'Booked' && cfOk('pbu', pbCells(d))), q = F.pbq || [];
   return `<div class="head"><div><h1>Upload Purchase Bill</h1><p class="sub">Upload the supplier's bill here instead of WhatsApp (PDF or photo, one bill per file). The AI reads it; check and Save. Branditude bills go to Hariharan, Expert bills to Anbu. Once the purchase invoice is entered in the books it moves to <b>Invoice Booked</b> by itself.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn pri" style="cursor:pointer">📤 Upload bill<input type="file" id="pbfile" accept="application/pdf,.pdf,image/*" multiple hidden></label>${pbDesk() ? '<button class="btn" data-act="pbX">Export Excel</button>' : ''}</div></div>
   ${q.map(pbCard).join('')}
