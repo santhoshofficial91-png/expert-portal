@@ -6626,6 +6626,7 @@ function pbMarkAll(){ (F.pbq || []).forEach((c, i) => pbMarks(i)); }
 function viewPbUp(){ setTimeout(pbMarkAll, 0);
   const L = pbAll().filter(d => pbStat(d).st !== 'Booked' && cfOk('pbu', pbCells(d))), q = F.pbq || [];
   return `<div class="head"><div><h1>Upload Purchase Bill</h1><p class="sub">Upload the supplier's bill here instead of WhatsApp (PDF or photo, one bill per file). The AI reads it; check and Save. Branditude bills go to Hariharan, Expert bills to Anbu. Once the purchase invoice is entered in the books it moves to <b>Invoice Booked</b> by itself. The bill file is kept for 10 days, then removed to save space (the details stay).</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn pri" style="cursor:pointer">📤 Upload bill<input type="file" id="pbfile" accept="application/pdf,.pdf,image/*" multiple hidden></label>${pbDesk() ? '<button class="btn" data-act="pbX">Export Excel</button>' : ''}</div></div>
+  <div role="note" style="margin:0 0 12px;padding:10px 14px;border-radius:10px;background:#fff4e5;border:1px solid #f0b46b;color:#92400e;font-size:20px;font-weight:800;line-height:1.3">⚠ Bills are stored only 10 days</div>
   ${q.map(pbCard).join('')}
   <h3 style="margin:14px 0 6px">${pbDesk() ? 'Purchase bill soft copy – waiting to be booked' : 'My bills – waiting to be booked'} (${L.length})</h3>${pbTable(L, 'pbu', false)}`;
 }
