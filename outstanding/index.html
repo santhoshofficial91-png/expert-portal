@@ -389,7 +389,7 @@ select.mdi.dlvy{background:#fde047;color:#713f12;font-weight:700;border-color:#e
 .trk-done .trki{background:#15803d}.trk-bad .trki{background:#b45309}
 .trkx{font-size:14px;line-height:1.5;color:#374151;padding-top:1px}.trks{font-weight:500;color:#111827}.trkp{white-space:pre-wrap}
 @media (max-width:640px){.trkl li{grid-template-columns:88px 32px 1fr;gap:0 8px}.trkl li::before{left:calc(88px + 8px + 15px)}.trki{width:32px;height:32px}.trkd{font-size:12px}.trkx{font-size:13px}}
-</style>
+th.tsh{cursor:pointer;user-select:none;white-space:nowrap}th.tsh:hover{text-decoration:underline}th.tsh::after{content:attr(data-tsd);margin-left:4px;font-size:10px}th.tsh:focus-visible{outline:2px solid #4f46e5;outline-offset:-2px}</style>
 </head>
 <body>
 <div id="app"></div>
@@ -3193,7 +3193,7 @@ function viewAvReg0(m){
   const parties = [...new Set(L.map(x => x.party).filter(Boolean))].sort();
   const cust = m === 'so' || m === 'si' || m === 'cn', tm = x => cust ? partyTeam(x.party) : null, exN = x => cust ? (uname(tm(x).exec) || tm(x).label || '') : (supExecName(x.party, x.gstin) || '');
   const avCells = x => [fmtD(x.date), x.no, VTYPE[x._m], x.party, ...(cust ? [tm(x).area || ''] : []), exN(x), x.ref || '', x.enq || '', inr(x._sg * avTot(x).tx) + ' ' + x._sg * avTot(x).tx, inr(x._sg * avTot(x).total) + ' ' + x._sg * avTot(x).total];
-  L = L.filter(x => cfDateOk('av' + m, x.date) && cfOk('av' + m, avCells(x)) && (!fp || x.party === fp) && (!q || [x.no, x.party, x.ref, x.enq, ...(x.lines || []).map(l => l.name)].join(' ').toLowerCase().includes(q))).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.no).localeCompare(String(b.no), undefined, {numeric:true})); // oldest first: 1, 2, 3… (Santhosh, 02-12-2026)
+  L = L.filter(x => cfDateOk('av' + m, x.date) && cfOk('av' + m, avCells(x)) && (!fp || x.party === fp) && (!q || [x.no, x.party, x.ref, x.enq, ...(x.lines || []).map(l => l.name)].join(' ').toLowerCase().includes(q))).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.no).localeCompare(String(a.no), undefined, {numeric:true})); // oldest first: 1, 2, 3… (Santhosh, 02-12-2026)
   const P = pg(L, 'av' + m, 15), tot = L.reduce((a, x) => a + x._sg * avTot(x).total, 0), ttx = L.reduce((a, x) => a + x._sg * avTot(x).tx, 0);
   const body = P.items.map(x => `<tr class="clk${F['avLast_' + m] === x.id ? ' sel' : ''}" data-act="avOpen" data-m="${x._m}" data-id="${esc(x.id)}" tabindex="0"${x._sg < 0 ? ' style="background:#fff4f2"' : ''}><td class="nowrap">${m === 'si' && isAdm() ? `<input type="checkbox" class="simsel" data-id="${esc(x._m + ':' + x.id)}" ${(F.siSel || new Set()).has(x._m + ':' + x.id) ? 'checked' : ''} aria-label="Select ${esc(x.no)}" style="margin-right:6px">` : ''}${esc(fmtD(x.date))}</td><td class="mono nowrap"><b>${esc(x.no)}</b>${m === 'si' && isAdm() ? (x.mgrMailed ? `<div style="font-size:11px;color:var(--good);font-family:inherit" title="${esc((x.mgrMailed.to || []).join(', '))}">✉ Mail sent ${esc(fmtD(String(x.mgrMailed.at).slice(0, 10)))} ${esc(new Date(x.mgrMailed.at).toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit'}))}${x.mgrMailed.sends > 1 ? ' (' + x.mgrMailed.sends + '×)' : ''}</div>` : '<div style="font-size:11px;color:var(--ink2);font-family:inherit">✉ Mail not sent</div>') : ''}</td><td>${x._sg < 0 ? `<span class="pill bad">${VTYPE[x._m]}</span>` : esc(VTYPE[x._m])}</td><td class="wrap">${esc(x.party)}</td>${cust ? `<td>${esc(tm(x).area || '—')}</td><td>${esc(exN(x) || '—')}</td>` : `<td>${(() => { const e = supExecName(x.party, x.gstin); return e ? esc(e) : e === '' ? '<span class="mut">Not mapped</span> ' + mapSupLink(x.party, x.gstin) : '<span class="mut">Not in Supplier List</span> ' + mapSupLink(); })()}</td>`}<td class="mono">${esc(x.ref || '')}</td><td class="mono">${esc(x.enq || '')}</td><td class="r num">${inr(x._sg * avTot(x).tx)}</td><td class="r num">${inr(x._sg * avTot(x).total)}</td><td class="nowrap">${avActs(x._m, x)}</td></tr>`).join('');
   return `<div class="head"><div><h1>${K.reg}</h1><p class="sub">${BS ? `${m === 'si' ? 'Sales invoices and credit notes' : 'Purchase invoices and debit notes'} (minus) · net taxable value ${inr(ttx)} · ${COS[curCo()].name}` : `${L.length} ${K.one.toLowerCase()}${L.length === 1 ? '' : 's'} in ${COS[curCo()].name} · records only, no stock effect`}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="go" data-k="${K.newK}">+ Create ${K.one}</button>${canStock() || (canPur() && ['pi', 'dn'].includes(m)) ? `<label class="btn" for="${m}_xmlr" style="cursor:pointer">📄 Import Tally XML</label><input id="${m}_xmlr" class="avxml" data-m="${m}" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : ''}<button class="btn" data-act="${BS ? 'netX' : 'avExport'}" data-m="${m}">Export Excel</button>${m === 'si' && isAdm() ? `<label class="btn" style="cursor:pointer"><input type="checkbox" class="simall" data-ids="${esc(P.items.map(x => x._m + ':' + x.id).join(','))}" ${P.items.length && P.items.every(x => (F.siSel || new Set()).has(x._m + ':' + x.id)) ? 'checked' : ''}> Select page</label><button class="btn ${(F.siSel || new Set()).size ? 'pri' : ''}" data-act="siMgr" ${(F.siSel || new Set()).size ? '' : 'disabled'}>✉ Send to managers${(F.siSel || new Set()).size ? ' (' + F.siSel.size + ')' : ''}</button>` : ''}</div></div>
@@ -4332,7 +4332,10 @@ const COLS = {
   act:{h:'', s:()=>'', c:e => ((role() === 'Sub Admin' && !canInv()) || (!isTop() && e.dueLocked)) ? '' : S.editRow === e.id ? `<button class="btn sm sv" data-act="saveRow" data-id="${e.id}">Save</button> <button class="btn sm" data-act="cancelRow" aria-label="Cancel edit">✕</button>` : `<button class="btn sm" data-act="editRow" data-id="${e.id}" ${isTop() ? '' : 'title="You can change the Due on date only once"'}>Edit</button>`},
   remark:{h:'Last Remark', s:e=>e.lastRemark||'', c:e=>e.lastRemark ? `<span class="mut">${esc(e.lastRemark.slice(0,70))}${e.lastRemark.length > 70 ? '…' : ''}</span>` : ''}
 };
-const pg = (list, key, PG = 10) => { const pages = Math.max(1, Math.ceil(list.length / PG)); const cur = Math.min(Math.max(1, F.pgs[key] || 1), pages); return {items:list.slice((cur - 1) * PG, cur * PG), html:pager(cur, pages, list.length, PG, key)}; };
+const pg = (list, key, PG = 10) => { const pages = Math.max(1, Math.ceil(list.length / PG)); const cur = Math.min(Math.max(1, F.pgs[key] || 1), pages), s = window.TSORT_ST && window.TSORT_ST['pg:' + key];
+  if (s){ s.pg = {c:cur, n:PG}; return {items:list, html:pager(cur, pages, list.length, PG, key)}; }   // sorted by a column: all rows are drawn, sorted, and shown a page at a time
+  return {items:list.slice((cur - 1) * PG, cur * PG), html:pager(cur, pages, list.length, PG, key)}; };
+window.TSORT_VIEW = () => S.view; window.TSORT_PAGED = () => { forceRender = true; render(); };
 function pager(cur, pages, n, PG, key = ''){
   if (n === 0) return '';
   let a = Math.max(1, cur - 2), b = Math.min(pages, a + 4); a = Math.max(1, b - 4);
@@ -6737,6 +6740,51 @@ render(); Store.init();
   });
   emit();
 })();
+/* ---------- Click a column heading to sort (Santhosh 07-12-2026): first click ascending, next click descending, and so on.
+   Works on every list table. A paged list is sorted as a whole (all pages), then shown page by page. */
+(function(){
+  var ST = window.TSORT_ST = window.TSORT_ST || {}, MON = {jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+  function txt(td){ if (!td) return ''; var e = td.querySelector('select'); if (e && e.options[e.selectedIndex] && !td.textContent.replace(e.textContent, '').trim()) return e.options[e.selectedIndex].text; e = td.querySelector('input:not([type=checkbox]):not([type=file])'); if (e && !td.textContent.trim()) return e.value; return td.textContent; }
+  function key(s){ s = String(s || '').replace(/\s+/g, ' ').trim(); var m;
+    if ((m = s.match(/^(\d{1,2})[-\/ ]([A-Za-z]{3})[a-z]*[-\/ ,]+(\d{2,4})/)) && MON[m[2].toLowerCase()]) return [0, (m[3].length === 2 ? 2000 + +m[3] : +m[3]) * 1e4 + MON[m[2].toLowerCase()] * 100 + +m[1]];
+    if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return [0, +m[1] * 1e4 + +m[2] * 100 + +m[3]];
+    if ((m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})\b/))) return [0, +m[3] * 1e4 + +m[2] * 100 + +m[1]];
+    var n = s.replace(/^(₹|Rs\.?|INR)\s*/i, '');
+    if ((m = n.match(/^(-?)\s*₹?\s*(-?)([\d,]*\.?\d+)\s*(%|days?|nos|pcs)?$/i))) return [0, ((m[1] || m[2]) ? -1 : 1) * parseFloat(m[3].replace(/,/g, ''))];
+    return [s ? 1 : 2, s.toLowerCase()]; }
+  function cellAt(tr, idx){ var c = 0; for (var i = 0; i < tr.cells.length; i++){ var td = tr.cells[i]; if (idx < c + (td.colSpan || 1)) return idx === c ? td : null; c += td.colSpan || 1; } return null; }
+  function colOf(th){ var c = 0, r = th.parentNode; for (var i = 0; i < r.cells.length && r.cells[i] !== th; i++) c += r.cells[i].colSpan || 1; return c; }
+  function head(tb){ if (!tb.tHead) return null; var R = [].slice.call(tb.tHead.rows).filter(function(r){ return r.querySelector('th'); }); return R[R.length - 1] || null; }
+  function fixedRow(tr){ return /(^|\s)(cfr|frow|fgap|egap|newrow|tot|total|ftot|gmtot)(\s|$)/.test(tr.className) || /^\s*(total|grand total)\b/i.test(tr.cells[0] ? tr.cells[0].textContent : ''); }
+  function mainRow(tr, w){ if (fixedRow(tr)) return false; if (tr.cells.length === 1 && (tr.cells[0].colSpan || 1) > 1) return false; if (/(^|\s)(det|detail|sub|exp|gmdet|lines|more)(\s|$)/.test(tr.className)) return false; return tr.cells.length >= Math.min(2, w); }
+  function tkey(tb){ var p = tb.closest('.tw') || tb, n = p.nextElementSibling, g = 0;
+    while (n && g++ < 3){ var b = n.matches && n.matches('[data-pk]') ? n : n.querySelector && n.querySelector('[data-pk]'); if (b) return 'pg:' + b.getAttribute('data-pk'); n = n.nextElementSibling; }
+    var all = [].slice.call(document.querySelectorAll((window.TSORT_ROOT || '#app') + ' table')); return 't:' + (window.TSORT_VIEW ? window.TSORT_VIEW() : '') + ':' + all.indexOf(tb); }
+  function skip(tb){ return tb.classList.contains('mtab') || tb.classList.contains('nosort') || tb.classList.contains('acm') || !!tb.closest('form,#mform,.nosort,.ovl,[role=dialog]'); }
+  function apply(tb){
+    if (skip(tb)) return; var hr = head(tb); if (!hr || !tb.tBodies[0]) return; var k = tkey(tb), s = ST[k];
+    [].forEach.call(hr.cells, function(th){ if (!th.textContent.trim() || th.querySelector('input,select,button')) return; th.classList.add('tsh'); th.setAttribute('tabindex', '0'); th.setAttribute('role', 'button'); var on = s && s.i === colOf(th); th.setAttribute('aria-sort', on ? (s.d > 0 ? 'ascending' : 'descending') : 'none'); th.dataset.tsd = on ? (s.d > 0 ? '▲' : '▼') : ''; });
+    if (!s) return; var w = 0; [].forEach.call(hr.cells, function(c){ w += c.colSpan || 1; });
+    var sig = k + '|' + s.i + '|' + s.d + '|' + tb.tBodies[0].rows.length; if (tb.dataset.tsig === sig) return;
+    var body = tb.tBodies[0], rows = [].slice.call(body.rows), top = [], bot = [], G = [], cur = null, seen = false;
+    rows.forEach(function(tr){ if (fixedRow(tr)){ (seen ? bot : top).push(tr); return; } if (mainRow(tr, w)){ cur = {m:tr, r:[tr]}; G.push(cur); seen = true; } else if (cur) cur.r.push(tr); else top.push(tr); });
+    if (G.length < 2 && !s.pg){ tb.dataset.tsig = sig; return; }
+    G.forEach(function(g, j){ g.k = key(txt(cellAt(g.m, s.i))); g.j = j; });
+    G.sort(function(a, b){ if (a.k[0] !== b.k[0]) return a.k[0] - b.k[0]; var x = a.k[1], y = b.k[1], c = typeof x === 'number' ? x - y : String(x).localeCompare(String(y), undefined, {numeric:true}); return c ? c * s.d : a.j - b.j; });
+    var f = document.createDocumentFragment(); top.forEach(function(r){ f.appendChild(r); });
+    G.forEach(function(g, j){ var hide = s.pg && (j < (s.pg.c - 1) * s.pg.n || j >= s.pg.c * s.pg.n); g.r.forEach(function(r){ if (hide) r.style.display = 'none'; else if (r.dataset.tsh) r.style.display = ''; if (hide) r.dataset.tsh = '1'; f.appendChild(r); }); });
+    bot.forEach(function(r){ f.appendChild(r); }); body.appendChild(f); tb.dataset.tsig = sig; }
+  function applyAll(){ [].forEach.call(document.querySelectorAll((window.TSORT_ROOT || '#app') + ' ' + (window.TSORT_SEL || 'table')), function(tb){ try { apply(tb); } catch(e){} }); }
+  window.TSORT_APPLY = applyAll; window.TSORT_ONE = function(tb){ try { apply(tb); } catch(e){} };
+  var q = 0; function sched(){ if (q) return; q = 1; (window.requestAnimationFrame || setTimeout)(function(){ q = 0; applyAll(); }); }
+  function start(){ var r = document.querySelector(window.TSORT_ROOT || '#app') || document.body; new MutationObserver(sched).observe(r, {childList:true, subtree:true}); sched(); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+  function hit(th){ var tb = th.closest('table'), k = tkey(tb), i = colOf(th), s = ST[k]; ST[k] = {i:i, d:s && s.i === i ? -s.d : 1}; tb.dataset.tsig = '';
+    if (k.indexOf('pg:') === 0 && window.TSORT_PAGED) window.TSORT_PAGED(k.slice(3)); else { apply(tb); if (window.TSORT_AFTER) window.TSORT_AFTER(tb); } }
+  document.addEventListener('click', function(e){ var th = e.target.closest && e.target.closest('th.tsh'); if (!th || e.target.closest('input,select,button,a,label')) return; hit(th); });
+  document.addEventListener('keydown', function(e){ var th = e.target.closest && e.target.closest('th.tsh'); if (th && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); hit(th); } });
+})();
+
 </script>
 </body>
 </html>

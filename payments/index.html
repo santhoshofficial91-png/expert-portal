@@ -188,7 +188,7 @@ header .me{gap:14px}.so{display:inline-flex;align-items:center;gap:8px;height:40
 .saco{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;border:0;background:transparent;border-radius:7px;padding:7px 10px;font:inherit;font-size:13px;cursor:pointer;color:#1f2937}.saco span{font-size:12px;color:#6b7280}.saco.on,.saco:hover{background:#eef2ff}
 .sacm{margin:6px 8px;font-size:13px;color:#6b7280}.sacm.bad{color:#b42318;font-weight:600}
 input.supok{border-color:#16a34a!important;background:#f0fdf4!important}input.supbad{border-color:#dc2626!important}
-</style>
+th.tsh{cursor:pointer;user-select:none;white-space:nowrap}th.tsh:hover{text-decoration:underline}th.tsh::after{content:attr(data-tsd);margin-left:4px;font-size:10px}th.tsh:focus-visible{outline:2px solid #4f46e5;outline-offset:-2px}</style>
 <script>try{if(window.parent!==window&&/[?&]embed=1/.test(location.search))document.documentElement.classList.add("embed")}catch(e){}</script><style>html.embed #login:not(.noacc){display:none!important}html.embed body{background:#f6f5fb}</style>
 <style>
 /* compact tables inside the portal: fit on one screen where possible, scroll only the very wide ones */
@@ -456,7 +456,7 @@ function poTyped(){var o={};if(fpage()!=='po')return o;var r=document.querySelec
 function applyFilters(){var page=fpage(),f=Object.assign({},FIL[page],poTyped()),act=Object.keys(f).filter(function(k){return f[k]}),n=0,t=0,ti_=0;
  [].forEach.call(document.querySelectorAll('#view .ftab'),function(tb){var off=tb.dataset.off!=null?+tb.dataset.off:(ME.role==='exe'&&page==='pay'?1:0);
   [].forEach.call(tb.tBodies[0].rows,function(tr){if(tr.classList.contains('newrow')||tr.querySelector('td[colspan]'))return;t++;var ok=true;act.forEach(function(k){if(!ok)return;var c=FC[page][+k],cell=tr.cells[+k+off];if(!cell)return;var txt=fcell(cell),q=f[k];if(c[0]==='d'){ok=txt===dt(q)||txt.indexOf(dt(q))>=0}else if(c[0]==='l'||c[0]==='n'){ok=txt.toLowerCase().indexOf(q.toLowerCase())>=0&&(c[0]==='n'?txt.trim().toLowerCase()===q.trim().toLowerCase():true)}else ok=fnorm(txt).indexOf(fnorm(q))>=0||smatch(txt,q)});tr.style.display=ok?'':'none';tr.dataset.fok=ok?'1':'0';if(ok)n++});
-  paginate(tb,page,ti_++);ftotals(tb,act.length>0)});
+  if(window.TSORT_ONE)TSORT_ONE(tb);paginate(tb,page,ti_++);ftotals(tb,act.length>0)});
  [].forEach.call(document.querySelectorAll('#view .fcount'),function(el){el.textContent=act.length?'Showing '+n+' of '+t+' requests':''});[].forEach.call(document.querySelectorAll('#view .fclr'),function(cl){cl.style.display=act.length?'':'none'})}
 var EXP=[],EEDIT=null,EUNL=null;
 var ECOL={1:'req_name',2:'req_date',3:'purpose',4:'paid_to',5:'amount',6:'status',7:'requester_remark',8:'accounts_remark',9:'pr_status',10:'paid_at',14:'priority',15:'enq',16:'debit_to',17:'department'};
@@ -1342,6 +1342,52 @@ function attAfter(kind,saving){var fk=kind==='exp'?'ef':'rf',L=(ATTF[fk]||[]).sl
   if(window.prFilesChanged)window.prFilesChanged(kind);
   ok=$('ok');if(ok){ok.className='ok';ok.textContent=(ok.textContent?ok.textContent+' ':'')+n+' file'+(n===1?'':'s')+' attached to '+id+'.'+(bad.length?' Not attached: '+bad.join('; '):'')}
  }).catch(function(e){var ok=$('ok');if(ok)ok.textContent='Request saved, but the files could not be attached: '+e.message})}
+window.TSORT_ROOT='#view';window.TSORT_SEL='.ftab';window.TSORT_VIEW=function(){try{return fpage()}catch(e){return ''}};window.TSORT_AFTER=function(){applyFilters()};
+/* ---------- Click a column heading to sort (Santhosh 07-12-2026): first click ascending, next click descending, and so on.
+   Works on every list table. A paged list is sorted as a whole (all pages), then shown page by page. */
+(function(){
+  var ST = window.TSORT_ST = window.TSORT_ST || {}, MON = {jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+  function txt(td){ if (!td) return ''; var e = td.querySelector('select'); if (e && e.options[e.selectedIndex] && !td.textContent.replace(e.textContent, '').trim()) return e.options[e.selectedIndex].text; e = td.querySelector('input:not([type=checkbox]):not([type=file])'); if (e && !td.textContent.trim()) return e.value; return td.textContent; }
+  function key(s){ s = String(s || '').replace(/\s+/g, ' ').trim(); var m;
+    if ((m = s.match(/^(\d{1,2})[-\/ ]([A-Za-z]{3})[a-z]*[-\/ ,]+(\d{2,4})/)) && MON[m[2].toLowerCase()]) return [0, (m[3].length === 2 ? 2000 + +m[3] : +m[3]) * 1e4 + MON[m[2].toLowerCase()] * 100 + +m[1]];
+    if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return [0, +m[1] * 1e4 + +m[2] * 100 + +m[3]];
+    if ((m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})\b/))) return [0, +m[3] * 1e4 + +m[2] * 100 + +m[1]];
+    var n = s.replace(/^(₹|Rs\.?|INR)\s*/i, '');
+    if ((m = n.match(/^(-?)\s*₹?\s*(-?)([\d,]*\.?\d+)\s*(%|days?|nos|pcs)?$/i))) return [0, ((m[1] || m[2]) ? -1 : 1) * parseFloat(m[3].replace(/,/g, ''))];
+    return [s ? 1 : 2, s.toLowerCase()]; }
+  function cellAt(tr, idx){ var c = 0; for (var i = 0; i < tr.cells.length; i++){ var td = tr.cells[i]; if (idx < c + (td.colSpan || 1)) return idx === c ? td : null; c += td.colSpan || 1; } return null; }
+  function colOf(th){ var c = 0, r = th.parentNode; for (var i = 0; i < r.cells.length && r.cells[i] !== th; i++) c += r.cells[i].colSpan || 1; return c; }
+  function head(tb){ if (!tb.tHead) return null; var R = [].slice.call(tb.tHead.rows).filter(function(r){ return r.querySelector('th'); }); return R[R.length - 1] || null; }
+  function fixedRow(tr){ return /(^|\s)(cfr|frow|fgap|egap|newrow|tot|total|ftot|gmtot)(\s|$)/.test(tr.className) || /^\s*(total|grand total)\b/i.test(tr.cells[0] ? tr.cells[0].textContent : ''); }
+  function mainRow(tr, w){ if (fixedRow(tr)) return false; if (tr.cells.length === 1 && (tr.cells[0].colSpan || 1) > 1) return false; if (/(^|\s)(det|detail|sub|exp|gmdet|lines|more)(\s|$)/.test(tr.className)) return false; return tr.cells.length >= Math.min(2, w); }
+  function tkey(tb){ var p = tb.closest('.tw') || tb, n = p.nextElementSibling, g = 0;
+    while (n && g++ < 3){ var b = n.matches && n.matches('[data-pk]') ? n : n.querySelector && n.querySelector('[data-pk]'); if (b) return 'pg:' + b.getAttribute('data-pk'); n = n.nextElementSibling; }
+    var all = [].slice.call(document.querySelectorAll((window.TSORT_ROOT || '#app') + ' table')); return 't:' + (window.TSORT_VIEW ? window.TSORT_VIEW() : '') + ':' + all.indexOf(tb); }
+  function skip(tb){ return tb.classList.contains('mtab') || tb.classList.contains('nosort') || tb.classList.contains('acm') || !!tb.closest('form,#mform,.nosort,.ovl,[role=dialog]'); }
+  function apply(tb){
+    if (skip(tb)) return; var hr = head(tb); if (!hr || !tb.tBodies[0]) return; var k = tkey(tb), s = ST[k];
+    [].forEach.call(hr.cells, function(th){ if (!th.textContent.trim() || th.querySelector('input,select,button')) return; th.classList.add('tsh'); th.setAttribute('tabindex', '0'); th.setAttribute('role', 'button'); var on = s && s.i === colOf(th); th.setAttribute('aria-sort', on ? (s.d > 0 ? 'ascending' : 'descending') : 'none'); th.dataset.tsd = on ? (s.d > 0 ? '▲' : '▼') : ''; });
+    if (!s) return; var w = 0; [].forEach.call(hr.cells, function(c){ w += c.colSpan || 1; });
+    var sig = k + '|' + s.i + '|' + s.d + '|' + tb.tBodies[0].rows.length; if (tb.dataset.tsig === sig) return;
+    var body = tb.tBodies[0], rows = [].slice.call(body.rows), top = [], bot = [], G = [], cur = null, seen = false;
+    rows.forEach(function(tr){ if (fixedRow(tr)){ (seen ? bot : top).push(tr); return; } if (mainRow(tr, w)){ cur = {m:tr, r:[tr]}; G.push(cur); seen = true; } else if (cur) cur.r.push(tr); else top.push(tr); });
+    if (G.length < 2 && !s.pg){ tb.dataset.tsig = sig; return; }
+    G.forEach(function(g, j){ g.k = key(txt(cellAt(g.m, s.i))); g.j = j; });
+    G.sort(function(a, b){ if (a.k[0] !== b.k[0]) return a.k[0] - b.k[0]; var x = a.k[1], y = b.k[1], c = typeof x === 'number' ? x - y : String(x).localeCompare(String(y), undefined, {numeric:true}); return c ? c * s.d : a.j - b.j; });
+    var f = document.createDocumentFragment(); top.forEach(function(r){ f.appendChild(r); });
+    G.forEach(function(g, j){ var hide = s.pg && (j < (s.pg.c - 1) * s.pg.n || j >= s.pg.c * s.pg.n); g.r.forEach(function(r){ if (hide) r.style.display = 'none'; else if (r.dataset.tsh) r.style.display = ''; if (hide) r.dataset.tsh = '1'; f.appendChild(r); }); });
+    bot.forEach(function(r){ f.appendChild(r); }); body.appendChild(f); tb.dataset.tsig = sig; }
+  function applyAll(){ [].forEach.call(document.querySelectorAll((window.TSORT_ROOT || '#app') + ' ' + (window.TSORT_SEL || 'table')), function(tb){ try { apply(tb); } catch(e){} }); }
+  window.TSORT_APPLY = applyAll; window.TSORT_ONE = function(tb){ try { apply(tb); } catch(e){} };
+  var q = 0; function sched(){ if (q) return; q = 1; (window.requestAnimationFrame || setTimeout)(function(){ q = 0; applyAll(); }); }
+  function start(){ var r = document.querySelector(window.TSORT_ROOT || '#app') || document.body; new MutationObserver(sched).observe(r, {childList:true, subtree:true}); sched(); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+  function hit(th){ var tb = th.closest('table'), k = tkey(tb), i = colOf(th), s = ST[k]; ST[k] = {i:i, d:s && s.i === i ? -s.d : 1}; tb.dataset.tsig = '';
+    if (k.indexOf('pg:') === 0 && window.TSORT_PAGED) window.TSORT_PAGED(k.slice(3)); else { apply(tb); if (window.TSORT_AFTER) window.TSORT_AFTER(tb); } }
+  document.addEventListener('click', function(e){ var th = e.target.closest && e.target.closest('th.tsh'); if (!th || e.target.closest('input,select,button,a,label')) return; hit(th); });
+  document.addEventListener('keydown', function(e){ var th = e.target.closest && e.target.closest('th.tsh'); if (th && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); hit(th); } });
+})();
+
 </script>
 <!-- v: executive entry row at bottom -->
 </body>
