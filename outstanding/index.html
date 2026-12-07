@@ -6532,6 +6532,8 @@ let PB_IX = null;
 function pbStat(d){
   if (!PB_IX || PB_IX.v !== DV){ const M = new Map(); D.mat_pi.forEach(x => { const k = (x.co || 'E') + '|' + pbInvKey(x.no); (M.get(k) || M.set(k, []).get(k)).push(x); }); PB_IX = {v:DV, M, C:new Map()}; }
   if (PB_IX.C.has(d.id)) return PB_IX.C.get(d.id);
+  // booked by hand (Admin / Sub Admin / Hariharan) once it is in the accounts
+  if (d.st === 'Booked'){ const r = {st:'Booked', hand:true, why:''}; PB_IX.C.set(d.id, r); return r; }
   const L = PB_IX.M.get((d.co || 'E') + '|' + pbInvKey(d.invNo)) || [], g = String(d.gstin || '').toUpperCase(), nk = normName(d.supplier).split(' ')[0] || '';
   const x = L.find(x => g && String(x.gstin || '').toUpperCase() === g) || L.find(x => nk && normName(x.party).includes(nk)) || (L.length === 1 ? L[0] : null);
   let r = {st:'Received'};
@@ -6541,11 +6543,11 @@ function pbStat(d){
     r = {st:why.length ? 'Check' : 'Booked', pi:x, why:why.join(', ')}; }
   PB_IX.C.set(d.id, r); return r;
 }
-const pbPill = s => s.st === 'Booked' ? '<span class="pill good">Invoice Booked</span>' : s.st === 'Check' ? `<span class="pill warn" title="${esc(s.why)}">Check – ${esc(s.why)}</span>` : '<span class="pill info">Soft copy received</span>';
+const pbPill = s => s.st === 'Booked' ? '<span class="pill good">Invoice Booked</span>' : s.st === 'Check' ? `<span class="pill warn" title="${esc(s.why)}">Check – ${esc(s.why)}</span>` : '<span class="pill info">Pending for Booking</span>';
 // what each person sees: Admin / Sub Admin all, Hariharan the Branditude bills, Anbu the Expert bills, everyone their own uploads
 const pbMine = d => isTop() || d.by === S.me || (S.me === HARI_ID && d.co === 'B') || (S.me === FIN_ID && d.co === 'E');
 const pbAll = () => [...D.pbill.values()].filter(pbMine).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
-const pbCells = d => { const s = pbStat(d); return [fmtD(String(d.at || '').slice(0, 10)), uname(d.by) || '', PB_CO[d.co] || '', d.supplier, d.invNo, fmtD(d.invDate), inr(+d.amount || 0) + ' ' + d.amount, [d.enq, d.po].filter(Boolean).join(' '), s.st === 'Booked' ? 'Invoice Booked ' + (s.pi ? s.pi.no : '') : s.st === 'Check' ? 'Check ' + s.why : 'Soft copy received']; };
+const pbCells = d => { const s = pbStat(d); return [fmtD(String(d.at || '').slice(0, 10)), uname(d.by) || '', PB_CO[d.co] || '', d.supplier, d.invNo, fmtD(d.invDate), inr(+d.amount || 0) + ' ' + d.amount, [d.enq, d.po].filter(Boolean).join(' '), s.st === 'Booked' ? 'Invoice Booked ' + (s.pi ? s.pi.no : '') : s.st === 'Check' ? 'Check ' + s.why : 'Pending for Booking']; };
 async function pbFiles(id){ const q = await Store.sb.storage.from('pr-files').list('pbill/' + id, {limit:20, sortBy:{column:'created_at', order:'asc'}}); if (q.error) throw q.error; return (q.data || []).filter(f => f.name && f.id); }
 async function pbOpen(id){ let L = []; try { L = await pbFiles(id); } catch(e){ toast('Could not open: ' + e.message); return; } if (!L.length){ toast('No file kept for this bill.'); return; }
   const q = await Store.sb.storage.from('pr-files').createSignedUrl('pbill/' + id + '/' + L[0].name, 3600); if (q.error){ toast('Could not open: ' + q.error.message); return; } window.open(q.data.signedUrl, '_blank', 'noopener'); }
@@ -6616,7 +6618,7 @@ async function pbSave(i, b){
 function pbTable(L, key, booked){
   const P = pg(L, key, 15);
   const body = P.items.map(d => { const s = pbStat(d), ed = !booked && s.st !== 'Booked' && (d.by === S.me || pbDesk());
-    return `<tr><td class="nowrap">${fmtD(String(d.at || '').slice(0, 10))}</td><td>${esc(uname(d.by) || '—')}</td><td>${esc(PB_CO[d.co] || '—')}</td><td class="wrap">${esc(d.supplier)}</td><td class="mono">${esc(d.invNo)}</td><td class="nowrap">${fmtD(d.invDate)}</td><td class="r num">${inr(+d.amount || 0)}</td><td class="mono" style="font-size:12px">${esc([d.enq, d.po].filter(Boolean).join(' · ') || '—')}</td><td style="font-size:12px;white-space:normal;max-width:200px">${pbPill(s)}${s.pi ? `<div class="mut" style="font-size:11px;margin-top:2px">${esc(s.pi.no)} · ${fmtD(s.pi.date)} · ${inr(+s.pi.total || 0)}</div>` : ''}</td>
+    return `<tr><td class="nowrap">${fmtD(String(d.at || '').slice(0, 10))}</td><td>${esc(uname(d.by) || '—')}</td><td>${esc(PB_CO[d.co] || '—')}</td><td class="wrap">${esc(d.supplier)}</td><td class="mono">${esc(d.invNo)}</td><td class="nowrap">${fmtD(d.invDate)}</td><td class="r num">${inr(+d.amount || 0)}</td><td class="mono" style="font-size:12px">${esc([d.enq, d.po].filter(Boolean).join(' · ') || '—')}</td><td style="font-size:12px;white-space:normal;max-width:200px">${pbDesk() && !s.pi ? `<select class="mdi" data-pbst="${esc(d.id)}" aria-label="Status of ${esc(d.invNo)}" style="min-width:150px"><option value="" ${s.st !== 'Booked' ? 'selected' : ''}>Pending for Booking</option><option value="Booked" ${s.st === 'Booked' ? 'selected' : ''}>Booked</option></select>${s.st === 'Check' ? `<div style="color:#92400e;margin-top:2px">Check – ${esc(s.why)}</div>` : ''}${d.bookedBy ? `<div class="mut" style="font-size:11px;margin-top:2px">by ${esc(uname(d.bookedBy) || '')} · ${fmtD(String(d.bookedAt || '').slice(0, 10))}</div>` : ''}` : pbPill(s)}${s.pi ? `<div class="mut" style="font-size:11px;margin-top:2px">${esc(s.pi.no)} · ${fmtD(s.pi.date)} · ${inr(+s.pi.total || 0)}</div>` : ''}</td>
       <td><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start"><button class="btn sm" data-act="pbView" data-id="${esc(d.id)}">👁 Bill</button>${ed ? `<button class="btn sm" data-act="pbEdit" data-id="${esc(d.id)}">Edit</button>` : ''}${isAdm() ? `<button class="btn sm dng" data-act="pbDel" data-id="${esc(d.id)}">Delete</button>` : ''}</div></td></tr>`; }).join('');
   return `<div class="tw"><table><thead><tr><th>Uploaded</th><th>Uploaded by</th><th>Bill to</th><th>Supplier</th><th>Bill no</th><th>Bill date</th><th class="r">Amount</th><th>ENQ / PO</th><th>${booked ? 'Invoice Booked' : 'Status'}</th><th></th></tr>${cfRow(key, 9, 1)}</thead><tbody>${body || `<tr><td colspan="10" class="empty">${booked ? 'No booked bills yet.' : 'No bills waiting.'}</td></tr>`}</tbody></table></div>${P.html}`;
 }
@@ -6631,6 +6633,10 @@ function viewPbBook(){
   const L = pbAll().filter(d => pbStat(d).st === 'Booked' && cfOk('pbb', pbCells(d)));
   return `<div class="head"><div><h1>Invoice Booked</h1><p class="sub">Uploaded bills whose purchase invoice is in the books (same bill number, amount and date).</p></div>${pbDesk() ? '<button class="btn" data-act="pbX">Export Excel</button>' : ''}</div>${pbTable(L, 'pbb', true)}`;
 }
+document.addEventListener('change', async ev => { const t = ev.target; if (!t.dataset || !t.dataset.pbst || !pbDesk()) return; const d = D.pbill.get(t.dataset.pbst); if (!d) return;
+  const st = t.value === 'Booked' ? 'Booked' : '', nd = {...d, st, bookedBy:st ? S.me : '', bookedAt:st ? nowISO() : ''};
+  try { await Store.set('pbill', d.id, nd); await logAct('Purchase', `Purchase bill ${d.supplier} ${d.invNo}: ${st ? 'Booked' : 'Pending for Booking'}`); if (st && d.by && d.by !== S.me) Store.set('chats', uid('c'), {from:S.me, to:d.by, text:`✅ Your purchase bill ${d.supplier} · ${d.invNo} is booked.`, at:nowISO()}).catch(() => {});
+    toastOk(`${d.invNo}: ${st ? 'Invoice Booked' : 'Pending for Booking'}.`); forceRender = true; render(); } catch(e){ toast('Not saved: ' + (e.message || e)); } });
 const PBACT = {
   pbSave:t => pbSave(+t.dataset.i, t),
   pbRead:t => { const c = F.pbq && F.pbq[+t.dataset.i]; if (c && c.file) pbRead(c); },
@@ -6639,7 +6645,7 @@ const PBACT = {
   pbEdit:t => { const d = D.pbill.get(t.dataset.id); if (!d) return; F.pbq = F.pbq || []; if (F.pbq.some(c => c.edit === d.id)) return; F.pbq.unshift({k:uid('q'), edit:d.id, name:'Edit ' + d.invNo, msg:'Change and press Save.', x:{co:d.co, supplier:d.supplier, gstin:d.gstin, invNo:d.invNo, invDate:d.invDate, amount:d.amount, enq:d.enq, po:d.po, remarks:d.remarks}}); ACT.nav({dataset:{k:'pb_up'}}); forceRender = true; render(); window.scrollTo(0, 0); },
   pbDel:async t => { if (!isAdm()) return; const d = D.pbill.get(t.dataset.id); if (!d || !confirm(`Delete the uploaded bill ${d.invNo} of ${d.supplier}?`)) return; try { const L = await pbFiles(d.id); if (L.length) await Store.sb.storage.from('pr-files').remove(L.map(f => 'pbill/' + d.id + '/' + f.name)); } catch(e){} await Store.del('pbill', d.id); await logAct('Purchase', 'Purchase bill deleted: ' + d.supplier + ' ' + d.invNo); forceRender = true; render(); },
   pbX:() => exportSheet('Purchase_bills', 'Purchase bills', ['Uploaded', 'Uploaded by', 'Bill to', 'Supplier', 'Supplier GSTIN', 'Bill no', 'Bill date', 'Amount', 'ENQ', 'PO', 'Status', 'Purchase invoice in books', 'Remarks'],
-    pbAll().map(d => { const s = pbStat(d); return [String(d.at || '').slice(0, 10), uname(d.by) || '', PB_CO[d.co] || '', d.supplier, d.gstin || '', d.invNo, d.invDate, +d.amount || 0, d.enq || '', d.po || '', s.st === 'Booked' ? 'Invoice Booked' : s.st === 'Check' ? 'Check: ' + s.why : 'Soft copy received', s.pi ? s.pi.no + ' ' + s.pi.date : '', d.remarks || '']; }), [11, 14, 11, 30, 17, 16, 11, 12, 10, 14, 22, 24, 24]),
+    pbAll().map(d => { const s = pbStat(d); return [String(d.at || '').slice(0, 10), uname(d.by) || '', PB_CO[d.co] || '', d.supplier, d.gstin || '', d.invNo, d.invDate, +d.amount || 0, d.enq || '', d.po || '', s.st === 'Booked' ? 'Invoice Booked' : s.st === 'Check' ? 'Check: ' + s.why : 'Pending for Booking', s.pi ? s.pi.no + ' ' + s.pi.date : '', d.remarks || '']; }), [11, 14, 11, 30, 17, 16, 11, 12, 10, 14, 22, 24, 24]),
 };
 
 Object.assign(ACT, MATACT); Object.assign(ACT, PBACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
