@@ -1,0 +1,2 @@
+-- daily 02:40 IST: remove Purchase Bills Upload files older than 10 days (edge function pbill-clean) – applied 07-12-2026
+select cron.schedule('pbill-clean-daily', '10 21 * * *', $$select net.http_post(url:='https://ogvltuavclcgbxlyxkhs.supabase.co/functions/v1/pbill-clean', headers:=jsonb_build_object('Content-Type','application/json','x-cron-key',(select v from public.app_secrets where k='mail_cron')), body:='{}'::jsonb, timeout_milliseconds:=120000)$$);
