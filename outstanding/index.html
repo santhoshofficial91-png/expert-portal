@@ -4799,6 +4799,20 @@ function dlvDispCells(d){
     <td><input class="mdi" data-dn1="${esc(d.id)}" value="${esc(n1v)}" placeholder="${d.mode ? (cr ? 'Courier name' : 'Driver name') : 'Driver / courier name'}" aria-label="Driver name or courier name" style="min-width:110px;max-width:150px"></td>
     <td><input class="mdi" data-dn2="${esc(d.id)}" value="${esc(n2v)}" placeholder="${d.mode ? (cr ? 'LR / docket no' : 'Vehicle no') : 'Vehicle no / LR no'}" aria-label="Vehicle number or LR number" style="min-width:105px;max-width:140px"></td>`;
 }
+// transport cost of this delivery, typed by the delivery team, for later reports per ENQ / invoice (Santhosh 07-12-2026)
+function dlvTcCell(d){
+  const v = d.tCharge === undefined || d.tCharge === null || d.tCharge === '' ? '' : d.tCharge;
+  if (!dlvCanDispatch() || d.status === 'Cancelled') return v === '' ? '<span class="mut">—</span>' : `<span class="num">${inr(+v)}</span>`;
+  return `<input class="mdi" data-dtc="${esc(d.id)}" value="${esc(v)}" inputmode="decimal" placeholder="₹ amount" aria-label="Transport charges of ${esc(d.no)}" style="min-width:90px;max-width:120px">`;
+}
+async function dlvSetTc(id, raw){
+  const d = D.dlv.get(id); if (!d || !dlvCanDispatch()) return; const t = String(raw || '').replace(/[₹,\s]/g, '');
+  if (t !== '' && !(+t >= 0)){ toast('Type the transport charges as an amount, e.g. 1500.'); return; }
+  const v = t === '' ? '' : r2(+t); if (String(v) === String(d.tCharge ?? '')) return;
+  await Store.set('dlv', id, {...d, tCharge:v, tcBy:S.me, tcAt:nowISO(), log:[...(d.log || []), {at:nowISO(), by:S.me, what:'Transport charges ' + (v === '' ? 'cleared' : inr(v))}]});
+  toastOk(`${d.no}: transport charges ${v === '' ? 'cleared' : inr(v) + ' saved'}.`);
+}
+document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.dtc) dlvSetTc(t.dataset.dtc, t.value).catch(e => toast('Not saved: ' + (e.message || e))); });
 function dlvFilesCell(d){
   const has = dlvHas(d.id), up = dlvCanDispatch() && d.status !== 'Cancelled' && d.status !== 'Returned';
   if (!up && !(isTop() && has)) return '';   // Sub Admins (view only) can still open the uploaded proof
@@ -4808,8 +4822,8 @@ function dlvActs(d){ return `<div style="display:flex;flex-direction:column;gap:
 function dlvTable(list, empty){
   const P = pg(list, 'dlv_' + S.view, 15);
   const body = P.items.map(d => `<tr><td><b class="mono">${esc(d.no)}</b><div class="mut" style="font-size:11px">${fmtD(d.date)}</div></td><td><b${dlvLate(d) ? ' style="color:#c0392b" title="Delivery date passed"' : ''}>${fmtD(d.dlvDate)}</b></td><td class="wrap">${esc(d.party)}<div class="mut" style="font-size:11px">by ${esc(uname(d.by) || '—')}</div></td><td>${dlvEnqs(d).map(esc).join('<br>') || '—'}</td><td class="mono">${esc(d.soNo || '—')}</td>
-    <td class="wrap" style="font-size:12px">${(d.lines || []).map(l => `${esc(l.name)} <b>${l.qty}</b>${l.unit ? ' ' + esc(l.unit) : ''}`).join('<br>')}</td>${dlvDispCells(d)}<td>${dlvInvCell(d)}</td><td>${dlvActs(d)}</td>${dlvCanDispatch() ? `<td>${dlvFilesCell(d)}</td>` : ''}</tr>`).join('');
-  return `<div class="tw"><table><thead><tr><th>DR No / date</th><th>Delivery date</th><th>Customer</th><th>ENQ</th><th>SO No</th><th>Products</th><th>Status</th><th>Transporter / Courier</th><th>Driver name / Courier name</th><th>Vehicle no / LR no</th><th>Invoice</th><th></th>${dlvCanDispatch() ? '<th>Proof of delivery</th>' : ''}</tr></thead><tbody>${body || `<tr><td colspan="15" class="empty">${empty}</td></tr>`}</tbody></table></div>${P.html}`;
+    <td class="wrap" style="font-size:12px">${(d.lines || []).map(l => `${esc(l.name)} <b>${l.qty}</b>${l.unit ? ' ' + esc(l.unit) : ''}`).join('<br>')}</td>${dlvDispCells(d)}<td>${dlvInvCell(d)}</td><td>${dlvTcCell(d)}</td><td>${dlvActs(d)}</td>${dlvCanDispatch() ? `<td>${dlvFilesCell(d)}</td>` : ''}</tr>`).join('');
+  return `<div class="tw"><table><thead><tr><th>DR No / date</th><th>Delivery date</th><th>Customer</th><th>ENQ</th><th>SO No</th><th>Products</th><th>Status</th><th>Transporter / Courier</th><th>Driver name / Courier name</th><th>Vehicle no / LR no</th><th>Invoice</th><th>Transport charges</th><th></th>${dlvCanDispatch() ? '<th>Proof of delivery</th>' : ''}</tr></thead><tbody>${body || `<tr><td colspan="15" class="empty">${empty}</td></tr>`}</tbody></table></div>${P.html}`;
 }
 /* Preview: the same print format as the Sales Order / DC */
 function dlvPrintHTML(d){
@@ -6379,16 +6393,24 @@ async function dlvInvView(id){
   if (q.error){ toast('Could not open the invoice: ' + q.error.message); return; } window.open(q.data.signedUrl, '_blank', 'noopener');
 }
 function soOfDlv(d){ return d.so ? D.mat_so.get(d.so) : null; }
+// what the delivery team filled – Accounts needs the vehicle / transporter to raise the e-way bill (Santhosh 07-12-2026)
+function dlvDispInfo(d){
+  const cr = d.mode === 'Courier', row = (k, v) => v ? `<div><span class="mut">${k}:</span> <b>${esc(v)}</b></div>` : '';
+  const ship = d.shipSame === false || d.ship1 || d.shipName ? [d.shipName, d.ship1, d.ship2, d.ship3].filter(Boolean).join(', ') : [d.addr1, d.addr2, d.addr3].filter(Boolean).join(', ');
+  const L = [row('Mode', d.mode), cr ? row('Courier', d.cName) + row('Docket / LR no', d.docket) + row('Courier mobile', d.cMob) : row('Transporter', d.tName) + row('Driver', d.driver) + row('Driver mobile', d.driverMob) + row('Vehicle no', d.vehicle) + row('LR no', d.lr),
+    row('Delivery date', d.dlvDate ? fmtD(d.dlvDate) : ''), row('Ship to', ship), row('Note', d.note)].join('');
+  return L || '<span class="mut">Not filled yet by the delivery team</span>';
+}
 function viewDlvInv(){
   const L = dlvAll().filter(d => dlvInvSt(d) === 'Requested').sort((a, b) => String(a.inv.at || '').localeCompare(String(b.inv.at || '')));
   const P = pg(L, 'dlv_inv', 15);
   const body = P.items.map(d => { const iv = d.inv || {}, busy = DINV_BUSY[d.id]; return `<tr><td><b class="mono">${esc(d.no)}</b><div class="mut" style="font-size:11px">${fmtD(String(iv.at || '').slice(0, 10))} · ${esc(uname(iv.by) || '')}</div></td><td class="wrap">${esc(d.party)}<div class="mut" style="font-size:11px">by ${esc(uname(d.by) || '—')}</div></td><td class="mono">${esc(d.soNo || 'Without SO')}</td>
-    <td class="wrap" style="font-size:12px">${(d.lines || []).map(l => `${esc(l.name)} <b>${l.qty}</b>${l.unit ? ' ' + esc(l.unit) : ''}`).join('<br>')}</td><td class="wrap" style="max-width:240px">${esc(iv.remarks || '—')}</td>
-    <td><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">${soOfDlv(d) ? `<button class="btn sm" data-act="matPrint" data-m="so" data-id="${esc(d.so)}">👁 SO</button>` : `<button class="btn sm" data-act="dlvPrev" data-id="${esc(d.id)}">👁 Request</button>`}<button class="btn sm pri" data-act="dlvInvUp" data-id="${esc(d.id)}">📎 Attach Invoice</button>${F.dinvHas && F.dinvHas[d.id] ? '<span style="font-size:11px;color:#0c7d70">Invoice attached</span>' : ''}</div></td>
+    <td class="wrap" style="font-size:12px">${(d.lines || []).map(l => `${esc(l.name)} <b>${l.qty}</b>${l.unit ? ' ' + esc(l.unit) : ''}`).join('<br>')}</td><td class="wrap" style="font-size:12px;min-width:180px;max-width:260px">${dlvDispInfo(d)}</td><td class="wrap" style="max-width:240px">${esc(iv.remarks || '—')}</td>
+    <td><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">${soOfDlv(d) ? `<button class="btn sm" data-act="matPrint" data-m="so" data-id="${esc(d.so)}">👁 SO</button>` : ''}<button class="btn sm" data-act="dlvPrev" data-id="${esc(d.id)}">👁 Request</button><button class="btn sm pri" data-act="dlvInvUp" data-id="${esc(d.id)}">📎 Attach Invoice</button>${F.dinvHas && F.dinvHas[d.id] ? '<span style="font-size:11px;color:#0c7d70">Invoice attached</span>' : ''}</div></td>
     <td>${busy ? '<span class="pill">Saving…</span>' : `<select class="mdi" data-dinv="${esc(d.id)}" aria-label="Invoice status of ${esc(d.no)}"><option selected>Pending</option><option>Invoiced</option></select>`}</td></tr>`; }).join('');
   L.forEach(d => { F.dinvHas = F.dinvHas || {}; if (F.dinvHas[d.id] === undefined){ F.dinvHas[d.id] = false; dlvInvFiles(d.id).then(x => { if (x.length){ F.dinvHas[d.id] = true; forceRender = true; render(); } }).catch(() => {}); } });
   return `<div class="head"><div><h1>Invoice Requests</h1><p class="sub">Delivery requests waiting for the invoice. Raise the invoice in Tally, attach it, and choose <b>Invoiced</b>: it goes into the Sales Invoice List and is mailed back to the delivery team from finance@ (reply to the same mail).</p></div></div>
-  <div class="tw"><table><thead><tr><th>DR No</th><th>Customer</th><th>SO No</th><th>Products</th><th>Remarks</th><th>SO / Invoice</th><th>Status</th></tr></thead><tbody>${body || '<tr><td colspan="7" class="empty">No invoice requests pending.</td></tr>'}</tbody></table></div>${P.html}`;
+  <div class="tw"><table><thead><tr><th>DR No</th><th>Customer</th><th>SO No</th><th>Products</th><th>Dispatch details</th><th>Remarks</th><th>SO / Invoice</th><th>Status</th></tr></thead><tbody>${body || '<tr><td colspan="8" class="empty">No invoice requests pending.</td></tr>'}</tbody></table></div>${P.html}`;
 }
 // read the Tally invoice and keep it in the Sales Invoice List (no stock change: Sales Invoices are records only)
 async function dlvSaveSI(d, file){
