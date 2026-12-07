@@ -507,6 +507,8 @@ function buildNav(){
   if (ai) h += groupHTML('admin', 'Admin', ai, on('outstanding', cr) || on('outstanding', bk) || anyOn(al) || anyOn(lg) || current === 'access');
   // Chat: shown as an icon next to the bell on every page (the module draws it; the count comes from here)
   const ch = get('chat'); CHAT_ON = !!ch; CHAT_N = ch ? (+ch.badge || 0) : 0; sendChat();
+  // trip sheet pages open from Delivered (Make trip sheet / Trip sheets buttons), not from the menu (Santhosh 07-12-2026)
+  ['dlv_trip', 'dlv_trips'].forEach(k => used.add(k));
   oi.filter(it => !used.has(it.k)).forEach(it => { h += it.children ? itemHTML('outstanding', it) : topBtn('outstanding', it); });
   $('#nav').innerHTML = h;
 }
