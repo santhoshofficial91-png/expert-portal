@@ -49,6 +49,21 @@ const PURCHASE_SCHEMA = {
   },
   required: ['inv_no', 'inv_date', 'supplier_name', 'supplier_gstin', 'lines', 'po_ref', 'cgst', 'sgst', 'igst', 'total'],
 };
+// a supplier's bill uploaded by staff (Purchase Bills Upload): only the header – who sold, who it is billed to, number, date, total
+const PBILL = `This is a supplier's tax invoice / bill for goods or services bought by one of our companies (Expert Corporate Solutions or Branditude). It may be a photo, a scan or a PDF.
+Extract only the header:
+- inv_no: the invoice / bill number as printed. inv_date: the invoice date as YYYY-MM-DD.
+- supplier_name and supplier_gstin: the SELLER who issued the bill.
+- buyer_name and buyer_gstin: the "Bill to" / "Buyer" / "Consignee (Bill to)" party – this is one of our companies.
+- enq: an enquiry number if printed near the products or in the remarks (4 to 5 digits, sometimes with -A, -B), else "".
+- po_ref: the buyer's PO number if printed, else "".
+- total: the grand total of the bill (with GST), a plain number.
+Return only JSON.`;
+const PBILL_SCHEMA = {
+  type: 'OBJECT',
+  properties: { inv_no: { type: 'STRING' }, inv_date: { type: 'STRING' }, supplier_name: { type: 'STRING' }, supplier_gstin: { type: 'STRING' }, buyer_name: { type: 'STRING' }, buyer_gstin: { type: 'STRING' }, enq: { type: 'STRING' }, po_ref: { type: 'STRING' }, total: { type: 'NUMBER' } },
+  required: ['inv_no', 'inv_date', 'supplier_name', 'supplier_gstin', 'buyer_name', 'buyer_gstin', 'enq', 'po_ref', 'total'],
+};
 const DC = `This is a delivery challan, sample DC or receipt note for goods (samples) given to or returned by a customer. ${OUR}
 Extract: doc_no (the challan / note number), doc_date (YYYY-MM-DD), party (the customer name, never our own companies), lines: one entry per product row with name, qty (number) and value (row value in rupees, number, 0 if not printed). Return only JSON.`;
 const DC_SCHEMA = {
@@ -132,7 +147,7 @@ For each invoice extract:
 - total: the grand total.
 Numbers must be plain numbers without commas or currency signs. Skip tax, round-off and total rows. Return only JSON.`;
 const SALES_SCHEMA = { type: 'OBJECT', properties: { invoices: { type: 'ARRAY', items: SALE_SCHEMA } }, required: ['invoices'] };
-const KINDS: Record<string, [string, unknown]> = { sales: [SALES, SALES_SCHEMA], supplier: [PROMPT, schema], purchase: [PURCHASE, PURCHASE_SCHEMA], dc: [DC, DC_SCHEMA], po: [PO, PO_SCHEMA], sale: [SALE, SALE_SCHEMA], dlvdoc: [DLVDOC, DLVDOC_SCHEMA] };
+const KINDS: Record<string, [string, unknown]> = { sales: [SALES, SALES_SCHEMA], supplier: [PROMPT, schema], purchase: [PURCHASE, PURCHASE_SCHEMA], dc: [DC, DC_SCHEMA], po: [PO, PO_SCHEMA], sale: [SALE, SALE_SCHEMA], dlvdoc: [DLVDOC, DLVDOC_SCHEMA], pbill: [PBILL, PBILL_SCHEMA] };
 
 async function ask(model: string, mime: string, data: string, ms: number, prompt = PROMPT, sch: unknown = schema) {
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {

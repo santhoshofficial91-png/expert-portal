@@ -489,6 +489,9 @@ function buildNav(){
   if (dlv.length) h += groupHTML('delivery', 'Delivery Request', sub(dlv), anyOn(dlv) || (current === 'outstanding' && /^dlv_/.test(view)));
   // 5 Payment Request
   h += prG;
+  // 5b Purchase Bills Upload: supplier bills uploaded by staff (instead of WhatsApp) and the ones booked in the books
+  const pbl = [get('pb_up'), get('pb_book')].filter(Boolean);
+  if (pbl.length) h += groupHTML('pbills', 'Purchase Bills Upload', sub(pbl), anyOn(pbl));
   // 6 Inventory: create stock item, stock list, closing stock, physical stock, then the masters
   const inv = [get('inv_item'), get('inv_stock'), get('cls_stock'), vch('mat_ps', 'ps_new'), vch('mat_sj', 'sj_new'), ...['inv_brand', 'inv_cat', 'inv_sub', 'inv_unit', 'inv_gst'].map(get)].filter(Boolean);
   if (inv.length) h += groupHTML('inventory', 'Inventory', sub(inv), anyOn(inv));

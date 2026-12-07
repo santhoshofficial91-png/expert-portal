@@ -435,7 +435,7 @@ async function hashPw(pw, salt){
 }
 
 /* ---------- storage (shared db when available, local fallback) ---------- */
-const COLS_DB = ['mat_sj','por','dlv','ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps','gm_cost','enq_map','acl'];   // acl: department access matrix (Users & Access, Admin only)   // enq_map: ENQ → purchase / sales executive, from the order process sheets   // gm_cost: purchase rate typed by Admin / Sub Admin on the Gross Margin page   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
+const COLS_DB = ['pbill','mat_sj','por','dlv','ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps','gm_cost','enq_map','acl'];   // acl: department access matrix (Users & Access, Admin only)   // enq_map: ENQ → purchase / sales executive, from the order process sheets   // gm_cost: purchase rate typed by Admin / Sub Admin on the Gross Margin page   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
 const D = {}; COLS_DB.forEach(c => D[c] = new Map());
 const hasOut = u => !u || !Array.isArray(u.mods) || u.mods.includes('out'); // Payment Request-only people are not Customer Outstanding users
 const ALLU = new Map();   // every user doc (Sales and Purchase), used only by the Create pages
@@ -2713,7 +2713,7 @@ function viewCustList(){
   <div class="tw"><table><thead><tr><th>Customer</th><th>Address</th><th>GSTIN</th><th>Email</th><th>Mobile</th><th>Area</th><th>Executive</th><th>Manager</th><th></th></tr>${cfRow('cl', 8, 1)}</thead><tbody>${body || '<tr><td colspan="9" class="empty">No customers yet. Import the customer address list in Admin → Import Masters.</td></tr>'}</tbody></table></div>${P.html}`;
 }
 /* ---------- Backup Download (Admin): every record in one Excel file, plus a complete JSON copy ---------- */
-const BK_NAMES = {mat_sj:'Stock Journal', users:'Users', entries:'Outstanding', followups:'Follow-ups', payments:'Collections', billing:'Billing', activity:'Activity log', edits:'Edit log', meta:'Settings', chats:'Chat', wasent:'WhatsApp sent', contacts:'Customer contacts', mailthread:'Mail threads', inv_items:'Stock items', inv_brands:'Brands', inv_cats:'Categories', inv_subs:'Sub categories', inv_units:'Units', inv_gst:'GST', mat_in:'GRN', mat_dc:'Delivery Challan', mat_rn:'Receipt Note', mat_map:'Product map', cust_addr:'Customer List', mat_ps:'Physical Stock', pr_payments:'Supplier Payments', pr_expenses:'Expenses', pr_po:'Purchase Orders', pr_suppliers:'Supplier List', portal_notes:'Alerts'};
+const BK_NAMES = {pbill:'Purchase bills uploaded', mat_sj:'Stock Journal', users:'Users', entries:'Outstanding', followups:'Follow-ups', payments:'Collections', billing:'Billing', activity:'Activity log', edits:'Edit log', meta:'Settings', chats:'Chat', wasent:'WhatsApp sent', contacts:'Customer contacts', mailthread:'Mail threads', inv_items:'Stock items', inv_brands:'Brands', inv_cats:'Categories', inv_subs:'Sub categories', inv_units:'Units', inv_gst:'GST', mat_in:'GRN', mat_dc:'Delivery Challan', mat_rn:'Receipt Note', mat_map:'Product map', cust_addr:'Customer List', mat_ps:'Physical Stock', pr_payments:'Supplier Payments', pr_expenses:'Expenses', pr_po:'Purchase Orders', pr_suppliers:'Supplier List', portal_notes:'Alerts'};
 const BK_TABLES = ['pr_payments', 'pr_expenses', 'pr_po', 'pr_suppliers', 'portal_notes'];
 const BK_SECRET = /pass|pwd|secret|token|hash|otp|apikey|api_key/i;   // never put passwords or keys in a backup file
 const bkClean = o => { if (Array.isArray(o)) return o.map(bkClean); if (o && typeof o === 'object'){ const r = {}; Object.keys(o).forEach(k => { if (!BK_SECRET.test(k)) r[k] = bkClean(o[k]); }); return r; } return o; };
@@ -5336,7 +5336,7 @@ const NAV = [
   ['dashboard','Dashboard',()=>purDash() ? viewPurDash() : viewDashboard(),()=>purDash() || !noSales()],['wa','Send WhatsApp Alert',viewWA,()=>canAlert() && waPeople().length > 0],['mail','Send Payment Mail',viewMail,canAlert],['create','Create',viewCreate,isAdm],['outstanding','Outstanding',viewOutstanding,()=>!noSales() && salesOut()],['cus_out','CUS Outstanding',viewCusOut,isAdm],['billing','Billing',viewBilling,()=>!noSales() && salesOut()],['collection','Collection',viewCollection,()=>!noSales() && salesOut()],['contacts','Customer Contacts',viewContacts,isTop],['inv_stock','Stock List',viewStock,canStock],['inv_item','Create Stock Item',viewInvItems,canStock],['po_new','Create Purchase Order',viewPOnew,canPurV],['mat_in_new','Create GRN',()=>viewMatIn('new'),canPur],['mat_in','GRN Register',()=>viewMatIn('list'),canPur],['mat_po','Purchase Order List',viewPOReg,canPurV],['pi_new','Create Purchase Invoice',()=>viewAvNew('pi'),canPurV],['mat_pi','Purchase Register',()=>viewAvReg('pi'),canPurV],['so_new','Create Sales Order',()=>viewAvNew('so'),canStock],['mat_so','Sales Order Register',()=>viewAvReg('so'),canStock],['si_new','Create Sales Invoice',()=>viewAvNew('si'),canStock],['mat_si','Sales Invoice Register',()=>viewAvReg('si'),canStock],['po_rep','PO vs Received',viewPORep,canPur],['gm','Gross Margin',viewGM,canGM],['dc_new','Create Delivery Challan',()=>viewMatOut('dc','dc'),canStock],['rdc_new','Create Returnable DC',()=>viewMatOut('dc','rdc'),canStock],['mat_dc','Delivery Challan Register',()=>viewMatOut('dc'),canStock],['mat_rdc','Returnable DC Register',()=>viewMatOut('dc'),canStock],['rn_new','Create Receipt Note',()=>viewMatOut('rn','new'),canPur],['mat_rn','Receipt Note Register',()=>viewMatOut('rn'),canPur],['backup','Backup Download',viewBackup,isAdm],['ledgers','Ledgers',viewLedgers,canLedger],['cn_new','Create Credit Note',()=>viewAvNew('cn'),canStock],['mat_cn','Credit Note List',()=>viewAvReg('cn'),canStock],['dn_new','Create Debit Note',()=>viewAvNew('dn'),canPur],['mat_dn','Debit Note List',()=>viewAvReg('dn'),canPur],['pay_new','Create Payment',()=>viewAcNew('pay'),()=>canAcc() || canPur()],['mat_pay','Payment List',()=>viewAcReg('pay'),()=>canAcc() || canPur()],['rcpt_new','Create Receipt',()=>viewAcNew('rcpt'),canAcc],['mat_rcpt','Receipt List',()=>viewAcReg('rcpt'),canAcc],['jv_new','Create Journal',()=>viewAcNew('jv'),canAcc],['mat_jv','Journal List',()=>viewAcReg('jv'),canAcc],['cust_list','Customer List',viewCustList,()=>isTop() || (role() === 'Manager' && !noSales())],['ps_new','Create Physical Stock',()=>viewPS('new'),canStock],['cls_stock','Closing Stock Details',viewClosing,()=>true],['mat_ps','Physical Stock Register',()=>viewPS('list'),canStock],['sj_new','Create Stock Journal',()=>viewSJ('new'),canStock],['mat_sj','Stock Journal Register',()=>viewSJ('list'),canStock],['smp_pend','Pending Samples',viewSamplesPending,()=>true],['inv_brand','Brand',()=>viewMaster('brand'),canStock],['inv_cat','Category',()=>viewMaster('cat'),canStock],['inv_sub','Sub Category',()=>viewMaster('sub'),canStock],['inv_unit','Units',()=>viewMaster('unit'),canStock],['inv_gst','GST Percentage',()=>viewMaster('gst'),canStock],['chat','Chat',viewChat,()=>true],
   ['dlv_so','Pending SO',viewDlvSO,()=>dlvCanRaise()],['dlv_new','Delivery Request',viewDlvNew,()=>dlvCanRaise()],
   ['por_new','Raise PO Request',viewPorNew,()=>porCan()],['por_mine','Pending PO Request',viewPorMine,()=>!isTop() && !isPoDesk() && (role() === 'Executive' || role() === 'Manager')],['por_recv','Request Received',viewPorRecv,()=>porDesk()],
-  ['dlv_my','Delivery Request',viewDlvMy,()=>dlvMenu() && !isDlvTeam() && role() === 'Executive'],['dlv_all','Delivery Request',viewDlvAll,()=>isDlvTeam() || isTop() || role() === 'Manager'],['dlv_done','Delivered',viewDlvDone,()=>dlvMenu()],['dlv_inv','Invoice Requests',viewDlvInv,()=>finDesk()],
+  ['dlv_my','Delivery Request',viewDlvMy,()=>dlvMenu() && !isDlvTeam() && role() === 'Executive'],['dlv_all','Delivery Request',viewDlvAll,()=>isDlvTeam() || isTop() || role() === 'Manager'],['dlv_done','Delivered',viewDlvDone,()=>dlvMenu()],['dlv_inv','Invoice Requests',viewDlvInv,()=>finDesk()],['pb_up','Upload Purchase Bill',viewPbUp,()=>!!me()],['pb_book','Invoice Booked',viewPbBook,()=>!!me()],
   ['edits','Edit History',viewEdits,()=>true],
   ['activity','Activity log',viewActivity,()=>true]
 ];
@@ -6517,7 +6517,104 @@ const DINVACT = {
 };
 document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.dinv){ if (t.value === 'Invoiced') dlvInvoiced(t.dataset.dinv, t); } });
 
-Object.assign(ACT, MATACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
+/* ---------- Purchase Bills Upload (Santhosh, 07-12-2026) ----------
+   Staff upload the supplier's bill (photo / PDF) instead of sending it on WhatsApp. The AI reads supplier, bill no, date, amount and
+   Bill to (Expert or Branditude, by our GSTIN). Branditude bills go to Hariharan, Expert bills to Anbu (Admin sees both).
+   When the Purchase Invoice with the same bill number is in the app (Tally import) and the amount and date agree, the bill shows
+   "Invoice Booked" by itself. Files: storage pr-files/pbill/<id>/… ; records: docs collection pbill. */
+const HARI_ID = '964ec079-0dc3-4bb5-b24b-2988749362e0';
+const PB_DESK = {E:FIN_ID, B:HARI_ID}, PB_CO = {E:'Expert', B:'Branditude'};
+const pbDesk = () => isTop() || S.me === HARI_ID;
+const pbInvKey = s => String(s || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+const pbCoOf = (g, nm) => { g = String(g || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); if (g === '33AAHCB4086D1ZX') return 'B'; if (g === '33AAEFE2799Q1ZS') return 'E'; const n = String(nm || '').toLowerCase(); return /brandit|excoso/.test(n) ? 'B' : /expert/.test(n) ? 'E' : ''; };
+// the Purchase Invoice in the app for this bill, and whether it agrees
+let PB_IX = null;
+function pbStat(d){
+  if (!PB_IX || PB_IX.v !== DV){ const M = new Map(); D.mat_pi.forEach(x => { const k = (x.co || 'E') + '|' + pbInvKey(x.no); (M.get(k) || M.set(k, []).get(k)).push(x); }); PB_IX = {v:DV, M, C:new Map()}; }
+  if (PB_IX.C.has(d.id)) return PB_IX.C.get(d.id);
+  const L = PB_IX.M.get((d.co || 'E') + '|' + pbInvKey(d.invNo)) || [], g = String(d.gstin || '').toUpperCase(), nk = normName(d.supplier).split(' ')[0] || '';
+  const x = L.find(x => g && String(x.gstin || '').toUpperCase() === g) || L.find(x => nk && normName(x.party).includes(nk)) || (L.length === 1 ? L[0] : null);
+  let r = {st:'Received'};
+  if (x){ const tot = r2(+x.total || 0), why = [];
+    if (+d.amount && tot && Math.abs(tot - +d.amount) > 2) why.push(`amount in books ${inr(tot)}`);
+    if (d.invDate && x.date && d.invDate !== x.date) why.push(`date in books ${fmtD(x.date)}`);
+    r = {st:why.length ? 'Check' : 'Booked', pi:x, why:why.join(', ')}; }
+  PB_IX.C.set(d.id, r); return r;
+}
+const pbPill = s => s.st === 'Booked' ? '<span class="pill good">Invoice Booked</span>' : s.st === 'Check' ? `<span class="pill warn" title="${esc(s.why)}">Check – ${esc(s.why)}</span>` : '<span class="pill info">Soft copy received</span>';
+// what each person sees: Admin / Sub Admin all, Hariharan the Branditude bills, Anbu the Expert bills, everyone their own uploads
+const pbMine = d => isTop() || d.by === S.me || (S.me === HARI_ID && d.co === 'B') || (S.me === FIN_ID && d.co === 'E');
+const pbAll = () => [...D.pbill.values()].filter(pbMine).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+const pbCells = d => { const s = pbStat(d); return [fmtD(String(d.at || '').slice(0, 10)), uname(d.by) || '', PB_CO[d.co] || '', d.supplier, d.invNo, fmtD(d.invDate), inr(+d.amount || 0) + ' ' + d.amount, [d.enq, d.po].filter(Boolean).join(' '), s.st === 'Booked' ? 'Invoice Booked ' + (s.pi ? s.pi.no : '') : s.st === 'Check' ? 'Check ' + s.why : 'Soft copy received']; };
+async function pbFiles(id){ const q = await Store.sb.storage.from('pr-files').list('pbill/' + id, {limit:20, sortBy:{column:'created_at', order:'asc'}}); if (q.error) throw q.error; return (q.data || []).filter(f => f.name && f.id); }
+async function pbOpen(id){ let L = []; try { L = await pbFiles(id); } catch(e){ toast('Could not open: ' + e.message); return; } if (!L.length){ toast('No file kept for this bill.'); return; }
+  const q = await Store.sb.storage.from('pr-files').createSignedUrl('pbill/' + id + '/' + L[0].name, 3600); if (q.error){ toast('Could not open: ' + q.error.message); return; } window.open(q.data.signedUrl, '_blank', 'noopener'); }
+// files picked: each file is one bill; the AI reads it, then the person checks the boxes and saves
+async function pbPick(files){
+  F.pbq = F.pbq || [];
+  for (const f of files){
+    if (!(/pdf/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type))){ toast(f.name + ': send a PDF or a photo.'); continue; }
+    if (f.size > 10485760){ toast(f.name + ': the file is over 10 MB.'); continue; }
+    const c = {k:uid('q'), file:f, name:f.name, busy:true, x:{co:'', supplier:'', gstin:'', invNo:'', invDate:'', amount:'', enq:'', po:'', remarks:''}}; F.pbq.push(c); forceRender = true; render();
+    try { const r = await aiDoc(f, 'pbill'); Object.assign(c.x, {co:pbCoOf(r.buyer_gstin, r.buyer_name), supplier:String(r.supplier_name || '').trim(), gstin:String(r.supplier_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''), invNo:String(r.inv_no || '').trim(), invDate:ymdOk(r.inv_date), amount:+r.total || '', enq:String(r.enq || '').trim(), po:String(r.po_ref || '').trim()}); c.msg = 'Read by AI – check and press Save.'; }
+    catch(e){ c.msg = 'Could not read it (' + (e.message || e) + '). Fill the boxes and press Save.'; c.bad = true; }
+    c.busy = false; forceRender = true; render();
+  }
+}
+function pbCard(c, i){
+  const x = c.x, f = (k, lb, t, o = '') => `<label class="sf"><span>${lb}</span><input class="mdi" data-pbq="${i}" data-k="${k}" type="${t || 'text'}" value="${esc(x[k] ?? '')}" ${o}></label>`;
+  return `<div class="card" style="margin-bottom:10px;padding:12px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><b>📄 ${esc(c.name || (c.edit ? 'Edit bill' : 'Bill'))}</b>${c.busy ? '<span class="pill">Reading…</span>' : `<span class="mut" style="font-size:12px;${c.bad ? 'color:#b42318' : ''}">${esc(c.msg || '')}</span>`}</div>
+    <div class="bar sfb" style="margin:0"><label class="sf"><span>Bill to *</span><select class="mdi" data-pbq="${i}" data-k="co"><option value="">Select</option>${['E', 'B'].map(k => `<option value="${k}" ${x.co === k ? 'selected' : ''}>${PB_CO[k]}</option>`).join('')}</select></label>${f('supplier', 'Supplier *')}${f('invNo', 'Bill no *')}${f('invDate', 'Bill date *', 'date')}${f('amount', 'Bill amount (with GST) *', 'number', 'step="0.01" min="0"')}${f('enq', 'ENQ')}${f('po', 'PO no')}${f('remarks', 'Remarks')}</div>
+    <div class="err" id="pbe_${i}" role="alert"></div><div style="display:flex;gap:8px;margin-top:6px"><button class="btn pri sm" data-act="pbSave" data-i="${i}" ${c.busy || c.saving ? 'disabled' : ''}>${c.saving ? 'Saving…' : 'Save'}</button><button class="btn sm" data-act="pbDrop" data-i="${i}">Cancel</button></div></div>`;
+}
+document.addEventListener('input', ev => { const t = ev.target; if (t.dataset && t.dataset.pbq != null && F.pbq && F.pbq[+t.dataset.pbq]) F.pbq[+t.dataset.pbq].x[t.dataset.k] = t.value; });
+document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.pbq != null && F.pbq && F.pbq[+t.dataset.pbq]) F.pbq[+t.dataset.pbq].x[t.dataset.k] = t.value; if (t.id === 'pbfile' && t.files && t.files.length){ const L = [...t.files]; t.value = ''; pbPick(L); } });
+async function pbSave(i, b){
+  const c = F.pbq && F.pbq[i]; if (!c) return; const x = c.x, er = document.getElementById('pbe_' + i) || {}, bad = m => { er.textContent = m; return false; };
+  x.supplier = String(x.supplier || '').trim(); x.invNo = String(x.invNo || '').trim();
+  if (!x.co) return bad('Pick Bill to: Expert or Branditude.'); if (!x.supplier || !x.invNo || !x.invDate || !(+x.amount > 0)) return bad('Fill supplier, bill no, bill date and amount.');
+  const dup = [...D.pbill.values()].find(d => d.id !== c.edit && d.co === x.co && pbInvKey(d.invNo) === pbInvKey(x.invNo) && (normName(d.supplier) === normName(x.supplier) || (x.gstin && d.gstin === x.gstin)));
+  if (dup) return bad(`This bill is already uploaded by ${uname(dup.by) || 'someone'} on ${fmtD(String(dup.at || '').slice(0, 10))}.`);
+  c.saving = true; b.disabled = true; b.textContent = 'Saving…';
+  const id = c.edit || uid('pb'), old = c.edit ? D.pbill.get(c.edit) : null;
+  try {
+    if (c.file){ let nm = Date.now().toString(36) + '_' + String(c.file.name).replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80); const q = await Store.sb.storage.from('pr-files').upload('pbill/' + id + '/' + nm, c.file, {contentType:c.file.type || 'application/pdf', upsert:false}); if (q.error) throw q.error; }
+    const doc = {...(old || {}), id, co:x.co, supplier:x.supplier, gstin:String(x.gstin || '').toUpperCase(), invNo:x.invNo, invDate:x.invDate, amount:r2(+x.amount), enq:String(x.enq || '').trim().toUpperCase(), po:String(x.po || '').trim(), remarks:String(x.remarks || '').trim(), by:old ? old.by : S.me, at:old ? old.at : nowISO()};
+    if (old){ doc.editedBy = S.me; doc.editedAt = nowISO(); }
+    await Store.set('pbill', id, doc);
+    const to = PB_DESK[x.co]; if (!old && to && to !== S.me) Store.set('chats', uid('c'), {from:S.me, to, text:`📄 Purchase bill uploaded: ${x.supplier} · ${x.invNo} · ${inr(+x.amount)} (${PB_CO[x.co]}). Open Purchase Bills Upload.`, at:nowISO()}).catch(() => {});
+    await logAct('Purchase', `Purchase bill ${old ? 'edited' : 'uploaded'}: ${x.supplier} ${x.invNo} ${inr(+x.amount)} (${PB_CO[x.co]})`);
+    F.pbq.splice(i, 1); toastOk(`Saved · goes to ${x.co === 'B' ? 'Hariharan' : 'Anbu'} (${PB_CO[x.co]}).`); forceRender = true; render();
+  } catch(e){ c.saving = false; b.disabled = false; b.textContent = 'Save'; bad('Not saved: ' + (e.message || e)); }
+}
+function pbTable(L, key, booked){
+  const P = pg(L, key, 15);
+  const body = P.items.map(d => { const s = pbStat(d), ed = !booked && s.st !== 'Booked' && (d.by === S.me || pbDesk());
+    return `<tr><td class="nowrap">${fmtD(String(d.at || '').slice(0, 10))}</td><td>${esc(uname(d.by) || '—')}</td><td>${esc(PB_CO[d.co] || '—')}</td><td class="wrap">${esc(d.supplier)}</td><td class="mono">${esc(d.invNo)}</td><td class="nowrap">${fmtD(d.invDate)}</td><td class="r num">${inr(+d.amount || 0)}</td><td class="mono" style="font-size:12px">${esc([d.enq, d.po].filter(Boolean).join(' · ') || '—')}</td><td style="font-size:12px;white-space:normal;max-width:200px">${pbPill(s)}${s.pi ? `<div class="mut" style="font-size:11px;margin-top:2px">${esc(s.pi.no)} · ${fmtD(s.pi.date)} · ${inr(+s.pi.total || 0)}</div>` : ''}</td>
+      <td><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start"><button class="btn sm" data-act="pbView" data-id="${esc(d.id)}">👁 Bill</button>${ed ? `<button class="btn sm" data-act="pbEdit" data-id="${esc(d.id)}">Edit</button>` : ''}${isAdm() ? `<button class="btn sm dng" data-act="pbDel" data-id="${esc(d.id)}">Delete</button>` : ''}</div></td></tr>`; }).join('');
+  return `<div class="tw"><table><thead><tr><th>Uploaded</th><th>Uploaded by</th><th>Bill to</th><th>Supplier</th><th>Bill no</th><th>Bill date</th><th class="r">Amount</th><th>ENQ / PO</th><th>${booked ? 'Invoice Booked' : 'Status'}</th><th></th></tr>${cfRow(key, 9, 1)}</thead><tbody>${body || `<tr><td colspan="10" class="empty">${booked ? 'No booked bills yet.' : 'No bills waiting.'}</td></tr>`}</tbody></table></div>${P.html}`;
+}
+function viewPbUp(){
+  const L = pbAll().filter(d => pbStat(d).st !== 'Booked' && cfOk('pbu', pbCells(d))), q = F.pbq || [];
+  return `<div class="head"><div><h1>Upload Purchase Bill</h1><p class="sub">Upload the supplier's bill here instead of WhatsApp (PDF or photo, one bill per file). The AI reads it; check and Save. Branditude bills go to Hariharan, Expert bills to Anbu. Once the purchase invoice is entered in the books it moves to <b>Invoice Booked</b> by itself.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn pri" style="cursor:pointer">📤 Upload bill<input type="file" id="pbfile" accept="application/pdf,.pdf,image/*" multiple hidden></label>${pbDesk() ? '<button class="btn" data-act="pbX">Export Excel</button>' : ''}</div></div>
+  ${q.map(pbCard).join('')}
+  <h3 style="margin:14px 0 6px">${pbDesk() ? 'Purchase bill soft copy – waiting to be booked' : 'My bills – waiting to be booked'} (${L.length})</h3>${pbTable(L, 'pbu', false)}`;
+}
+function viewPbBook(){
+  const L = pbAll().filter(d => pbStat(d).st === 'Booked' && cfOk('pbb', pbCells(d)));
+  return `<div class="head"><div><h1>Invoice Booked</h1><p class="sub">Uploaded bills whose purchase invoice is in the books (same bill number, amount and date).</p></div>${pbDesk() ? '<button class="btn" data-act="pbX">Export Excel</button>' : ''}</div>${pbTable(L, 'pbb', true)}`;
+}
+const PBACT = {
+  pbSave:t => pbSave(+t.dataset.i, t),
+  pbDrop:t => { F.pbq.splice(+t.dataset.i, 1); forceRender = true; render(); },
+  pbView:t => pbOpen(t.dataset.id),
+  pbEdit:t => { const d = D.pbill.get(t.dataset.id); if (!d) return; F.pbq = F.pbq || []; if (F.pbq.some(c => c.edit === d.id)) return; F.pbq.unshift({k:uid('q'), edit:d.id, name:'Edit ' + d.invNo, msg:'Change and press Save.', x:{co:d.co, supplier:d.supplier, gstin:d.gstin, invNo:d.invNo, invDate:d.invDate, amount:d.amount, enq:d.enq, po:d.po, remarks:d.remarks}}); ACT.nav({dataset:{k:'pb_up'}}); forceRender = true; render(); window.scrollTo(0, 0); },
+  pbDel:async t => { if (!isAdm()) return; const d = D.pbill.get(t.dataset.id); if (!d || !confirm(`Delete the uploaded bill ${d.invNo} of ${d.supplier}?`)) return; try { const L = await pbFiles(d.id); if (L.length) await Store.sb.storage.from('pr-files').remove(L.map(f => 'pbill/' + d.id + '/' + f.name)); } catch(e){} await Store.del('pbill', d.id); await logAct('Purchase', 'Purchase bill deleted: ' + d.supplier + ' ' + d.invNo); forceRender = true; render(); },
+  pbX:() => exportSheet('Purchase_bills', 'Purchase bills', ['Uploaded', 'Uploaded by', 'Bill to', 'Supplier', 'Supplier GSTIN', 'Bill no', 'Bill date', 'Amount', 'ENQ', 'PO', 'Status', 'Purchase invoice in books', 'Remarks'],
+    pbAll().map(d => { const s = pbStat(d); return [String(d.at || '').slice(0, 10), uname(d.by) || '', PB_CO[d.co] || '', d.supplier, d.gstin || '', d.invNo, d.invDate, +d.amount || 0, d.enq || '', d.po || '', s.st === 'Booked' ? 'Invoice Booked' : s.st === 'Check' ? 'Check: ' + s.why : 'Soft copy received', s.pi ? s.pi.no + ' ' + s.pi.date : '', d.remarks || '']; }), [11, 14, 11, 30, 17, 16, 11, 12, 10, 14, 22, 24, 24]),
+};
+
+Object.assign(ACT, MATACT); Object.assign(ACT, PBACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
 let armed = null;
 function confirmDel(t, text){ if (armed === t.dataset.id){ armed = null; return true; } armed = t.dataset.id; t.textContent = 'Click again to confirm'; setTimeout(() => { if (armed === t.dataset.id){ armed = null; if (t.isConnected) t.textContent = 'Delete'; } }, 4000); return false; }
 document.addEventListener('click', ev => {
