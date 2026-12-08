@@ -3980,13 +3980,13 @@ function viewLedgers(){
 }
 // Tally "Outstanding" of a ledger (Santhosh, 02-12-2026): pending bills = opening bills + New Ref / invoices less Agst Ref
 function ledPending(L, ents){
-  const M = new Map(), add = (ref, date, amt, type, days) => { const k = pkc(ref) || 'adv_' + date + '_' + M.size, x = M.get(k) || {ref:ref || '(advance)', date, open:0, bal:0, days:0};
-    if (type !== 'agst'){ if (!x.open || (date && date < x.date)) x.date = date || x.date; x.open = r2(x.open + amt); if (days) x.days = days; } x.bal = r2(x.bal + amt); M.set(k, x); };
+  const M = new Map(), add = (ref, date, amt, type, days, src) => { const k = pkc(ref) || 'adv_' + date + '_' + M.size, x = M.get(k) || {ref:ref || '(advance)', date, open:0, bal:0, days:0, src:[]};
+    if (type !== 'agst'){ if (!x.open || (date && date < x.date)) x.date = date || x.date; x.open = r2(x.open + amt); if (days) x.days = days; if (src && !x.src.includes(src)) x.src.push(src); } x.bal = r2(x.bal + amt); M.set(k, x); };
   (L.opBills || []).forEach(b => add(b.ref, b.date || FY_START, +b.amt || 0, 'new', b.days));
   if (!(L.opBills || []).length && +L.opening) add('Opening balance', L.openDate || FY_START, +L.opening, 'new', 0);
   else if ((L.opBills || []).length){ const d = r2((+L.opening || 0) - L.opBills.reduce((a, b) => a + (+b.amt || 0), 0)); if (Math.abs(d) >= 1) add('On account (opening)', L.openDate || FY_START, d, 'new', 0); }
   const E = ents || entOf(L, vchEntries(L.co));
-  E.forEach(e => (e.bills || []).forEach(b => { if (b.type === 'acc') return; add(b.ref, e.date, (e.dr ? 1 : -1) * (+b.amt || 0), b.type, b.days); }));
+  E.forEach(e => (e.bills || []).forEach(b => { if (b.type === 'acc') return; add(b.ref, e.date, (e.dr ? 1 : -1) * (+b.amt || 0), b.type, b.days, e.a || e.m || ''); }));
   // what is not in any bill (vouchers without bill-wise details, "On Account" amounts) is shown as one On account line, as in Tally,
   // so the total always equals the closing balance of the ledger statement – Santhosh, 03-12-2026
   const left = r2((+L.opening || 0) + E.reduce((a, e) => a + (+e.dr || 0) - (+e.cr || 0), 0) - [...M.values()].reduce((a, x) => a + x.bal, 0));
@@ -6709,6 +6709,7 @@ const PBACT = {
    When Tally books the bill against the advance, the debit goes away and the row leaves by itself. */
 const pdExec = L => { const s = supExecName(L.name, L.gstin); if (s) return s; const m = String(L.group || '').match(/^\s*([A-Za-z][A-Za-z .]*?)\s*-\s*Purc?h?a?s/i); return m ? m[1].trim() : ''; };
 const pdSame = (a, b) => { const x = normName(a), y = normName(b); return !!x && !!y && (x === y || x.split(' ')[0] === y.split(' ')[0]); };
+const pdAll = () => isTop() || S.me === HARI_ID || S.me === FIN_ID;
 function pdMine(ex){
   if (isTop() || S.me === HARI_ID || S.me === FIN_ID) return true; const u = me() || {}; if (!ex) return false;
   if (pdSame(ex, u.name)) return true;
@@ -6721,19 +6722,23 @@ function pdRows(){
   const up = new Set([...D.pbill.values()].filter(b => b.pend && b.pend.key).map(b => b.pend.key)), rows = [];
   [...D.ledgers.values()].filter(L => L.kind === 'sup').forEach(L => {
     let P; try { P = ledPending(L); } catch(e){ return; }
-    const dr = P.filter(x => x.bal > 0.5); if (!dr.length) return;
+    // only what a Payment voucher put on the debit side (not journals, not the opening balance) – Santhosh 08-12-2026
+    const dr = P.filter(x => x.bal > 0.5 && (x.src || []).length && x.src.every(s => s === 'pay')); if (!dr.length) return;
     const ex = pdExec(L); if (!pdMine(ex)) return;
     dr.forEach(x => { const key = L.id + '|' + (x.ref || '') + '|' + (x.date || ''); if (up.has(key)) return;
-      rows.push({key, L, ex, co:L.co, ref:x.ref || '', date:x.date || '', amt:x.bal, days:x.date ? Math.max(0, Math.round((new Date(TODAY) - new Date(x.date)) / 864e5)) : 0}); }); });
+      const days = x.date ? Math.max(0, Math.round((new Date(TODAY) - new Date(x.date)) / 864e5)) : 0;
+      // the purchase team sees payments under ₹10,000 (samples) and bigger advances only after a month without a bill; the Admin side sees all
+      if (!pdAll() && !(x.bal < 10000 || days > 30)) return;
+      rows.push({key, L, ex, co:L.co, ref:x.ref || '', date:x.date || '', amt:x.bal, days}); }); });
   rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
   PD_MEMO = {sig, rows}; return rows;
 }
 const pdCells = r => [r.L.name, PB_CO[r.co] || '', r.ex || '—', fmtD(r.date), r.ref, inr(r.amt) + ' ' + r.amt, String(r.days)];
 function viewPbPend(){
   const all = pdRows(), L = all.filter(r => cfOk('pbp', pdCells(r))), P = pg(L, 'pbp', 15), tot = L.reduce((a, r) => a + r.amt, 0);
-  const body = P.items.map(r => `<tr><td class="wrap"><b>${esc(r.L.name)}</b>${r.L.gstin ? `<div class="mut mono" style="font-size:12px">${esc(r.L.gstin)}</div>` : ''}</td><td>${esc(PB_CO[r.co] || '')}</td><td>${esc(r.ex || '—')}</td><td class="nowrap">${r.date ? fmtD(r.date) : '—'}</td><td class="wrap" style="font-size:12px">${esc(r.ref)}</td><td class="r num"><b>${inr(r.amt)}</b></td><td class="r num">${r.date ? r.days : '—'}</td>
+  const body = P.items.map(r => `<tr><td class="wrap"><b>${esc(r.L.name)}</b>${r.L.gstin ? `<div class="mut mono" style="font-size:12px">${esc(r.L.gstin)}</div>` : ''}</td><td>${esc(PB_CO[r.co] || '')}</td><td>${r.ex ? esc(r.ex) : isTop() ? `<button class="btn sm" data-act="goSupList" data-sn="${esc(r.L.name)}" data-sg="${esc(r.L.gstin || '')}" title="Set who deals with this supplier in the Supplier List">Set executive</button>` : '—'}</td><td class="nowrap">${r.date ? fmtD(r.date) : '—'}</td><td class="wrap" style="font-size:12px">${esc(r.ref)}</td><td class="r num"><b>${inr(r.amt)}</b></td><td class="r num">${r.date ? r.days : '—'}</td>
     <td><label class="btn sm pri" style="cursor:pointer;white-space:nowrap">📤 Upload bill<input type="file" class="pdfile" data-key="${esc(r.key)}" accept="application/pdf,.pdf,image/*" hidden></label></td></tr>`).join('');
-  return `<div class="head"><div><h1>Pending Supplier Bills</h1><p class="sub">Suppliers we have paid (advance / sample payment) whose bill is not booked yet: the debit balance in their ledger. Upload the supplier's bill against the row; it moves to <b>Upload Purchase Bill</b> (Pending for Booking) and then to Invoice Booked.</p></div>${L.length ? '<button class="btn" data-act="pdX">Export Excel</button>' : ''}</div>
+  return `<div class="head"><div><h1>Pending Supplier Bills</h1><p class="sub">Payments to suppliers whose bill is not booked yet (the debit balance a Payment voucher left in their ledger). ${pdAll() ? 'You see all of them.' : 'Shown: payments under ₹10,000, and bigger advances after one month without a bill.'} Upload the supplier's bill against the row; it moves to <b>Upload Purchase Bill</b> (Pending for Booking) and then to Invoice Booked.</p></div>${L.length ? '<button class="btn" data-act="pdX">Export Excel</button>' : ''}</div>
   ${SUPL === null || (SUPL && !SUPL.length && !isTop()) ? '' : ''}
   <div class="tw"><table><thead><tr><th>Supplier</th><th>Company</th><th>Deals with</th><th>Paid on</th><th>Payment / ref</th><th class="r">Amount paid, bill pending</th><th class="r">Days</th><th></th></tr>${cfRow('pbp', 7, 0)}</thead>
   <tbody>${body || `<tr><td colspan="8" class="empty">${all.length ? 'No row matches the filters.' : 'No pending supplier bills. 🎉'}</td></tr>`}</tbody>${L.length ? `<tfoot><tr><td colspan="5" class="r">Total (${L.length})</td><td class="r num"><b>${inr(tot)}</b></td><td colspan="2"></td></tr></tfoot>` : ''}</table></div>${P.html}`;
