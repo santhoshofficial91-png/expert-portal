@@ -3,7 +3,8 @@ import nodemailer from 'npm:nodemailer@6.9.14';
 
 // Daily 10:00 IST (pg_cron, x-cron-key): every customer PO uploaded yesterday (Customer PO Upload, docs 'cpo') goes in ONE mail,
 // one box per customer, with all the PO files attached as "<Customer full name>  <PO no>" (Santhosh, 07-12-2026).
-// From accounts@. To: finance@ and every manager except Jayaraj and HR. CC: sales@, bala@, sam@, the CRM team and the purchase team.
+// From accounts@. To: finance@ only. CC: every manager except Jayaraj and HR (purchase managers included), sales@, bala@, sam@ and the CRM team.
+// Purchase executives do not get it (Santhosh, 08-12-2026).
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-cron-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json' } });
 const okMail = (x: unknown) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(x || '').trim());
@@ -34,10 +35,10 @@ async function run(dry: boolean, day?: string) {
   if (!P.length) return { ok: true, sent: 0, note: 'no customer PO uploaded ' + fd(D) };
   const U = (await all('users')).map((r) => ({ ...r.data, id: r.id })).filter((u) => u.active !== false), UB = new Map(U.map((u) => [u.id, u]));
   const mgrs = U.filter((u) => u.role === 'Manager' && !NO_MGR.test(u.name || '') && u.prDept !== 'HR' && okMail(u.email));
-  const to = [...new Map([...TO_FIXED, ...mgrs.map((u) => String(u.email).trim())].map((x) => [x.toLowerCase(), x])).values()];
-  const team = U.filter((u) => (u.prDept === 'CRM' || u.prDept === 'Purchase') && okMail(u.email)).map((u) => String(u.email).trim());
+  const to = [...TO_FIXED];
+  const team = [...mgrs.map((u) => String(u.email).trim()), ...U.filter((u) => u.prDept === 'CRM' && u.role !== 'Manager' && okMail(u.email)).map((u) => String(u.email).trim())];
   const skip = new Set([...to, FROM].map((x) => x.toLowerCase()));
-  const cc = [...new Map([...CC_FIXED, ...team].filter((x) => !skip.has(x.toLowerCase())).map((x) => [x.toLowerCase(), x])).values()];
+  const cc = [...new Map([...team, ...CC_FIXED].filter((x) => !skip.has(x.toLowerCase())).map((x) => [x.toLowerCase(), x])).values()];
   // SO numbers from the Sales Orders imported from Tally (Reference No. = customer PO no)
   const SO = (await all('mat_so')).map((r) => r.data).map((so) => [cpoKey((so.xi && so.xi.refNo) || so.ref || so.refNo || ''), so]).filter((x) => x[0]);
   const soOf = (d: any) => { const k = cpoKey(d.poNo); if (!k) return ''; const h = SO.filter(([sk, so]: any) => sk === k || (k.length >= 6 && sk.length >= 6 && (sk.includes(k) || k.includes(sk)) && first(so.party) === first(d.customer))).map((x: any) => x[1]);
