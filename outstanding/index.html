@@ -5367,7 +5367,7 @@ const NAV = [
   ['dashboard','Dashboard',()=>purDash() ? viewPurDash() : viewDashboard(),()=>purDash() || !noSales()],['wa','Send WhatsApp Alert',viewWA,()=>canAlert() && waPeople().length > 0],['mail','Send Payment Mail',viewMail,canAlert],['create','Create',viewCreate,isAdm],['outstanding','Outstanding',viewOutstanding,()=>!noSales() && salesOut()],['cus_out','CUS Outstanding',viewCusOut,isAdm],['billing','Billing',viewBilling,()=>!noSales() && salesOut()],['collection','Collection',viewCollection,()=>!noSales() && salesOut()],['contacts','Customer Contacts',viewContacts,isTop],['inv_stock','Stock List',viewStock,canStock],['inv_item','Create Stock Item',viewInvItems,canStock],['po_new','Create Purchase Order',viewPOnew,canPurV],['mat_in_new','Create GRN',()=>viewMatIn('new'),canPur],['mat_in','GRN Register',()=>viewMatIn('list'),canPur],['mat_po','Purchase Order List',viewPOReg,canPurV],['pi_new','Create Purchase Invoice',()=>viewAvNew('pi'),canPurV],['mat_pi','Purchase Register',()=>viewAvReg('pi'),canPurV],['so_new','Create Sales Order',()=>viewAvNew('so'),canStock],['mat_so','Sales Order Register',()=>viewAvReg('so'),canStock],['si_new','Create Sales Invoice',()=>viewAvNew('si'),canStock],['mat_si','Sales Invoice Register',()=>viewAvReg('si'),canStock],['po_rep','PO vs Received',viewPORep,canPur],['gm','Gross Margin',viewGM,canGM],['dc_new','Create Delivery Challan',()=>viewMatOut('dc','dc'),canStock],['rdc_new','Create Returnable DC',()=>viewMatOut('dc','rdc'),canStock],['mat_dc','Delivery Challan Register',()=>viewMatOut('dc'),canStock],['mat_rdc','Returnable DC Register',()=>viewMatOut('dc'),canStock],['rn_new','Create Receipt Note',()=>viewMatOut('rn','new'),canPur],['mat_rn','Receipt Note Register',()=>viewMatOut('rn'),canPur],['backup','Backup Download',viewBackup,isAdm],['ledgers','Ledgers',viewLedgers,canLedger],['cn_new','Create Credit Note',()=>viewAvNew('cn'),canStock],['mat_cn','Credit Note List',()=>viewAvReg('cn'),canStock],['dn_new','Create Debit Note',()=>viewAvNew('dn'),canPur],['mat_dn','Debit Note List',()=>viewAvReg('dn'),canPur],['pay_new','Create Payment',()=>viewAcNew('pay'),()=>canAcc() || canPur()],['mat_pay','Payment List',()=>viewAcReg('pay'),()=>canAcc() || canPur()],['rcpt_new','Create Receipt',()=>viewAcNew('rcpt'),canAcc],['mat_rcpt','Receipt List',()=>viewAcReg('rcpt'),canAcc],['jv_new','Create Journal',()=>viewAcNew('jv'),canAcc],['mat_jv','Journal List',()=>viewAcReg('jv'),canAcc],['cust_list','Customer List',viewCustList,()=>isTop() || (role() === 'Manager' && !noSales())],['ps_new','Create Physical Stock',()=>viewPS('new'),canStock],['cls_stock','Closing Stock Details',viewClosing,()=>true],['mat_ps','Physical Stock Register',()=>viewPS('list'),canStock],['sj_new','Create Stock Journal',()=>viewSJ('new'),canStock],['mat_sj','Stock Journal Register',()=>viewSJ('list'),canStock],['smp_pend','Pending Samples',viewSamplesPending,()=>true],['inv_brand','Brand',()=>viewMaster('brand'),canStock],['inv_cat','Category',()=>viewMaster('cat'),canStock],['inv_sub','Sub Category',()=>viewMaster('sub'),canStock],['inv_unit','Units',()=>viewMaster('unit'),canStock],['inv_gst','GST Percentage',()=>viewMaster('gst'),canStock],['chat','Chat',viewChat,()=>true],
   ['dlv_so','Pending SO',viewDlvSO,()=>dlvCanRaise()],['dlv_new','Delivery Request',viewDlvNew,()=>dlvCanRaise()],
   ['por_new','Raise PO Request',viewPorNew,()=>porCan()],['por_mine','Pending PO Request',viewPorMine,()=>!isTop() && !isPoDesk() && (role() === 'Executive' || role() === 'Manager')],['por_recv','Request Received',viewPorRecv,()=>porDesk()],
-  ['dlv_my','Delivery Request',viewDlvMy,()=>dlvMenu() && !isDlvTeam() && role() === 'Executive'],['dlv_all','Delivery Request',viewDlvAll,()=>isDlvTeam() || isTop() || role() === 'Manager'],['dlv_done','Delivered',viewDlvDone,()=>dlvMenu()],['dlv_inv','Invoice Requests',viewDlvInv,()=>finDesk()],['dlv_trip','Trip sheet',viewTrip,()=>tripCan()],['dlv_trips','Trip sheets',viewTrips,()=>tripCan() || isTop()],['pb_up','Upload Purchase Bill',viewPbUp,()=>!!me() && me().prDept !== 'Sales'],['pb_book','Invoice Booked',viewPbBook,()=>!!me() && me().prDept !== 'Sales'],['cpo_up','Upload Customer PO',viewCpoUp,()=>!!me() && cpoCan()],
+  ['dlv_my','Delivery Request',viewDlvMy,()=>dlvMenu() && !isDlvTeam() && role() === 'Executive'],['dlv_all','Delivery Request',viewDlvAll,()=>isDlvTeam() || isTop() || role() === 'Manager'],['dlv_done','Delivered',viewDlvDone,()=>dlvMenu()],['dlv_inv','Invoice Requests',viewDlvInv,()=>finDesk()],['dlv_trip','Trip sheet',viewTrip,()=>tripCan()],['dlv_trips','Trip sheets',viewTrips,()=>tripCan() || isTop()],['pb_pend','Pending Supplier Bills',viewPbPend,()=>!!me() && me().prDept !== 'Sales'],['pb_up','Upload Purchase Bill',viewPbUp,()=>!!me() && me().prDept !== 'Sales'],['pb_book','Invoice Booked',viewPbBook,()=>!!me() && me().prDept !== 'Sales'],['cpo_up','Upload Customer PO',viewCpoUp,()=>!!me() && cpoCan()],
   ['edits','Edit History',viewEdits,()=>true],
   ['activity','Activity log',viewActivity,()=>true]
 ];
@@ -6613,12 +6613,12 @@ async function pbRead(c){ c.busy = true; c.bad = false; c.reject = ""; forceRend
   else { c.msg = 'Could not read it (' + ((err && err.message) || err) + '). Press Read again – a bill is saved only after the AI checks it is a proper invoice.'; c.bad = true; }
   c.busy = false; forceRender = true; render(); }
 // files picked: each file is one bill; the AI reads it, then the person checks the boxes and saves
-async function pbPick(files){
+async function pbPick(files, pend){
   F.pbq = F.pbq || [];
   for (const f of files){
     if (!(/pdf/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type))){ toast(f.name + ': send a PDF or a photo.'); continue; }
     if (f.size > 10485760){ toast(f.name + ': the file is over 10 MB.'); continue; }
-    const c = {k:uid('q'), file:f, name:f.name, busy:true, x:{co:'', supplier:'', gstin:'', invNo:'', invDate:'', amount:'', enq:'', po:'', remarks:''}}; F.pbq.push(c);
+    const c = {k:uid('q'), file:f, name:f.name, busy:true, pend:pend || null, x:{co:pend ? D.ledgers.get(pend.led)?.co || '' : '', supplier:pend ? pend.supplier : '', gstin:pend ? D.ledgers.get(pend.led)?.gstin || '' : '', invNo:'', invDate:'', amount:'', enq:'', po:'', remarks:''}}; F.pbq.push(c);
     await pbRead(c);
   }
 }
@@ -6660,6 +6660,7 @@ async function pbSave(i, b){
   try {
     if (c.file){ let nm = Date.now().toString(36) + '_' + String(c.file.name).replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80); const q = await Store.sb.storage.from('pr-files').upload('pbill/' + id + '/' + nm, c.file, {contentType:c.file.type || 'application/pdf', upsert:false}); if (q.error) throw q.error; }
     const doc = {...(old || {}), id, co:x.co, supplier:x.supplier, gstin:String(x.gstin || '').toUpperCase(), invNo:x.invNo, invDate:x.invDate, amount:r2(+x.amount), enq:String(x.enq || '').trim().toUpperCase(), po:String(x.po || '').trim(), remarks:String(x.remarks || '').trim(), by:old ? old.by : S.me, at:old ? old.at : nowISO()};
+    if (c.pend && !doc.pend) doc.pend = c.pend;
     if (old){ doc.editedBy = S.me; doc.editedAt = nowISO(); }
     await Store.set('pbill', id, doc);
     const to = PB_DESK[x.co]; if (!old && to && to !== S.me) Store.set('chats', uid('c'), {from:S.me, to, text:`📄 Purchase bill uploaded: ${x.supplier} · ${x.invNo} · ${inr(+x.amount)} (${PB_CO[x.co]}). Open Purchase Bills Upload.`, at:nowISO()}).catch(() => {});
@@ -6700,6 +6701,49 @@ const PBACT = {
   pbX:() => exportSheet('Purchase_bills', 'Purchase bills', ['Uploaded', 'Uploaded by', 'Bill to', 'Supplier', 'Supplier GSTIN', 'Bill no', 'Bill date', 'Amount', 'ENQ', 'PO', 'Status', 'Purchase invoice in books', 'Remarks'],
     pbAll().map(d => { const s = pbStat(d); return [String(d.at || '').slice(0, 10), uname(d.by) || '', PB_CO[d.co] || '', d.supplier, d.gstin || '', d.invNo, d.invDate, +d.amount || 0, d.enq || '', d.po || '', s.st === 'Booked' ? 'Invoice Booked' : s.st === 'Check' ? 'Check: ' + s.why : 'Pending for Booking', s.pi ? s.pi.no + ' ' + s.pi.date : '', d.remarks || '']; }), [11, 14, 11, 30, 17, 16, 11, 12, 10, 14, 22, 24, 24]),
 };
+
+/* ---------- Pending Supplier Bills (Santhosh, 08-12-2026) ----------
+   A supplier ledger with a debit balance (we paid, e.g. a sample advance, but the supplier's bill is not booked yet) shows here, in the
+   login of the person who deals with that supplier (Supplier List executive; Branditude ledger group "Rahul - Purchase"). They upload
+   the bill against the row: it leaves this list and goes to Upload Purchase Bill (Pending for Booking); the desk marks it Booked.
+   When Tally books the bill against the advance, the debit goes away and the row leaves by itself. */
+const pdExec = L => { const s = supExecName(L.name, L.gstin); if (s) return s; const m = String(L.group || '').match(/^\s*([A-Za-z][A-Za-z .]*?)\s*-\s*Purc?h?a?s/i); return m ? m[1].trim() : ''; };
+const pdSame = (a, b) => { const x = normName(a), y = normName(b); return !!x && !!y && (x === y || x.split(' ')[0] === y.split(' ')[0]); };
+function pdMine(ex){
+  if (isTop() || S.me === HARI_ID || S.me === FIN_ID) return true; const u = me() || {}; if (!ex) return false;
+  if (pdSame(ex, u.name)) return true;
+  return role() === 'Manager' && [...D.users.values()].some(v => v.managerId === S.me && v.active !== false && pdSame(ex, v.name)); }
+let PD_MEMO = null;
+function pdRows(){
+  loadSupl();
+  const sig = DV + '|' + D.ledgers.size + '|' + D.pbill.size + '|' + (SUPL ? SUPL.length : -1);
+  if (PD_MEMO && PD_MEMO.sig === sig) return PD_MEMO.rows;
+  const up = new Set([...D.pbill.values()].filter(b => b.pend && b.pend.key).map(b => b.pend.key)), rows = [];
+  [...D.ledgers.values()].filter(L => L.kind === 'sup').forEach(L => {
+    let P; try { P = ledPending(L); } catch(e){ return; }
+    const dr = P.filter(x => x.bal > 0.5); if (!dr.length) return;
+    const ex = pdExec(L); if (!pdMine(ex)) return;
+    dr.forEach(x => { const key = L.id + '|' + (x.ref || '') + '|' + (x.date || ''); if (up.has(key)) return;
+      rows.push({key, L, ex, co:L.co, ref:x.ref || '', date:x.date || '', amt:x.bal, days:x.date ? Math.max(0, Math.round((new Date(TODAY) - new Date(x.date)) / 864e5)) : 0}); }); });
+  rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  PD_MEMO = {sig, rows}; return rows;
+}
+const pdCells = r => [r.L.name, PB_CO[r.co] || '', r.ex || '—', fmtD(r.date), r.ref, inr(r.amt) + ' ' + r.amt, String(r.days)];
+function viewPbPend(){
+  const all = pdRows(), L = all.filter(r => cfOk('pbp', pdCells(r))), P = pg(L, 'pbp', 15), tot = L.reduce((a, r) => a + r.amt, 0);
+  const body = P.items.map(r => `<tr><td class="wrap"><b>${esc(r.L.name)}</b>${r.L.gstin ? `<div class="mut mono" style="font-size:12px">${esc(r.L.gstin)}</div>` : ''}</td><td>${esc(PB_CO[r.co] || '')}</td><td>${esc(r.ex || '—')}</td><td class="nowrap">${r.date ? fmtD(r.date) : '—'}</td><td class="wrap" style="font-size:12px">${esc(r.ref)}</td><td class="r num"><b>${inr(r.amt)}</b></td><td class="r num">${r.date ? r.days : '—'}</td>
+    <td><label class="btn sm pri" style="cursor:pointer;white-space:nowrap">📤 Upload bill<input type="file" class="pdfile" data-key="${esc(r.key)}" accept="application/pdf,.pdf,image/*" hidden></label></td></tr>`).join('');
+  return `<div class="head"><div><h1>Pending Supplier Bills</h1><p class="sub">Suppliers we have paid (advance / sample payment) whose bill is not booked yet: the debit balance in their ledger. Upload the supplier's bill against the row; it moves to <b>Upload Purchase Bill</b> (Pending for Booking) and then to Invoice Booked.</p></div>${L.length ? '<button class="btn" data-act="pdX">Export Excel</button>' : ''}</div>
+  ${SUPL === null || (SUPL && !SUPL.length && !isTop()) ? '' : ''}
+  <div class="tw"><table><thead><tr><th>Supplier</th><th>Company</th><th>Deals with</th><th>Paid on</th><th>Payment / ref</th><th class="r">Amount paid, bill pending</th><th class="r">Days</th><th></th></tr>${cfRow('pbp', 7, 0)}</thead>
+  <tbody>${body || `<tr><td colspan="8" class="empty">${all.length ? 'No row matches the filters.' : 'No pending supplier bills. 🎉'}</td></tr>`}</tbody>${L.length ? `<tfoot><tr><td colspan="5" class="r">Total (${L.length})</td><td class="r num"><b>${inr(tot)}</b></td><td colspan="2"></td></tr></tfoot>` : ''}</table></div>${P.html}`;
+}
+document.addEventListener('change', async ev => { const t = ev.target; if (!t.classList || !t.classList.contains('pdfile') || !t.files || !t.files[0]) return;
+  const f = t.files[0], r = pdRows().find(x => x.key === t.dataset.key); t.value = ''; if (!r) return;
+  const pend = {key:r.key, led:r.L.id, ref:r.ref, date:r.date, amt:r2(r.amt), supplier:r.L.name};
+  ACT.nav({dataset:{k:'pb_up'}}); await pbPick([f], pend); });
+const PDACT = {pdX:() => exportSheet('Pending_supplier_bills', 'Pending supplier bills', ['Supplier', 'GSTIN', 'Company', 'Deals with', 'Paid on', 'Payment / ref', 'Amount paid, bill pending', 'Days'],
+  pdRows().map(r => [r.L.name, r.L.gstin || '', PB_CO[r.co] || '', r.ex || '', r.date, r.ref, r2(r.amt), r.days]), [34, 17, 11, 14, 11, 24, 16, 7])};
 
 /* ---------- Customer PO Upload (Santhosh, 07-12-2026) ----------
    CRM, Admin and Sub Admin upload the customer's purchase order (PDF / photo). The AI reads PO date, PO number, customer, products,
@@ -6918,7 +6962,7 @@ const TRIPACT = {
   tripSave:t => tripSave(t),
 };
 
-Object.assign(ACT, MATACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
+Object.assign(ACT, MATACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, PDACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
 let armed = null;
 function confirmDel(t, text){ if (armed === t.dataset.id){ armed = null; return true; } armed = t.dataset.id; t.textContent = 'Click again to confirm'; setTimeout(() => { if (armed === t.dataset.id){ armed = null; if (t.isConnected) t.textContent = 'Delete'; } }, 4000); return false; }
 document.addEventListener('click', ev => {

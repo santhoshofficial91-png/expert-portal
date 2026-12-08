@@ -288,7 +288,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261208122632';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261208123458';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -491,7 +491,7 @@ function buildNav(){
   // 5 Payment Request
   h += prG;
   // 5b Purchase Bills Upload: supplier bills uploaded by staff (instead of WhatsApp) and the ones booked in the books
-  const pbl = [get('pb_up'), get('pb_book'), get('cpo_up')].filter(Boolean);
+  const pbl = [get('pb_pend'), get('pb_up'), get('pb_book'), get('cpo_up')].filter(Boolean);
   if (pbl.length) h += groupHTML('pbills', 'Purchase Bills & Customer PO Upload', sub(pbl), anyOn(pbl));
   // 6 Inventory: create stock item, stock list, closing stock, physical stock, then the masters
   const inv = [get('inv_item'), get('inv_stock'), get('cls_stock'), vch('mat_ps', 'ps_new'), vch('mat_sj', 'sj_new'), ...['inv_brand', 'inv_cat', 'inv_sub', 'inv_unit', 'inv_gst'].map(get)].filter(Boolean);
@@ -644,13 +644,13 @@ const ACL_ROWS = [
   ['Purchase', [['csup', 'Supplier List', ['pay:csup']], ['pom', 'PO Master', ['pay:po']], ['po', 'Purchase Order', ['out:mat_po', 'out:po_new']], ['pi', 'Purchase Invoice', ['out:mat_pi', 'out:pi_new']], ['dn', 'Debit Note', ['out:mat_dn', 'out:dn_new']], ['grn', 'GRN', ['out:mat_in', 'out:mat_in_new']], ['rn', 'Receipt Note', ['out:mat_rn', 'out:rn_new']], ['porep', 'PO vs Received', ['out:po_rep']], ['pod', 'PO Details', ['pay:pod']], ['por_new', 'Raise PO Request', ['out:por_new']], ['por_mine', 'Pending PO Request', ['out:por_mine']], ['por_recv', 'Request Received (PO desk)', ['out:por_recv']]]],
   ['Delivery Request', [['dlv_so', 'Pending SO', ['out:dlv_so']], ['dlv_new', 'Create Delivery Request', ['out:dlv_new']], ['dlv_list', 'Delivery Request list', ['out:dlv_my', 'out:dlv_all']], ['dlv_done', 'Delivered', ['out:dlv_done']], ['dlv_inv', 'Invoice Requests', ['out:dlv_inv']]]],
   ['Payment Request', [['pr_pay', 'Supplier Payment Request', ['pay:pay']], ['pr_paid', 'Supplier Paid Request', ['pay:paid']], ['pr_sent', 'Supplier Request Sent', ['pay:sent']], ['pr_exp', 'Expenses Request', ['pay:exp']], ['pr_expaid', 'Expenses Paid Request', ['pay:expaid']], ['pr_esent', 'Expenses Request Sent', ['pay:esent']]]],
-  ['Purchase Bills & Customer PO Upload', [['pb_up', 'Upload Purchase Bill', ['out:pb_up']], ['pb_book', 'Invoice Booked', ['out:pb_book']], ['cpo_up', 'Upload Customer PO', ['out:cpo_up']]]],
+  ['Purchase Bills & Customer PO Upload', [['pb_pend', 'Pending Supplier Bills', ['out:pb_pend']], ['pb_up', 'Upload Purchase Bill', ['out:pb_up']], ['pb_book', 'Invoice Booked', ['out:pb_book']], ['cpo_up', 'Upload Customer PO', ['out:cpo_up']]]],
   ['Inventory', [['inv_item', 'Create Stock Item', ['out:inv_item']], ['inv_stock', 'Stock List', ['out:inv_stock']], ['cls', 'Closing Stock Details', ['out:cls_stock']], ['ps', 'Physical Stock', ['out:mat_ps', 'out:ps_new']], ['sj', 'Stock Journal', ['out:mat_sj', 'out:sj_new']], ['inv_brand', 'Brand', ['out:inv_brand']], ['inv_cat', 'Category', ['out:inv_cat']], ['inv_sub', 'Sub Category', ['out:inv_sub']], ['inv_unit', 'Units', ['out:inv_unit']], ['inv_gst', 'GST Percentage', ['out:inv_gst']]]],
   ['Accounts', [['ledgers', 'Ledgers', ['out:ledgers']], ['outst', 'Outstanding', ['out:outstanding']], ['cus_out', 'CUS Outstanding', ['out:cus_out']], ['billing', 'Billing', ['out:billing']], ['coll', 'Collection', ['out:collection']], ['rcpt', 'Receipt', ['out:mat_rcpt', 'out:rcpt_new']], ['payv', 'Payment (voucher)', ['out:mat_pay', 'out:pay_new']], ['jv', 'Journal', ['out:mat_jv', 'out:jv_new']]]]
 ];
 // rows added after the matrix was first saved start ticked the way the pages opened before (Santhosh 07-12-2026):
 // purchase bills for everyone except Sales, customer PO for CRM and managers
-const ACL_NEW_DEF = {pb_up:['Purchase', 'Delivery', 'Branding', 'HR', 'Accounts', 'CRM', 'Managers'], pb_book:['Purchase', 'Delivery', 'Branding', 'HR', 'Accounts', 'CRM', 'Managers'], cpo_up:['CRM', 'Managers']};
+const ACL_NEW_DEF = {pb_pend:['Purchase', 'Delivery', 'Branding', 'HR', 'Accounts', 'CRM', 'Managers'], pb_up:['Purchase', 'Delivery', 'Branding', 'HR', 'Accounts', 'CRM', 'Managers'], pb_book:['Purchase', 'Delivery', 'Branding', 'HR', 'Accounts', 'CRM', 'Managers'], cpo_up:['CRM', 'Managers']};
 const aclNewDef = (cols, rows) => { Object.keys(ACL_NEW_DEF).forEach(r => { if (rows && rows[r]) return; ACL_NEW_DEF[r].forEach(c => { cols[c] = cols[c] || []; if (!cols[c].includes(r)) cols[c].push(r); }); }); return cols; };
 const aclRowMap = () => Object.fromEntries(ACL_ROWS.flatMap(g => g[1].map(r => [r[0], r[2]])));
 let ACC_TAB = 'matrix', ACM = null, ACM0 = null, ACM_NOTE = '', ACC_HAVE = null;
