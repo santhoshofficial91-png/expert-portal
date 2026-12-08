@@ -730,7 +730,9 @@ const threadOf = id => (id && D.mailthread.get(id)) || null;
 const mailSentFor = e => [...D.mailthread.values()].some(t => (t.ids || []).includes(e.id) || (e.ref && (t.invs || []).some(r => String(r).trim() === String(e.ref).trim())));
 // a thread whose invoices are all Paid is finished: hidden from Open mail threads at once, and closed (archived) by the next Admin / alert Sub Admin session
 const threadEntries = t => [...D.entries.values()].filter(e => (t.ids || []).includes(e.id) || (!(t.ids || []).length && (t.invs || []).includes(e.ref)));
-const threadAllPaid = t => { const L = threadEntries(t); return L.length > 0 && L.every(e => e.status === 'Paid'); };
+// an invoice cleared by an Excel import in the last 3 days does not close its thread yet: the full outstanding file may open it again
+const clrRecent = e => !!e.clrImp && (Date.parse(TODAY) - Date.parse(e.clrImp)) <= 3 * 864e5;
+const threadAllPaid = t => { const L = threadEntries(t); return L.length > 0 && L.every(e => e.status === 'Paid' && !clrRecent(e)); };
 async function autoCloseThreads(){
   if (autoCloseThreads.busy || !canAlert()) return; autoCloseThreads.busy = true;
   try { for (const [id, t] of [...D.mailthread.entries()]){ if (!threadAllPaid(t)) continue;
@@ -5864,9 +5866,10 @@ async function parseWorkbook(file){
 const ikey = e => [e.sub.toLowerCase(), (e.ref || '').toLowerCase(), e.party.toLowerCase(), e.ref ? '' : (e.date || '') + '|' + e.amount].join('|');
 function planImport(rows, sheets){
   if (!isAdm()){ const known = new Set(allSubs()); rows = rows.filter(r => known.has(r.sub)); sheets = sheets.filter(s => known.has(s)); }
-  const ex = new Map([...D.entries.values()].filter(e => !e.rcptPart).map(e => [ikey(e), e])); const seen = new Set(), plan = {add:[], upd:[], same:0, missing:[]};
+  const ex = new Map([...D.entries.values()].filter(e => !e.rcptPart).map(e => [ikey(e), e])); const seen = new Set(), plan = {add:[], upd:[], same:0, missing:[], reopen:[]};
   // an invoice already in the app keeps everything (due date, expected date, executive, follow-ups, Paid status); only a changed pending amount is taken
-  rows.forEach(r => { const k = ikey(r), o = ex.get(k); seen.add(k); if (!o) plan.add.push(r); else if (o.status !== 'Paid' && round2(o.amount) !== round2(r.amount)) plan.upd.push({o, r}); else plan.same++; });
+  // an invoice that an earlier import cleared by mistake (not in that file) and is in this file again opens again with this amount (Santhosh 08-12-2026)
+  rows.forEach(r => { const k = ikey(r), o = ex.get(k); seen.add(k); if (!o) plan.add.push(r); else if (o.status === 'Paid' && o.clrImp && +r.amount > 0) plan.reopen.push({o, r}); else if (o.status !== 'Paid' && round2(o.amount) !== round2(r.amount)) plan.upd.push({o, r}); else plan.same++; });
   const subSet = new Set(rows.map(r => r.sub).concat(sheets));
   plan.missing = [...D.entries.values()].filter(e => e.status !== 'Paid' && subSet.has(e.sub) && !seen.has(ikey(e)));
   return plan;
@@ -5875,8 +5878,8 @@ function importPreview(){
   const p = pendingImport; if (!p) return '';
   const pl = p.plan;
   return `<div class="note info"><b>${p.rows.length}</b> rows read from <b>${p.sheets.length}</b> sheets${p.skipped.length ? ' (skipped: ' + esc(p.skipped.join(', ')) + ')' : ''}.</div>
-  <p style="margin:10px 0"><b>${pl.add.length}</b> new · <b>${pl.upd.length}</b> pending amount changed · <b>${pl.same}</b> unchanged · <b>${pl.missing.length}</b> open in the app but not in this file</p>
-  ${pl.missing.length ? `<label style="display:block;margin-bottom:10px"><input type="checkbox" id="clrmiss" checked> Clear the ${pl.missing.length} invoice${pl.missing.length === 1 ? '' : 's'} not in this file (payment received): they leave the outstanding and show as Paid</label>` : ''}
+  <p style="margin:10px 0"><b>${pl.add.length}</b> new · <b>${pl.upd.length}</b> pending amount changed · <b>${pl.same}</b> unchanged${pl.reopen.length ? ` · <b>${pl.reopen.length}</b> cleared by an earlier import open again` : ''} · <b>${pl.missing.length}</b> open in the app but not in this file</p>
+  ${pl.missing.length ? `<label style="display:block;margin-bottom:10px"><input type="checkbox" id="clrmiss"> Clear the ${pl.missing.length} invoice${pl.missing.length === 1 ? '' : 's'} not in this file (payment received): they leave the outstanding and show as Paid</label>` : ''}
   <button class="btn pri" data-act="applyImport">Apply import</button> <button class="btn" data-act="cancelImport">Cancel</button><div id="impmsg" class="mut" style="margin-top:8px"></div>`;
 }
 /* Import progress with % (Santhosh, 02-12-2026): a bar at the top of the page while any import saves; it says 100% · Done
@@ -5895,15 +5898,21 @@ function impProg(label, done, total){
   if (fin) IMPP = setTimeout(() => { b.style.display = 'none'; }, 15000);
 }
 async function pool(tasks, n, prog, label = 'Importing'){ let i = 0, done = 0; if (tasks.length > 1) impProg(label, 0, tasks.length); await Promise.all(Array.from({length:n}, async () => { while (i < tasks.length){ const t = tasks[i++]; await t(); ++done; prog && prog(done, tasks.length); if (tasks.length > 1 && (done % 5 === 0 || done === tasks.length)) impProg(label, done, tasks.length); } })); }
+// clearing many invoices at once needs the word CLEAR (Santhosh 08-12-2026: a file of 8 new invoices with Clear ticked marked 120 old ones Paid)
+function clrGuard(pl, clr){ const n = clr ? pl.missing.length : 0; if (n <= 10) return true;
+  const a = prompt(`${n} invoices that are not in this file will be marked PAID and leave the outstanding.\n\nOnly do this with the full, current outstanding file from Tally (all invoices of these areas).\n\nType CLEAR to go ahead.`);
+  if (String(a || '').trim().toUpperCase() === 'CLEAR') return true; toast('Not imported. Untick "Clear" to add only the new invoices.'); return false; }
 async function applyImport(){
   const p = pendingImport, pl = p.plan, clr = $('#clrmiss')?.checked, msg = $('#impmsg'), tasks = [];
+  if (!clrGuard(pl, clr)) return;
+  pl.reopen.forEach(({o, r}) => tasks.push(async () => { const n = {...o, status:'Open', amount:r.amount, paidOn:''}; delete n.clrImp; await Store.set('entries', o.id, n); await Store.set('followups', uid('f'), {entryId:o.id, party:o.party, sub:o.sub, by:S.me, at:nowISO(), mode:'System', outcome:'Open', outcomeLabel:'Opened again by import', remark:'Back in the outstanding file', next:''}); }));
   pl.add.forEach(r => tasks.push(() => Store.set('entries', uid('e'), {...r, status:'Open'})));
   pl.upd.forEach(({o, r}) => tasks.push(() => Store.set('entries', o.id, {...o, amount:r.amount})));
-  if (clr) pl.missing.forEach(o => tasks.push(async () => { await Store.set('entries', o.id, {...o, status:'Paid', amount:0, paidOn:TODAY, nextFu:'', promiseDate:''}); await Store.set('followups', uid('f'), {entryId:o.id, party:o.party, sub:o.sub, by:S.me, at:nowISO(), mode:'System', outcome:'Paid', outcomeLabel:'Cleared by import', remark:'Not in latest outstanding file', next:''}); }));
+  if (clr) pl.missing.forEach(o => tasks.push(async () => { await Store.set('entries', o.id, {...o, status:'Paid', amount:0, paidOn:TODAY, nextFu:'', promiseDate:'', clrImp:TODAY, clrAmt:o.amount}); await Store.set('followups', uid('f'), {entryId:o.id, party:o.party, sub:o.sub, by:S.me, at:nowISO(), mode:'System', outcome:'Paid', outcomeLabel:'Cleared by import', remark:'Not in latest outstanding file', next:''}); }));
   const subs = new Set(D.meta.get('settings')?.subgroups || []); p.sheets.forEach(s => subs.add(s)); p.rows.forEach(r => subs.add(r.sub));
   tasks.push(() => Store.set('meta', 'settings', {subgroups:[...subs]}));
   await pool(tasks, 4, (d, t) => { if (msg) msg.textContent = `Saving ${d} of ${t}…`; });
-  await logAct('Import', `${pl.add.length} new, ${pl.upd.length} updated${clr ? ', ' + pl.missing.length + ' cleared' : ''}`);
+  await logAct('Import', `${pl.add.length} new, ${pl.upd.length} updated${clr ? ', ' + pl.missing.length + ' cleared' : ''}${pl.reopen.length ? ', ' + pl.reopen.length + ' opened again' : ''}`);
   pendingImport = null; render();
 }
 async function saveBook(wb, name, msg){
@@ -5932,13 +5941,15 @@ async function sampleX(){
 let modalImport = null;
 async function applyModalImport(){
   const p = modalImport; if (!p) return; const msg = $('#smsg'), clr = $('#mclr')?.checked, tasks = [];
+  if (!clrGuard(p.plan, clr)) return;
+  p.plan.reopen.forEach(({o, r}) => tasks.push(async () => { const n = {...o, status:'Open', amount:r.amount, paidOn:''}; delete n.clrImp; await Store.set('entries', o.id, n); await Store.set('followups', uid('f'), {entryId:o.id, party:o.party, sub:o.sub, by:S.me, at:nowISO(), mode:'System', outcome:'Open', outcomeLabel:'Opened again by import', remark:'Back in the outstanding file', next:''}); }));
   p.plan.add.forEach(r => tasks.push(() => Store.set('entries', uid('e'), {...r, status:'Open'})));
   p.plan.upd.forEach(({o, r}) => tasks.push(() => Store.set('entries', o.id, {...o, amount:r.amount})));
-  if (clr) p.plan.missing.forEach(o => tasks.push(async () => { await Store.set('entries', o.id, {...o, status:'Paid', amount:0, paidOn:TODAY, nextFu:'', promiseDate:''}); await Store.set('followups', uid('f'), {entryId:o.id, party:o.party, sub:o.sub, by:S.me, at:nowISO(), mode:'System', outcome:'Paid', outcomeLabel:'Cleared by import', remark:'Not in latest outstanding file', next:''}); }));
+  if (clr) p.plan.missing.forEach(o => tasks.push(async () => { await Store.set('entries', o.id, {...o, status:'Paid', amount:0, paidOn:TODAY, nextFu:'', promiseDate:'', clrImp:TODAY, clrAmt:o.amount}); await Store.set('followups', uid('f'), {entryId:o.id, party:o.party, sub:o.sub, by:S.me, at:nowISO(), mode:'System', outcome:'Paid', outcomeLabel:'Cleared by import', remark:'Not in latest outstanding file', next:''}); }));
   const subs = new Set(allSubs()); p.plan.add.forEach(r => subs.add(r.sub));
   tasks.push(() => Store.set('meta', 'settings', {subgroups:[...subs]}));
   await pool(tasks, 4, (d, n) => { if (msg) msg.textContent = `Saving ${d} of ${n}…`; });
-  await logAct('Import', `Excel: ${p.plan.add.length} new, ${p.plan.upd.length} amount changed${clr ? ', ' + p.plan.missing.length + ' cleared' : ''}`);
+  await logAct('Import', `Excel: ${p.plan.add.length} new, ${p.plan.upd.length} amount changed${clr ? ', ' + p.plan.missing.length + ' cleared' : ''}${p.plan.reopen.length ? ', ' + p.plan.reopen.length + ' opened again' : ''}`);
   modalImport = null; closeModal(); forceRender = true; render();
 }
 const xd = s => s ? {t:'n', v:dn(s) - dn('1899-12-30'), z:'dd-mmm-yyyy'} : '';
@@ -6999,8 +7010,8 @@ document.addEventListener('change', async ev => {
       const r = await parseWorkbook(t.files[0]); const plan = planImport(r.rows, r.sheets);
       if (!r.rows.length){ box.innerHTML = '<div class="note bad">No invoices found. Use the sample format: Area, Date, Ref No, Party Name, Due on, Pending Amount.</div>'; modalImport = null; return; }
       modalImport = {rows:r.rows, plan}; const known = new Set(allSubs()); const newAreas = [...new Set(plan.add.map(x => x.sub))].filter(s => !known.has(s));
-      const nUp = plan.upd.length, nMiss = plan.missing.length, nAll = plan.add.length + nUp + nMiss;
-      box.innerHTML = `<div class="note info"><b>${plan.add.length}</b> new invoice(s) will be added${plan.add.length ? ' to ' + [...new Set(plan.add.map(x => x.sub))].length + ' area(s)' : ''}. <b>${nUp}</b> pending amount(s) change. <b>${plan.same}</b> unchanged. Invoices already in the app keep their due date, expected date, executive and follow-ups.${newAreas.length ? '<br>New area(s) to create: <b>' + esc(newAreas.join(', ')) + '</b>' : ''}</div>${nMiss ? `<label style="display:block;margin:8px 0"><input type="checkbox" id="mclr" checked> Clear the <b>${nMiss}</b> invoice(s) of these areas that are not in this file (payment received): they leave the outstanding and show as Paid</label>` : ''}${nAll ? '<div style="margin-top:8px"><button type="button" class="btn pri" data-act="applyModalImport">Apply import</button></div>' : '<div class="mut" style="margin-top:8px">Nothing to change.</div>'}`;
+      const nUp = plan.upd.length, nMiss = plan.missing.length, nRe = plan.reopen.length, nAll = plan.add.length + nUp + nMiss + nRe;
+      box.innerHTML = `<div class="note info"><b>${plan.add.length}</b> new invoice(s) will be added${plan.add.length ? ' to ' + [...new Set(plan.add.map(x => x.sub))].length + ' area(s)' : ''}. <b>${nUp}</b> pending amount(s) change. <b>${plan.same}</b> unchanged.${nRe ? ` <b>${nRe}</b> invoice(s) cleared by an earlier import open again with the amount in this file.` : ''} Invoices already in the app keep their due date, expected date, executive and follow-ups.${newAreas.length ? '<br>New area(s) to create: <b>' + esc(newAreas.join(', ')) + '</b>' : ''}</div>${nMiss ? `<label style="display:block;margin:8px 0"><input type="checkbox" id="mclr"> Clear the <b>${nMiss}</b> invoice(s) of these areas that are not in this file (payment received): they leave the outstanding and show as Paid</label>` : ''}${nAll ? '<div style="margin-top:8px"><button type="button" class="btn pri" data-act="applyModalImport">Apply import</button></div>' : '<div class="mut" style="margin-top:8px">Nothing to change.</div>'}`;
     } catch(e){ box.innerHTML = '<div class="note bad">Could not read this file.</div>'; }
   }
   else if (t.id === 'file' && t.files[0]){
