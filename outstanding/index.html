@@ -3980,13 +3980,13 @@ function viewLedgers(){
 }
 // Tally "Outstanding" of a ledger (Santhosh, 02-12-2026): pending bills = opening bills + New Ref / invoices less Agst Ref
 function ledPending(L, ents){
-  const M = new Map(), add = (ref, date, amt, type, days, src) => { const k = pkc(ref) || 'adv_' + date + '_' + M.size, x = M.get(k) || {ref:ref || '(advance)', date, open:0, bal:0, days:0, src:[]};
-    if (type !== 'agst'){ if (!x.open || (date && date < x.date)) x.date = date || x.date; x.open = r2(x.open + amt); if (days) x.days = days; if (src && !x.src.includes(src)) x.src.push(src); } x.bal = r2(x.bal + amt); M.set(k, x); };
+  const M = new Map(), add = (ref, date, amt, type, days, src, no) => { const k = pkc(ref) || 'adv_' + date + '_' + M.size, x = M.get(k) || {ref:ref || '(advance)', date, open:0, bal:0, days:0, src:[], parts:[]};
+    if (type !== 'agst'){ if (!x.open || (date && date < x.date)) x.date = date || x.date; x.open = r2(x.open + amt); if (days) x.days = days; if (src && !x.src.includes(src)) x.src.push(src); if (amt > 0) x.parts.push({date, amt, no:no || '', src:src || ''}); } x.bal = r2(x.bal + amt); M.set(k, x); };
   (L.opBills || []).forEach(b => add(b.ref, b.date || FY_START, +b.amt || 0, 'new', b.days));
   if (!(L.opBills || []).length && +L.opening) add('Opening balance', L.openDate || FY_START, +L.opening, 'new', 0);
   else if ((L.opBills || []).length){ const d = r2((+L.opening || 0) - L.opBills.reduce((a, b) => a + (+b.amt || 0), 0)); if (Math.abs(d) >= 1) add('On account (opening)', L.openDate || FY_START, d, 'new', 0); }
   const E = ents || entOf(L, vchEntries(L.co));
-  E.forEach(e => (e.bills || []).forEach(b => { if (b.type === 'acc') return; add(b.ref, e.date, (e.dr ? 1 : -1) * (+b.amt || 0), b.type, b.days, e.a || e.m || ''); }));
+  E.forEach(e => (e.bills || []).forEach(b => { if (b.type === 'acc') return; add(b.ref, e.date, (e.dr ? 1 : -1) * (+b.amt || 0), b.type, b.days, e.a || e.m || '', e.no); }));
   // what is not in any bill (vouchers without bill-wise details, "On Account" amounts) is shown as one On account line, as in Tally,
   // so the total always equals the closing balance of the ledger statement – Santhosh, 03-12-2026
   const left = r2((+L.opening || 0) + E.reduce((a, e) => a + (+e.dr || 0) - (+e.cr || 0), 0) - [...M.values()].reduce((a, x) => a + x.bal, 0));
@@ -6725,30 +6725,46 @@ function pdRows(){
     // only what a Payment voucher put on the debit side (not journals, not the opening balance) – Santhosh 08-12-2026
     const dr = P.filter(x => x.bal > 0.5 && (x.src || []).length && x.src.every(s => s === 'pay')); if (!dr.length) return;
     const ex = pdExec(L); if (!pdMine(ex)) return;
-    dr.forEach(x => { const key = L.id + '|' + (x.ref || '') + '|' + (x.date || ''); if (up.has(key)) return;
-      const days = x.date ? Math.max(0, Math.round((new Date(TODAY) - new Date(x.date)) / 864e5)) : 0;
-      // the purchase team sees payments under ₹10,000 (samples) and bigger advances only after a month without a bill; the Admin side sees all
-      if (!pdAll() && !(x.bal < 10000 || days > 30)) return;
-      rows.push({key, L, ex, co:L.co, ref:x.ref || '', date:x.date || '', amt:x.bal, days}); }); });
+    // one line per payment: what is still pending on a bill ref is put on its latest payments first (older ones were adjusted first)
+    dr.forEach(x => { let left = x.bal; const parts = [...(x.parts || [])].sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.no).localeCompare(String(a.no), undefined, {numeric:true}));
+      (parts.length ? parts : [{date:x.date, amt:x.bal, no:''}]).forEach(p => { if (left <= 0.5) return; const amt = r2(Math.min(left, p.amt)); left = r2(left - amt);
+        const key = L.id + '|' + (x.ref || '') + '|' + (p.no || '') + '|' + (p.date || ''); if (up.has(key)) return;
+        const days = p.date ? Math.max(0, Math.round((new Date(TODAY) - new Date(p.date)) / 864e5)) : 0;
+        // the purchase team sees payments under ₹10,000 (samples) and bigger advances only after a month without a bill; the Admin side sees all
+        if (!pdAll() && !(amt < 10000 || days > 30)) return;
+        rows.push({key, L, ex, co:L.co, ref:x.ref || '', no:p.no || '', date:p.date || '', amt, days}); }); }); });
   rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
   PD_MEMO = {sig, rows}; return rows;
 }
-const pdCells = r => [r.L.name, PB_CO[r.co] || '', r.ex || '—', fmtD(r.date), r.ref, inr(r.amt) + ' ' + r.amt, String(r.days)];
+const pdCells = r => [r.L.name, r.ex || '—', fmtD(r.date), r.no + ' ' + r.ref, inr(r.amt) + ' ' + r.amt, String(r.days)];
+const pdExecs = () => [...D.users.values()].filter(u => u.active !== false && /purchase|excoso/i.test(u.prDept || '')).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+function pdExecSel(r){ const cur = r.ex ? (pdExecs().find(u => pdSame(u.name, r.ex)) || {}).id || '' : '';
+  return `<select class="mdi" data-pdex="${esc(r.L.id)}" aria-label="Who deals with ${esc(r.L.name)}" style="min-width:130px"><option value="">${r.ex && !cur ? esc(r.ex) : '— Pick —'}</option>${pdExecs().map(u => `<option value="${esc(u.id)}" ${u.id === cur ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>`; }
+// Admin side: picking who deals with the supplier saves it in the Supplier List (made there if the supplier is not in it yet)
+document.addEventListener('change', async ev => { const t = ev.target; if (!t.dataset || t.dataset.pdex == null || !pdAll()) return; const L = D.ledgers.get(t.dataset.pdex), u = D.users.get(t.value); if (!L || !u) return;
+  const m = D.users.get(u.managerId) || null, set = {exec_id:u.id, exec_name:u.name, mgr_id:m ? m.id : null, mgr_name:m ? m.name : null, updated_at:nowISO()};
+  t.disabled = true;
+  try { loadSupl(); let sp = supFind({supGst:L.gstin || '', supName:L.name}), q;
+    if (sp && sp.id) q = await Store.sb.from('pr_suppliers').update(set).eq('id', sp.id);
+    else { const g = String(L.gstin || '').toUpperCase(); q = await Store.sb.from('pr_suppliers').insert({name:L.name, under:'Sundry Creditors', addr1:L.addr1 || '', addr2:L.addr2 || '', addr3:L.addr3 || '', state:L.state || STCODE[g.slice(0, 2)] || '', pincode:L.pincode || '', gstin:g, pan:L.pan || g.slice(2, 12), ...set}).select(); if (!q.error && q.data && q.data[0] && SUPL) SUPL.push(q.data[0]); sp = null; }
+    if (q.error) throw q.error; if (sp) Object.assign(sp, set);
+    await logAct('Purchase', `Supplier ${L.name}: dealt with by ${u.name} (set from Pending Supplier Bills)`); toastOk(`${L.name}: ${u.name} saved in the Supplier List.`); PD_MEMO = null; forceRender = true; render();
+  } catch(e){ t.disabled = false; toast('Not saved: ' + (e.message || e)); } });
 function viewPbPend(){
-  const all = pdRows(), L = all.filter(r => cfOk('pbp', pdCells(r))), P = pg(L, 'pbp', 15), tot = L.reduce((a, r) => a + r.amt, 0);
-  const body = P.items.map(r => `<tr><td class="wrap"><b>${esc(r.L.name)}</b>${r.L.gstin ? `<div class="mut mono" style="font-size:12px">${esc(r.L.gstin)}</div>` : ''}</td><td>${esc(PB_CO[r.co] || '')}</td><td>${r.ex ? esc(r.ex) : isTop() ? `<button class="btn sm" data-act="goSupList" data-sn="${esc(r.L.name)}" data-sg="${esc(r.L.gstin || '')}" title="Set who deals with this supplier in the Supplier List">Set executive</button>` : '—'}</td><td class="nowrap">${r.date ? fmtD(r.date) : '—'}</td><td class="wrap" style="font-size:12px">${esc(r.ref)}</td><td class="r num"><b>${inr(r.amt)}</b></td><td class="r num">${r.date ? r.days : '—'}</td>
+  const co = F.pdCo || (F.pdCo = 'B'), every = pdRows(), all = every.filter(r => r.co === co), L = all.filter(r => cfOk('pbp', pdCells(r))), P = pg(L, 'pbp', 15), tot = L.reduce((a, r) => a + r.amt, 0);
+  const body = P.items.map(r => `<tr><td class="wrap"><b>${esc(r.L.name)}</b>${r.L.gstin ? `<div class="mut mono" style="font-size:12px">${esc(r.L.gstin)}</div>` : ''}</td><td>${pdAll() ? pdExecSel(r) : esc(r.ex || '—')}</td><td class="nowrap">${r.date ? fmtD(r.date) : '—'}</td><td class="wrap" style="font-size:12px">${r.no ? `<b>${esc(r.no)}</b> · ` : ''}${esc(r.ref)}</td><td class="r num"><b>${inr(r.amt)}</b></td><td class="r num">${r.date ? r.days : '—'}</td>
     <td><label class="btn sm pri" style="cursor:pointer;white-space:nowrap">📤 Upload bill<input type="file" class="pdfile" data-key="${esc(r.key)}" accept="application/pdf,.pdf,image/*" hidden></label></td></tr>`).join('');
   return `<div class="head"><div><h1>Pending Supplier Bills</h1><p class="sub">Payments to suppliers whose bill is not booked yet (the debit balance a Payment voucher left in their ledger). ${pdAll() ? 'You see all of them.' : 'Shown: payments under ₹10,000, and bigger advances after one month without a bill.'} Upload the supplier's bill against the row; it moves to <b>Upload Purchase Bill</b> (Pending for Booking) and then to Invoice Booked.</p></div>${L.length ? '<button class="btn" data-act="pdX">Export Excel</button>' : ''}</div>
-  ${SUPL === null || (SUPL && !SUPL.length && !isTop()) ? '' : ''}
-  <div class="tw"><table><thead><tr><th>Supplier</th><th>Company</th><th>Deals with</th><th>Paid on</th><th>Payment / ref</th><th class="r">Amount paid, bill pending</th><th class="r">Days</th><th></th></tr>${cfRow('pbp', 7, 0)}</thead>
-  <tbody>${body || `<tr><td colspan="8" class="empty">${all.length ? 'No row matches the filters.' : 'No pending supplier bills. 🎉'}</td></tr>`}</tbody>${L.length ? `<tfoot><tr><td colspan="5" class="r">Total (${L.length})</td><td class="r num"><b>${inr(tot)}</b></td><td colspan="2"></td></tr></tfoot>` : ''}</table></div>${P.html}`;
+  <div role="tablist" style="display:flex;gap:8px;margin:0 0 10px">${['B', 'E'].map(c => `<button class="btn ${c === co ? 'pri' : ''}" role="tab" aria-selected="${c === co}" data-act="pdCo" data-co="${c}">${PB_CO[c]} (${every.filter(r => r.co === c).length})</button>`).join('')}</div>
+  <div class="tw"><table><thead><tr><th>Supplier</th><th>Deals with</th><th>Paid on</th><th>Payment no / ref</th><th class="r">Amount paid, bill pending</th><th class="r">Days</th><th></th></tr>${cfRow('pbp', 6, 0)}</thead>
+  <tbody>${body || `<tr><td colspan="7" class="empty">${all.length ? 'No row matches the filters.' : 'No pending supplier bills. 🎉'}</td></tr>`}</tbody>${L.length ? `<tfoot><tr><td colspan="4" class="r">Total (${L.length})</td><td class="r num"><b>${inr(tot)}</b></td><td colspan="2"></td></tr></tfoot>` : ''}</table></div>${P.html}`;
 }
 document.addEventListener('change', async ev => { const t = ev.target; if (!t.classList || !t.classList.contains('pdfile') || !t.files || !t.files[0]) return;
   const f = t.files[0], r = pdRows().find(x => x.key === t.dataset.key); t.value = ''; if (!r) return;
   const pend = {key:r.key, led:r.L.id, ref:r.ref, date:r.date, amt:r2(r.amt), supplier:r.L.name};
   ACT.nav({dataset:{k:'pb_up'}}); await pbPick([f], pend); });
-const PDACT = {pdX:() => exportSheet('Pending_supplier_bills', 'Pending supplier bills', ['Supplier', 'GSTIN', 'Company', 'Deals with', 'Paid on', 'Payment / ref', 'Amount paid, bill pending', 'Days'],
-  pdRows().map(r => [r.L.name, r.L.gstin || '', PB_CO[r.co] || '', r.ex || '', r.date, r.ref, r2(r.amt), r.days]), [34, 17, 11, 14, 11, 24, 16, 7])};
+const PDACT = {pdCo:t => { F.pdCo = t.dataset.co; forceRender = true; render(); },pdX:() => exportSheet('Pending_supplier_bills', 'Pending supplier bills', ['Supplier', 'GSTIN', 'Company', 'Deals with', 'Paid on', 'Payment / ref', 'Amount paid, bill pending', 'Days'],
+  pdRows().map(r => [r.L.name, r.L.gstin || '', PB_CO[r.co] || '', r.ex || '', r.date, [r.no, r.ref].filter(Boolean).join(' · '), r2(r.amt), r.days]), [34, 17, 11, 14, 11, 24, 16, 7])};
 
 /* ---------- Customer PO Upload (Santhosh, 07-12-2026) ----------
    CRM, Admin and Sub Admin upload the customer's purchase order (PDF / photo). The AI reads PO date, PO number, customer, products,
