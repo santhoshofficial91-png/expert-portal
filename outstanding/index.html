@@ -1085,11 +1085,12 @@ function stockMap(skip, co, asOf){
   const M = new Map(), g = id => { if (!M.has(id)) M.set(id, {inQ:0, inV:0, outQ:0, outV:0, retQ:0, retV:0}); return M.get(id); };
   // one stock for both companies; with asOf (yyyy-mm-dd) only vouchers dated on or before that day count (Closing Stock "As on")
   const on = col => d => !asOf || !d.date || String(d.date).slice(0, 10) <= asOf;
-  [...D.mat_in.values()].filter(on('mat_in')).forEach(d => (d.lines || []).forEach(l => { if (l.item){ const s = g(l.item); s.inQ += +l.qty || 0; s.inV += +l.taxable || 0; } }));
+  // GRN / DC / Receipt Note imported from Tally are a record only: only the ones made in the app move the stock (Santhosh 08-12-2026)
+  [...D.mat_in.values()].filter(on('mat_in')).filter(d => !d.tally).forEach(d => (d.lines || []).forEach(l => { if (l.item){ const s = g(l.item); s.inQ += +l.qty || 0; s.inV += +l.taxable || 0; } }));
   [...D.mat_ps.values()].filter(on('mat_ps')).forEach(d => { if (d.id === skip) return; (d.lines || []).forEach(l => { if (l.item){ const s = g(l.item); s.inQ += +l.qty || 0; s.inV += +l.value || 0; } }); });
   [...D.mat_sj.values()].filter(on('mat_sj')).forEach(d => { if (d.id === skip) return; (d.lines || []).forEach(l => { if (l.item){ const s = g(l.item); s.inQ += +l.qty || 0; s.inV += +l.value || 0; } }); (d.out || []).forEach(l => { if (l.item){ const s = g(l.item); s.outQ += +l.qty || 0; s.outV += +l.value || 0; } }); });
-  [...D.mat_dc.values()].filter(on('mat_dc')).forEach(d => { if (d.id === skip) return; (d.lines || []).forEach(l => { if (l.item){ const s = g(l.item); s.outQ += +l.qty || 0; s.outV += +l.value || 0; } }); });
-  [...D.mat_rn.values()].filter(on('mat_rn')).forEach(d => { if (d.id === skip) return; (d.lines || []).forEach(l => { if (l.item){ const s = g(l.item); s.retQ += +l.qty || 0; s.retV += +l.value || 0; } }); });
+  [...D.mat_dc.values()].filter(on('mat_dc')).filter(d => !d.tally).forEach(d => { if (d.id === skip) return; (d.lines || []).forEach(l => { if (l.item){ const s = g(l.item); s.outQ += +l.qty || 0; s.outV += +l.value || 0; } }); });
+  [...D.mat_rn.values()].filter(on('mat_rn')).filter(d => !d.tally).forEach(d => { if (d.id === skip) return; (d.lines || []).forEach(l => { if (l.item){ const s = g(l.item); s.retQ += +l.qty || 0; s.retV += +l.value || 0; } }); });
   M.forEach(s => { s.q = r2(s.inQ - s.outQ + s.retQ); s.v = r2(s.inV - s.outV + s.retV); s.rate = s.q > 0 ? s.v / s.q : (s.inQ ? s.inV / s.inQ : 0); });
   return M;
 }
@@ -1273,7 +1274,7 @@ function miFormHTML(){
 }
 
 // Receipt Note: pick the customer, see their DCs with items still out, receive against one DC
-const pendDCs = party => [...D.mat_dc.values()].filter(x => dcKind(x) === 'rdc' && (!party || normName(x.party) === normName(party)) && dcPending(x).some(l => l.left > 0)).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.no).localeCompare(String(b.no)));
+const pendDCs = party => [...D.mat_dc.values()].filter(x => !x.tally && dcKind(x) === 'rdc' && (!party || normName(x.party) === normName(party)) && dcPending(x).some(l => l.left > 0)).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.no).localeCompare(String(b.no)));
 const dcParties = () => [...new Set(pendDCs('').map(x => x.party))].sort((a, b) => a.localeCompare(b));
 const exName = id => D.users.get(id)?.name || '';
 const daysOut = d => Math.max(0, Math.round((new Date(TODAY) - new Date(d)) / 864e5));
@@ -1334,7 +1335,7 @@ function rnFormHTML(){
 // reports: what is still out with customers, and in / out per customer, executive and item
 function sampleRows(){
   const out = [];
-  D.mat_dc.forEach(x => dcKind(x) === 'rdc' && dcPending(x).forEach(l => out.push({dc:x, l, exec:x.exec, party:x.party, item:l.item, outQ:+l.qty || 0, inQ:l.back, left:l.left, rate:+l.rate || 0})));
+  D.mat_dc.forEach(x => !x.tally && dcKind(x) === 'rdc' && dcPending(x).forEach(l => out.push({dc:x, l, exec:x.exec, party:x.party, item:l.item, outQ:+l.qty || 0, inQ:l.back, left:l.left, rate:+l.rate || 0})));
   return out;
 }
 
@@ -2798,7 +2799,7 @@ function allXmlCard(){
   const R = F.allX;
   const rows = R ? R.steps.map(x => `<tr><td>${esc(x.lab)}</td><td class="r">${x.n}</td><td>${x.st === 'done' ? '✅ ' : x.st === 'run' ? '⏳ ' : x.st === 'bad' ? '⚠️ ' : ''}${esc(x.msg || (x.st === 'wait' ? 'Waiting' : ''))}</td></tr>`).join('') : '';
   return `<div class="card" style="max-width:760px;margin-top:14px"><h2 style="margin:0 0 6px">Import all vouchers from Tally (one XML)</h2>
-    <p class="mut" style="margin:0 0 10px">In Tally: open the company → Day Book → F2 / Alt+F2 to choose the period (e.g. 3 or 4 months) → Alt+E (Export) → Format: XML (Data Interchange) → Export. Choose the file here. Imported: Sales Order, Purchase Order, Sales Invoice, Purchase Invoice, Credit Note, Debit Note, Receipt, Payment and Journal for either company; from the Branditude Day Book also Receipt Note (→ GRN); from the Expert Day Book also Delivery Note (→ DC / Returnable DC), Rejection In (→ Receipt Note) and Stock Journal, each into its own register. Vouchers already in the app are skipped. GRN, DC, Receipt Note and Stock Journal change the stock: rows whose stock item is not found are listed so you can fix them.</p>
+    <p class="mut" style="margin:0 0 10px">In Tally: open the company → Day Book → F2 / Alt+F2 to choose the period (e.g. 3 or 4 months) → Alt+E (Export) → Format: XML (Data Interchange) → Export. Choose the file here. Imported: Sales Order, Purchase Order, Sales Invoice, Purchase Invoice, Credit Note, Debit Note, Receipt, Payment and Journal for either company; from the Branditude Day Book also Receipt Note (→ GRN); from the Expert Day Book also Delivery Note (→ DC / Returnable DC), Rejection In (→ Receipt Note) and Stock Journal, each into its own register. Vouchers already in the app are skipped. GRN, DC and Receipt Note from Tally are a record only and do not change the stock (only the ones made in the app do); Stock Journal changes the stock. Rows whose stock item is not found are listed so you can fix them.</p>
     ${R && R.busy ? '' : `<label class="btn pri" for="allxml" style="cursor:pointer">📄 Import Tally XML (all vouchers)</label><input id="allxml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">`}
     ${R && (R.busy || R.pct != null) && R.steps.length && R.pct != null ? `<div id="allxpct" style="margin-top:10px"><div style="display:flex;justify-content:space-between;font-weight:600"><span>${R.busy ? 'Importing' : 'Imported'}</span><b style="color:${R.busy ? '#5b3df5' : '#067647'}">${R.pct}%</b></div><div style="height:10px;background:#eef0f4;border-radius:6px;margin-top:6px;overflow:hidden"><i style="display:block;height:100%;width:${R.pct}%;background:${R.busy ? '#5b3df5' : '#12b76a'}"></i></div><span class="mut" style="font-size:12px"></span></div>` : ''}
     ${R ? `<div class="note ${R.busy ? '' : 'good'}" style="margin-top:10px">${esc(R.msg)}</div>${rows ? `<div class="tw" style="margin-top:8px"><table><thead><tr><th>Register</th><th class="r">Vouchers</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}` : ''}</div>`;
@@ -2950,10 +2951,10 @@ document.addEventListener('keydown', ev => { const r = ev.target; if (r.tagName 
 const MVT = {mi:'GRN', ps:'Physical Stock', sj:'Stock Journal', dc:'Delivery Challan', rdc:'Returnable DC', rn:'Receipt Note'};
 function itemMoves(id, co){
   const on = col => d => true; const out = [], add = (m, d, date, party, no, l, dir) => out.push({m, id:d.id, date:String(date || '').slice(0, 10), party:party || '', no:no || '', type:MVT[m === 'dc' ? (dcKind(d) === 'dc' ? 'dc' : 'rdc') : m], inQ:dir > 0 ? +l.qty || 0 : 0, inV:dir > 0 ? +(m === 'mi' ? l.taxable : l.value) || 0 : 0, outQ:dir < 0 ? +l.qty || 0 : 0, outV:dir < 0 ? +l.value || 0 : 0});
-  [...D.mat_in.values()].filter(on('mat_in')).forEach(d => (d.lines || []).forEach(l => { if (l.item === id) add('mi', d, d.at || d.invDate, d.supName, d.grnNo || d.invNo, l, 1); }));
+  [...D.mat_in.values()].filter(on('mat_in')).filter(d => !d.tally).forEach(d => (d.lines || []).forEach(l => { if (l.item === id) add('mi', d, d.at || d.invDate, d.supName, d.grnNo || d.invNo, l, 1); }));
   [...D.mat_ps.values()].filter(on('mat_ps')).forEach(d => (d.lines || []).forEach(l => { if (l.item === id) add('ps', d, d.date, d.remarks ? 'Physical Stock · ' + d.remarks : 'Physical Stock', d.no, l, 1); }));
-  [...D.mat_dc.values()].filter(on('mat_dc')).forEach(d => (d.lines || []).forEach(l => { if (l.item === id) add('dc', d, d.date, d.party, d.no, l, -1); }));
-  [...D.mat_rn.values()].filter(on('mat_rn')).forEach(d => (d.lines || []).forEach(l => { if (l.item === id) add('rn', d, d.date, d.party, d.no, l, 1); }));
+  [...D.mat_dc.values()].filter(on('mat_dc')).filter(d => !d.tally).forEach(d => (d.lines || []).forEach(l => { if (l.item === id) add('dc', d, d.date, d.party, d.no, l, -1); }));
+  [...D.mat_rn.values()].filter(on('mat_rn')).filter(d => !d.tally).forEach(d => (d.lines || []).forEach(l => { if (l.item === id) add('rn', d, d.date, d.party, d.no, l, 1); }));
   [...D.mat_sj.values()].forEach(d => { const nm = 'Stock Journal' + (d.remarks ? ' · ' + d.remarks : ''); (d.out || []).forEach(l => { if (l.item === id) add('sj', d, d.date, nm, d.no, l, -1); }); (d.lines || []).forEach(l => { if (l.item === id) add('sj', d, d.date, nm, d.no, l, 1); }); });
   const O = {ps:0, mi:1, sj:2, dc:3, rn:4};   // same day: opening stock, then purchases, then samples out, then samples back
   return out.sort((a, b) => a.date.localeCompare(b.date) || (O[a.m] - O[b.m]) || a.no.localeCompare(b.no));
@@ -4140,7 +4141,7 @@ async function matXmlFile(t){
           d = {bulk:true, no:vn || vno('mat_rn', 'RN', 'no', x.po_date), date:x.po_date || TODAY, party:dc.party, dc:dc.id, remarks:String(x.notes || '').trim(), lines:lines.map(({l, it}) => ({item:it, qty:+l.qty, rate:r2(+l.rate || 0), value:r2(+l.amount || 0)}))};
         }
       }
-      F[m] = d; const ok = await MATACT.matSave2({dataset:{m}, disabled:false});
+      d.tally = 1; F[m] = d; const ok = await MATACT.matSave2({dataset:{m}, disabled:false});
       if (ok && F.matBulkDone){ const doc = F.matBulkDone; R.done.push({no:m === 'mi' ? doc.grnNo : doc.no, noTeam:m === 'mi' && !TEAMS.includes(doc.comp), noExec:!doc.exec, rdc:m === 'dc' && dcKind(doc) === 'rdc'}); }
       else say(F.matBadMsg || 'not saved');
     } catch(e){ say(e.message || String(e)); }
@@ -4148,7 +4149,7 @@ async function matXmlFile(t){
   }
   R.busy = false; impProg('Importing vouchers', L.length, L.length);
   const lab = {mi:'GRN', dc:'DC', rdc:'DC', rn:'receipt note'}[pg], nt = R.done.filter(r => r.noTeam || (pg !== 'rn' && pg !== 'dc' && r.noExec)).length, ne = R.done.filter(r => r.rdc && r.noExec).length;
-  R.msg = `Saved ${R.done.length} of ${R.n} ${lab}${R.n === 1 ? '' : 's'} from ${file.name}${R.skip ? ` · ${R.skip} already saved (skipped)` : ''}.` +
+  R.msg = `Saved ${R.done.length} of ${R.n} ${lab}${R.n === 1 ? '' : 's'} from ${file.name}${R.skip ? ` · ${R.skip} already saved (skipped)` : ''}. Imported from Tally: a record only, the stock does not change.` +
     (pg === 'mi' && nt ? ` ${nt} without team / executive: open the GRN and press Edit.` : '') + (ne ? ` ${ne} returnable DC${ne === 1 ? '' : 's'} without executive: open it and press Edit.` : '');
   await logAct('Inventory', `Tally XML import (${lab}): ${R.done.length} saved, ${R.fail.length} not saved`);
   ACT.nav({dataset:{k:MX_REG[pg], keep:1}}); forceRender = true; render();
@@ -4303,8 +4304,8 @@ const MATACT = {
       if (!lines.length) return bad('Add at least one item.');
       const w = lines.findIndex(l => !l.item || !(+l.qty > 0) || (m === 'ps' && !(+l.rate > 0))); if (w >= 0) return bad(m === 'ps' ? `Row ${w + 1}: pick the stock item and fill the quantity and taxable value per piece.` : `Row ${w + 1}: pick the stock item and fill the quantity.`);
       const st = stockMap(d.id), need = {}; lines.forEach(l => need[l.item] = (need[l.item] || 0) + (+l.qty));
-      if (m === 'dc'){ const o = Object.keys(need).find(k => need[k] > (st.get(k)?.q || 0) + 1e-9); if (o) return bad(`Only ${qtyF(st.get(o)?.q || 0)} of ${itemLbl(o)} in stock.`); }
-      if (m === 'rn' && d.dc){ const p = dcPending(D.mat_dc.get(d.dc) || {lines:[]}, d.id); const o = Object.keys(need).find(k => need[k] > ((p.find(x => x.item === k) || {}).left || 0) + 1e-9); if (o) return bad(`${itemLbl(o)}: more than what is still out on that DC.`); }
+      if (m === 'dc' && !d.tally){ const o = Object.keys(need).find(k => need[k] > (st.get(k)?.q || 0) + 1e-9); if (o) return bad(`Only ${qtyF(st.get(o)?.q || 0)} of ${itemLbl(o)} in stock.`); }
+      if (m === 'rn' && d.dc && !d.tally){ const p = dcPending(D.mat_dc.get(d.dc) || {lines:[]}, d.id); const o = Object.keys(need).find(k => need[k] > ((p.find(x => x.item === k) || {}).left || 0) + 1e-9); if (o) return bad(`${itemLbl(o)}: more than what is still out on that DC.`); }
     }
     err.textContent = '';
     const id = d.id || uid(m), clean = lines.map(l => { const o = {...l}; delete o.rateTyped; delete o.gstTouched; delete o.back; delete o.left; ['qty', 'rate', 'taxable', 'value', 'gst'].forEach(k => { if (k in o) o[k] = r2(o[k]); }); return o; });
