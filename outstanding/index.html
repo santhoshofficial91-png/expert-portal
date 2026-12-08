@@ -2773,18 +2773,32 @@ function viewBackup(){
 // (Delivery Note) and Receipt Note (Rejection In) are NOT imported from here; only the 7 registers below.
 const ALLX = [
   {k:'so', lab:'Sales Order', cnt:t => tallyXml(t, 'so').length, run:f => avXmlFile({files:[f], dataset:{m:'so'}, value:''}), res:() => F.avRes_so},
+  {k:'grn', lab:'Receipt Note → GRN', co:'B', run:f => matXmlFile({files:[f], dataset:{pg:'mi'}, value:''}), res:() => mxRes()},
+  {k:'pi', lab:'Purchase Invoice', run:f => avXmlFile({files:[f], dataset:{m:'pi'}, value:''}), res:() => F.avRes_pi},
+  {k:'si', lab:'Sales Invoice', run:f => avXmlFile({files:[f], dataset:{m:'si'}, value:''}), res:() => F.avRes_si},
+  {k:'dc', lab:'Delivery Note → DC / Returnable DC', co:'E', run:f => matXmlFile({files:[f], dataset:{pg:'dc'}, value:''}), res:() => mxRes()},
+  {k:'rn', lab:'Rejection In → Receipt Note', co:'E', run:f => matXmlFile({files:[f], dataset:{pg:'rn'}, value:''}), res:() => mxRes()},
+  {k:'sj', lab:'Stock Journal', co:'E', run:sjAllRun, res:() => F.sjAllRes},
   {k:'po', lab:'Purchase Order', cnt:t => tallyPOXml(t).length, run:f => { F.poXmlRes = null; return poXmlFile({files:[f], value:''}); }, res:() => F.poXmlRes || {msg:'All already in the Purchase Order List (skipped).'}},
   {k:'cn', lab:'Credit Note', cnt:t => tallyXml(t, 'cn').length, run:f => avXmlFile({files:[f], dataset:{m:'cn'}, value:''}), res:() => F.avRes_cn},
   {k:'dn', lab:'Debit Note', cnt:t => tallyXml(t, 'dn').length, run:f => avXmlFile({files:[f], dataset:{m:'dn'}, value:''}), res:() => F.avRes_dn},
   {k:'rcpt', lab:'Receipt', cnt:t => tallyAccXml(t, 'rcpt').length, run:f => acXmlFile({files:[f], dataset:{t:'rcpt'}, value:''}), res:() => F.acRes_rcpt},
   {k:'pay', lab:'Payment', cnt:t => tallyAccXml(t, 'pay').length, run:f => acXmlFile({files:[f], dataset:{t:'pay'}, value:''}), res:() => F.acRes_pay},
   {k:'jv', lab:'Journal', cnt:t => tallyAccXml(t, 'jv').length, run:f => acXmlFile({files:[f], dataset:{t:'jv'}, value:''}), res:() => F.acRes_jv}];
+// GRN, DC, Rejection In and Stock Journal: the app keeps GRN in Branditude and DC / Receipt Note / Stock Journal in Expert (inventory),
+// so each is imported only from that company's Day Book; from the other company's file they are listed as not imported (Santhosh 08-12-2026: import every voucher type)
+const mxRes = () => { const R = F.matXmlRes || {}; return {msg:R.msg || 'Done', fail:R.fail || []}; };
+async function sjAllRun(f){
+  const list = sjParse(await xmlText(f)), dup = list.filter(sjDup).length, miss = list.filter(x => !sjDup(x) && sjMiss(x));
+  SJX = {file:f.name, list}; await ACT.sjXmlSaveAll();
+  F.sjAllRes = {msg:(SJX.msg || 'Done') + (dup ? ` · ${dup} already saved (skipped)` : ''), fail:miss.map(x => `${x.no}: stock item not found (${[...x.out, ...x.lines].filter(l => !sjItemOf(l.name)).map(l => l.name).join(', ')}) – open Stock Journal, import this file there and pick the items`)};
+  SJX = null; }
 let ALLXF = null;
 function allXmlCard(){
   const R = F.allX;
   const rows = R ? R.steps.map(x => `<tr><td>${esc(x.lab)}</td><td class="r">${x.n}</td><td>${x.st === 'done' ? '✅ ' : x.st === 'run' ? '⏳ ' : x.st === 'bad' ? '⚠️ ' : ''}${esc(x.msg || (x.st === 'wait' ? 'Waiting' : ''))}</td></tr>`).join('') : '';
   return `<div class="card" style="max-width:760px;margin-top:14px"><h2 style="margin:0 0 6px">Import all vouchers from Tally (one XML)</h2>
-    <p class="mut" style="margin:0 0 10px">In Tally: open the company → Day Book → F2 / Alt+F2 to choose the period (e.g. 3 or 4 months) → Alt+E (Export) → Format: XML (Data Interchange) → Export. Choose the file here. Imported now: Sales Order, Purchase Order, Credit Note, Debit Note, Receipt, Payment and Journal, each into its own register. On hold (not imported): Sales Invoice, Purchase Invoice, Receipt Note (GRN), Delivery Note (DC / Returnable DC), Rejection In. Vouchers already in the app are skipped, or updated if Tally changed them.</p>
+    <p class="mut" style="margin:0 0 10px">In Tally: open the company → Day Book → F2 / Alt+F2 to choose the period (e.g. 3 or 4 months) → Alt+E (Export) → Format: XML (Data Interchange) → Export. Choose the file here. Imported: Sales Order, Purchase Order, Sales Invoice, Purchase Invoice, Credit Note, Debit Note, Receipt, Payment and Journal for either company; from the Branditude Day Book also Receipt Note (→ GRN); from the Expert Day Book also Delivery Note (→ DC / Returnable DC), Rejection In (→ Receipt Note) and Stock Journal, each into its own register. Vouchers already in the app are skipped. GRN, DC, Receipt Note and Stock Journal change the stock: rows whose stock item is not found are listed so you can fix them.</p>
     ${R && R.busy ? '' : `<label class="btn pri" for="allxml" style="cursor:pointer">📄 Import Tally XML (all vouchers)</label><input id="allxml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">`}
     ${R && (R.busy || R.pct != null) && R.steps.length && R.pct != null ? `<div id="allxpct" style="margin-top:10px"><div style="display:flex;justify-content:space-between;font-weight:600"><span>${R.busy ? 'Importing' : 'Imported'}</span><b style="color:${R.busy ? '#5b3df5' : '#067647'}">${R.pct}%</b></div><div style="height:10px;background:#eef0f4;border-radius:6px;margin-top:6px;overflow:hidden"><i style="display:block;height:100%;width:${R.pct}%;background:${R.busy ? '#5b3df5' : '#12b76a'}"></i></div><span class="mut" style="font-size:12px"></span></div>` : ''}
     ${R ? `<div class="note ${R.busy ? '' : 'good'}" style="margin-top:10px">${esc(R.msg)}</div>${rows ? `<div class="tw" style="margin-top:8px"><table><thead><tr><th>Register</th><th class="r">Vouchers</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}` : ''}</div>`;
@@ -2792,17 +2806,17 @@ function allXmlCard(){
 // one voucher type name → the register it goes to ('' = not imported here)
 function allxKind(t){
   t = String(t || '');
-  if (/receipt\s*note|grn|goods\s*receipt|material\s*in/i.test(t)) return 'h_grn';
-  if (/rejection\s*in/i.test(t)) return 'h_rn';
-  if (/delivery|challan|\bdc\b|rdc|returnable|material\s*out/i.test(t)) return 'h_dc';
-  if (/stock\s*journal/i.test(t)) return 'other';
+  if (/receipt\s*note|grn|goods\s*receipt|material\s*in/i.test(t)) return 'grn';
+  if (/rejection\s*in/i.test(t)) return 'rn';
+  if (/delivery|challan|\bdc\b|rdc|returnable|material\s*out/i.test(t)) return 'dc';
+  if (/stock\s*journal/i.test(t)) return 'sj';
   if (VCH_RE.so(t)) return 'so'; if (/purchase/i.test(t) && /order/i.test(t)) return 'po';
   if (VCH_RE.cn(t)) return 'cn'; if (VCH_RE.dn(t)) return 'dn';
-  if (VCH_RE.si(t)) return 'h_si'; if (VCH_RE.pi(t)) return 'h_pi';
+  if (VCH_RE.si(t)) return 'si'; if (VCH_RE.pi(t)) return 'pi';
   if (/payment/i.test(t)) return 'pay'; if (/receipt/i.test(t)) return 'rcpt'; if (/journal/i.test(t)) return 'jv';
   return 'other';
 }
-const ALLX_HL = {h_si:'Sales Invoice', h_pi:'Purchase Invoice', h_grn:'Receipt Note → GRN', h_dc:'Delivery Note → DC / Returnable DC', h_rn:'Rejection In → Receipt Note', other:'Other voucher types (e.g. Contra, Stock Journal)'};
+const ALLX_HL = {other:'Other voucher types (e.g. Contra, Physical Stock)'};
 const yieldUI = () => new Promise(ok => setTimeout(ok, 0));
 // A Day Book of a few months is a big file: it is split once into one small XML per register (no freezing), and each
 // register's own import then reads only its own vouchers (Santhosh, 02-12-2026: "Page Unresponsive" while reading).
@@ -2825,8 +2839,8 @@ async function allXmlRead(inp){
   }
   impProg(`Reading ${file.name}`, len, len);
   const head = `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${cur.replace(/&(?!amp;|lt;|gt;|quot;|apos;|#)/g, '&amp;')}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA>`, tail = '</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>';
-  const steps = ALLX.filter(a => cnt[a.k]).map(a => ({k:a.k, lab:a.lab, n:cnt[a.k], st:'wait'}));
-  const held = Object.keys(ALLX_HL).filter(k => cnt[k]).map(k => `${ALLX_HL[k]}: ${cnt[k].toLocaleString('en-IN')}`);
+  const steps = ALLX.filter(a => cnt[a.k] && (!a.co || a.co === co)).map(a => ({k:a.k, lab:a.lab, n:cnt[a.k], st:'wait'}));
+  const held = [...ALLX.filter(a => cnt[a.k] && a.co && a.co !== co).map(a => `${a.lab}: ${cnt[a.k].toLocaleString('en-IN')} (the app keeps these in ${COS[a.co].name}; import them from that company's Day Book)`), ...Object.keys(ALLX_HL).filter(k => cnt[k]).map(k => `${ALLX_HL[k]}: ${cnt[k].toLocaleString('en-IN')}`)];
   if (!steps.length){ F.allX = {msg:held.length ? 'Nothing to import: this file has only vouchers that are on hold (' + held.join(', ') + ').' : 'No voucher found in this XML. In Tally: Day Book → Alt+E → XML (Data Interchange).', steps:[]}; forceRender = true; render(); return; }
   const files = {}; steps.forEach(x => { files[x.k] = new File([head + G[x.k].join('\n') + tail], `${file.name.replace(/\.xml$/i, '')} (${x.lab}).xml`, {type:'text/xml'}); });
   text = null;
