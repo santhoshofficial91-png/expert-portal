@@ -3677,15 +3677,19 @@ function rcptAreaFn(){
   D.entries.forEach(e => { if (e.ref) byRef.set(refKey(e.ref), e.sub); const k = normName(e.party), m = byParty.get(k) || {}; m[e.sub] = (m[e.sub] || 0) + 1; byParty.set(k, m); });
   const cache = new Map();
   return x => { if (cache.has(x.id)) return cache.get(x.id);
+    const own = rcptOwnArea(x); if (own){ cache.set(x.id, own); return own; }
     const cnt = {}; (x.lines || []).filter(l => !l.bank && l.side === 'cr').flatMap(l => l.bills || []).forEach(b => { const a = b.ref && byRef.get(refKey(b.ref)); if (a) cnt[a] = (cnt[a] || 0) + 2; });
     if (!Object.keys(cnt).length) Object.assign(cnt, byParty.get(normName(acParty(x))) || {});
-    const a = Object.entries(cnt).sort((p, q) => q[1] - p[1]).map(([k]) => k)[0] || ''; cache.set(x.id, a); return a; };
+    const a = Object.entries(cnt).sort((p, q) => q[1] - p[1]).map(([k]) => k)[0] || partyTeam(acParty(x)).area || ''; cache.set(x.id, a); return a; };
 }
+// an area set on the customer (Customer List → Edit) wins, as everywhere else (Santhosh, 08-12-2026: GRT Hotels set to City 2 stayed blank)
+const rcptOwnArea = x => { const c = D.cust_addr.get(mapKey(acParty(x))); return (c && c.area) || ''; };
 function rcptArea(x){
+  const own = rcptOwnArea(x); if (own) return own;
   const E2 = [...D.entries.values()], refs = (x.lines || []).filter(l => !l.bank && l.side === 'cr').flatMap(l => l.bills || []).filter(b => b.ref).map(b => refKey(b.ref));
   const cnt = {}; E2.filter(e => e.ref && refs.includes(refKey(e.ref))).forEach(e => { cnt[e.sub] = (cnt[e.sub] || 0) + 2; });
   if (!Object.keys(cnt).length){ const pk = normName(acParty(x)); E2.filter(e => normName(e.party) === pk).forEach(e => { cnt[e.sub] = (cnt[e.sub] || 0) + 1; }); }
-  return Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([k]) => k)[0] || '';
+  return Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([k]) => k)[0] || partyTeam(acParty(x)).area || '';
 }
 async function rcMailRun(){
   if (!isAdm()){ toast('Only the Admin can mail receipts.'); return; }
