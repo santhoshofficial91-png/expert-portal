@@ -1088,7 +1088,7 @@ function stockMap(skip, co, asOf){
   // GRN / DC / Receipt Note imported from Tally are a record only: only the ones made in the app move the stock (Santhosh 08-12-2026)
   [...D.mat_in.values()].filter(on('mat_in')).filter(d => !d.tally).forEach(d => (d.lines || []).forEach(l => { if (l.item){ const s = g(l.item); s.inQ += +l.qty || 0; s.inV += +l.taxable || 0; } }));
   [...D.mat_ps.values()].filter(on('mat_ps')).forEach(d => { if (d.id === skip) return; (d.lines || []).forEach(l => { if (l.item){ const s = g(l.item); s.inQ += +l.qty || 0; s.inV += +l.value || 0; } }); });
-  [...D.mat_sj.values()].filter(on('mat_sj')).forEach(d => { if (d.id === skip) return; (d.lines || []).forEach(l => { if (l.item){ const s = g(l.item); s.inQ += +l.qty || 0; s.inV += +l.value || 0; } }); (d.out || []).forEach(l => { if (l.item){ const s = g(l.item); s.outQ += +l.qty || 0; s.outV += +l.value || 0; } }); });
+  [...D.mat_sj.values()].filter(on('mat_sj')).filter(d => !d.tally).forEach(d => { if (d.id === skip) return; (d.lines || []).forEach(l => { if (l.item){ const s = g(l.item); s.inQ += +l.qty || 0; s.inV += +l.value || 0; } }); (d.out || []).forEach(l => { if (l.item){ const s = g(l.item); s.outQ += +l.qty || 0; s.outV += +l.value || 0; } }); });
   [...D.mat_dc.values()].filter(on('mat_dc')).filter(d => !d.tally).forEach(d => { if (d.id === skip) return; (d.lines || []).forEach(l => { if (l.item){ const s = g(l.item); s.outQ += +l.qty || 0; s.outV += +l.value || 0; } }); });
   [...D.mat_rn.values()].filter(on('mat_rn')).filter(d => !d.tally).forEach(d => { if (d.id === skip) return; (d.lines || []).forEach(l => { if (l.item){ const s = g(l.item); s.retQ += +l.qty || 0; s.retV += +l.value || 0; } }); });
   M.forEach(s => { s.q = r2(s.inQ - s.outQ + s.retQ); s.v = r2(s.inV - s.outV + s.retV); s.rate = s.q > 0 ? s.v / s.q : (s.inQ ? s.inV / s.inQ : 0); });
@@ -2543,12 +2543,12 @@ const SJACT = {
   sjSample:() => exportSheet('Stock_journal_import_sample', 'Stock journal', SJ_COLS, [['Source', 'A+ Cookies -TAMILNADU CENTRAL-THIRUCHIRAPPALLI8060-A', '', '137', '889.09'], ['Destination', 'A+ Cookies -TAMILNADU SOUTH-MADURAI-8060-A', '', '21', '889.09'], ['Destination', 'A+ Cookies -TAMILNADU NORTH-CHENNAI -NORTH-8060-A', '', '116', '889.09']], [22, 50, 10, 12, 14]),
   sjXmlClr:() => { SJX = null; forceRender = true; render(); },
   sjXmlLoad:t => { const x = SJX && SJX.list[+t.dataset.i]; if (!x) return; const mk = l => ({item:sjItemOf(l.name), tname:l.name, qty:l.qty, rate:l.rate, value:l.value});
-    F.sj = {...sjBlank(), date:x.date, tallyNo:x.no, remarks:x.remarks, guid:x.guid, out:x.out.map(mk), lines:x.lines.map(mk)};
+    F.sj = {...sjBlank(), date:x.date, tallyNo:x.no, remarks:x.remarks, guid:x.guid, tally:1, out:x.out.map(mk), lines:x.lines.map(mk)};
     const miss = [...F.sj.out, ...F.sj.lines].filter(l => !l.item).length;
     SJX = {form:1, msg:`Loaded Tally voucher ${x.no}.${miss ? ` ${miss} item${miss === 1 ? '' : 's'} not found in the Stock List – pick them (shown in red); they are remembered for next time.` : ' All items found. Check and press Save Stock Journal.'}`, bad:!!miss}; F.justSaved = ''; ACT.nav({dataset:{k:'sj_new'}}); },
   sjXmlSaveAll:async () => { if (!SJX || !SJX.list || SJX.busy) return; const L = SJX.list.filter(x => !sjDup(x) && !sjMiss(x)).sort((a, b) => String(a.date).localeCompare(String(b.date))); SJX.busy = true; forceRender = true; render(); let n = 0;
     try { for (const x of L){ const mk = l => ({item:sjItemOf(l.name), qty:r2(l.qty), rate:r2(l.rate), value:r2(l.value)}), id = uid('sj');
-        await Store.set('mat_sj', id, {id, co:'E', godown:'ECS', no:vno('mat_sj', 'SJ', 'no', x.date, 'E'), date:x.date, tallyNo:x.no, remarks:x.remarks, guid:x.guid, out:x.out.map(mk), lines:x.lines.map(mk), by:S.me, at:nowISO()}); n++; }
+        await Store.set('mat_sj', id, {id, co:'E', godown:'ECS', tally:1, no:vno('mat_sj', 'SJ', 'no', x.date, 'E'), date:x.date, tallyNo:x.no, remarks:x.remarks, guid:x.guid, out:x.out.map(mk), lines:x.lines.map(mk), by:S.me, at:nowISO()}); n++; }
       await logAct('Inventory', `Stock Journal XML import: ${n} saved from ${SJX.file}`); SJX.msg = `Saved ${n} voucher${n === 1 ? '' : 's'}.`; } catch(e){ SJX.msg = `Saved ${n}; stopped: ${e.message || e}`; }
     SJX.busy = false; forceRender = true; render(); },
   sjEdit:t => { const d = D.mat_sj.get(t.dataset.id); if (!d) return; F.sj = JSON.parse(JSON.stringify(d)); F.sj.out = F.sj.out || []; SJX = null; F.justSaved = ''; ACT.nav({dataset:{k:'sj_new'}}); },
@@ -2790,16 +2790,22 @@ const ALLX = [
 // so each is imported only from that company's Day Book; from the other company's file they are listed as not imported (Santhosh 08-12-2026: import every voucher type)
 const mxRes = () => { const R = F.matXmlRes || {}; return {msg:R.msg || 'Done', fail:R.fail || []}; };
 async function sjAllRun(f){
-  const list = sjParse(await xmlText(f)), dup = list.filter(sjDup).length, miss = list.filter(x => !sjDup(x) && sjMiss(x));
-  SJX = {file:f.name, list}; await ACT.sjXmlSaveAll();
-  F.sjAllRes = {msg:(SJX.msg || 'Done') + (dup ? ` · ${dup} already saved (skipped)` : ''), fail:miss.map(x => `${x.no}: stock item not found (${[...x.out, ...x.lines].filter(l => !sjItemOf(l.name)).map(l => l.name).join(', ')}) – open Stock Journal, import this file there and pick the items`)};
-  SJX = null; }
+  // from Tally: a record only (no stock change, no stock item needed or created; the Tally name is kept)
+  const list = sjParse(await xmlText(f)), L = list.filter(x => !sjDup(x)).sort((a, b) => String(a.date).localeCompare(String(b.date))), fail = []; let n = 0, k = 0;
+  const mk = l => { const it = sjItemOf(l.name), o = {item:it, qty:r2(l.qty), rate:r2(l.rate), value:r2(l.value)}; if (!it) o.tname = l.name; return o; };
+  impProg('Importing Stock Journals', 0, L.length);
+  for (const x of L){ impProg('Importing Stock Journals', k++, L.length); const id = uid('sj');
+    try { await Store.set('mat_sj', id, {id, co:'E', godown:'ECS', tally:1, no:vno('mat_sj', 'SJ', 'no', x.date, 'E'), date:x.date, tallyNo:x.no, remarks:x.remarks, guid:x.guid, out:x.out.map(mk), lines:x.lines.map(mk), by:S.me, at:nowISO()}); n++; }
+    catch(e){ fail.push(x.no + ': ' + (e.message || e)); } }
+  impProg('Importing Stock Journals', L.length, L.length);
+  if (n) await logAct('Inventory', `Stock Journal XML import (all vouchers): ${n} saved as Tally records`);
+  F.sjAllRes = {msg:`Saved ${n} of ${list.length} stock journal${list.length === 1 ? '' : 's'}${list.length - L.length ? ` · ${list.length - L.length} already saved (skipped)` : ''}. Imported from Tally: a record only, the stock does not change.`, fail}; }
 let ALLXF = null;
 function allXmlCard(){
   const R = F.allX;
   const rows = R ? R.steps.map(x => `<tr><td>${esc(x.lab)}</td><td class="r">${x.n}</td><td>${x.st === 'done' ? '✅ ' : x.st === 'run' ? '⏳ ' : x.st === 'bad' ? '⚠️ ' : ''}${esc(x.msg || (x.st === 'wait' ? 'Waiting' : ''))}</td></tr>`).join('') : '';
   return `<div class="card" style="max-width:760px;margin-top:14px"><h2 style="margin:0 0 6px">Import all vouchers from Tally (one XML)</h2>
-    <p class="mut" style="margin:0 0 10px">In Tally: open the company → Day Book → F2 / Alt+F2 to choose the period (e.g. 3 or 4 months) → Alt+E (Export) → Format: XML (Data Interchange) → Export. Choose the file here. Imported: Sales Order, Purchase Order, Sales Invoice, Purchase Invoice, Credit Note, Debit Note, Receipt, Payment and Journal for either company; from the Branditude Day Book also Receipt Note (→ GRN); from the Expert Day Book also Delivery Note (→ DC / Returnable DC), Rejection In (→ Receipt Note) and Stock Journal, each into its own register. Vouchers already in the app are skipped. GRN, DC and Receipt Note from Tally are a record only and do not change the stock (only the ones made in the app do); Stock Journal changes the stock. Rows whose stock item is not found are listed so you can fix them.</p>
+    <p class="mut" style="margin:0 0 10px">In Tally: open the company → Day Book → F2 / Alt+F2 to choose the period (e.g. 3 or 4 months) → Alt+E (Export) → Format: XML (Data Interchange) → Export. Choose the file here. Imported: Sales Order, Purchase Order, Sales Invoice, Purchase Invoice, Credit Note, Debit Note, Receipt, Payment and Journal for either company; from the Branditude Day Book also Receipt Note (→ GRN); from the Expert Day Book also Delivery Note (→ DC / Returnable DC), Rejection In (→ Receipt Note) and Stock Journal, each into its own register. Vouchers already in the app are skipped. GRN, DC, Receipt Note and Stock Journal from Tally are a record only: they do not change the stock and create no stock items (only the vouchers made in the app move the stock). Rows whose stock item is not found are listed so you can fix them.</p>
     ${R && R.busy ? '' : `<label class="btn pri" for="allxml" style="cursor:pointer">📄 Import Tally XML (all vouchers)</label><input id="allxml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">`}
     ${R && (R.busy || R.pct != null) && R.steps.length && R.pct != null ? `<div id="allxpct" style="margin-top:10px"><div style="display:flex;justify-content:space-between;font-weight:600"><span>${R.busy ? 'Importing' : 'Imported'}</span><b style="color:${R.busy ? '#5b3df5' : '#067647'}">${R.pct}%</b></div><div style="height:10px;background:#eef0f4;border-radius:6px;margin-top:6px;overflow:hidden"><i style="display:block;height:100%;width:${R.pct}%;background:${R.busy ? '#5b3df5' : '#12b76a'}"></i></div><span class="mut" style="font-size:12px"></span></div>` : ''}
     ${R ? `<div class="note ${R.busy ? '' : 'good'}" style="margin-top:10px">${esc(R.msg)}</div>${rows ? `<div class="tw" style="margin-top:8px"><table><thead><tr><th>Register</th><th class="r">Vouchers</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}` : ''}</div>`;
@@ -4121,7 +4127,7 @@ async function matXmlFile(t){
         d = {bulk:true, invNo, invDate:x.ref_date || x.po_date || TODAY, supName, supGst:sm && sm.gstin ? sm.gstin : g, comp:team, exec:'', execName:'',
           ns:{on:!sm && /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(g), addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || ''},
           lines:(x.lines || []).filter(l => +l.qty > 0).map(l => { const it = mxItem(l), gst = GSTR.includes(Math.round(+l.gst)) ? Math.round(+l.gst) : (it && itemGst(it)) || 18, tx = r2(+l.amount || (+l.qty || 0) * (+l.rate || 0));
-            return {name:String(l.name || '').trim(), item:it || '__new', ni:it ? undefined : {name:enqStrip(l.name) || String(l.name || '').trim(), code:'', comp:team, brand:'', cat:'', sub:'', unit:String(l.unit || '').toUpperCase()}, hsn:l.hsn || '', qty:+l.qty, unit:l.unit || '', rate:r2(+l.rate || (l.qty ? tx / l.qty : 0)), taxable:tx, gst, rateTyped:1, enq:enqOf(l.name) || ''}; })};
+            return {name:String(l.name || '').trim(), item:it || '', hsn:l.hsn || '', qty:+l.qty, unit:l.unit || '', rate:r2(+l.rate || (l.qty ? tx / l.qty : 0)), taxable:tx, gst, rateTyped:1, enq:enqOf(l.name) || ''}; })};
       } else {
         const lines = (x.lines || []).filter(l => +l.qty > 0).map(l => ({l, it:mxItem(l)})), miss = lines.filter(z => !z.it);
         if (miss.length){ say(`stock item not found: ${miss.map(z => z.l.name).join(', ')}`); continue; }
@@ -4282,7 +4288,7 @@ const MATACT = {
         if (!d.po){ const C = poCands(d); return bad(C.length ? 'Pick the purchase order this GRN is against (yellow box), or choose Sample.' : 'No open purchase order for this supplier. Raise the PO first, or choose Sample.'); }
         const np = lines.findIndex(l => !l.po); if (np >= 0) return bad(`Row ${np + 1} is not on purchase order ${d.poNo || ''}. Pick the PO product for it, remove the row, or save the samples as a separate Sample GRN.`);
       }
-      const w = lines.findIndex(l => !l.item || !(+l.qty > 0) || !(+l.taxable > 0) || !GSTR.includes(+l.gst)); if (w >= 0) return bad(`Row ${w + 1}: pick the stock item, and fill quantity, taxable value and GST % (5 or 18).`);
+      const w = lines.findIndex(l => (!l.item && !d.tally) || !(+l.qty > 0) || !(+l.taxable > 0) || !GSTR.includes(+l.gst)); if (w >= 0) return bad(`Row ${w + 1}: pick the stock item, and fill quantity, taxable value and GST % (5 or 18).`);
       if ([...D.mat_in.values()].some(x => x.id !== d.id && normName(x.invNo) === normName(d.invNo) && normName(x.supName) === normName(d.supName))) return bad('This invoice from this supplier is already saved.');
       { const PM = poRecvMap(d.id), seen = {}; const xi = lines.findIndex(l => { if (!l.po) return false; const po = D.mat_po.get(l.po), pl = po && po.lines[l.pl]; if (!pl) return false; const k = l.po + '|' + l.pl; seen[k] = (seen[k] || 0) + (+l.qty || 0); const left = (+pl.qty || 0) - (PM.get(k) || {q:0}).q; if (seen[k] > left + 1e-9) return !l.exWhy; l.exWhy = ''; return false; });
         if (xi >= 0) return bad(`Row ${xi + 1}: more than the PO quantity was received. Pick why (keep, return or free) below the stock item.`); }
