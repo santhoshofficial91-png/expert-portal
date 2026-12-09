@@ -3303,7 +3303,7 @@ async function avXmlFile(t){
   let L; try { L = tallyXml(await xmlText(file), m); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
   if (!L.length){ toast(`No ${K.one} found in this XML.${L.types && L.types.length ? ' Voucher types in the file: ' + L.types.join(', ') + '.' : ''} In Tally open the voucher, press Alt+E, pick XML (Data Interchange).`); return; }
   if (L[0].co && L[0].co !== curCo()){ F.co = L[0].co; try { localStorage.setItem('eo_co', F.co); } catch(e){} }
-  let n = 0, skip = 0, nSup = 0, nIt = 0, nXi = 0; const bad = [], made = new Map();
+  let n = 0, skip = 0, nSup = 0, nIt = 0, nXi = 0, nBl = 0; const bad = [], made = new Map();
   F['avRes_' + m] = {bad:0, msg:`Importing ${L.length} ${K.one.toLowerCase()}${L.length === 1 ? '' : 's'} from ${file.name}… keep this page open.`}; ACT.nav({dataset:{k:K.regK, keep:1}}); forceRender = true; render();
   // Purchase Invoice: a supplier not in the Supplier List is created (name, GST number, address). Products, HSN, GST %,
   // qty and value stay only inside the voucher: no stock items are created and stock does not change.
@@ -3311,7 +3311,10 @@ async function avXmlFile(t){
   let ai = 0; impProg(`Importing ${K.one}s`, 0, L.length);
   for (const x of L){ impProg(`Importing ${K.one}s`, ai++, L.length);
     const old = avDup(m, x.po_no, null, null, x.po_date, x.supplier_name);
-    if (old){ if (x.xi && Object.keys(x.xi).length && JSON.stringify(old.xi || {}) !== JSON.stringify(x.xi)){ try { await Store.set(AVK[m].col, old.id, {...old, xi:x.xi}); nXi++; } catch(e){} } else skip++; continue; }
+    // already in the register: Tally's print details (xi) and bill-wise details (bills: New Ref / Agst Ref, e.g. a purchase invoice
+    // adjusted against the advance PO/860/26-27) are brought up to date; vouchers imported before 04-12-2026 had no bills (Santhosh 09-12-2026)
+    if (old){ const nb = (x.bills || []).length ? x.bills : null, chXi = x.xi && Object.keys(x.xi).length && JSON.stringify(old.xi || {}) !== JSON.stringify(x.xi), chB = nb && JSON.stringify(old.bills || []) !== JSON.stringify(nb);
+      if (chXi || chB){ try { await Store.set(AVK[m].col, old.id, {...old, ...(chXi ? {xi:x.xi} : {}), ...(chB ? {bills:nb} : {})}); nXi++; if (chB) nBl++; } catch(e){} } else skip++; continue; }
     if (m === 'pi'){
       let g = String(x.supplier_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); if (OUR_GSTS.includes(g) || !/^\d{2}[A-Z0-9]{13}$/.test(g)) g = '';
       const sd = {supName:String(x.supplier_name || '').replace(/\s+/g, ' ').trim(), supGst:g, supAddr:{addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || ''}};
@@ -3324,7 +3327,7 @@ async function avXmlFile(t){
     try { await avStore(m, doc); n++; } catch(e){ bad.push(x.po_no + ': ' + (e.message || e)); }
   }
   impProg(`Importing ${K.one}s`, L.length, L.length);
-  F['avRes_' + m] = {bad:bad.length, msg:`Saved ${n} of ${L.length} ${K.one.toLowerCase()}${L.length === 1 ? '' : 's'} from ${file.name} in ${COS[curCo()].name}${skip ? ` · ${skip} already in the register (skipped)` : ''}${nXi ? ` · ${nXi} already in the register: e-invoice / print details added` : ''}${m === 'pi' ? ` · new suppliers created: ${nSup}` : ''}${bad.length ? ' · Problems: ' + bad.join(' · ') : ''}.`};
+  F['avRes_' + m] = {bad:bad.length, msg:`Saved ${n} of ${L.length} ${K.one.toLowerCase()}${L.length === 1 ? '' : 's'} from ${file.name} in ${COS[curCo()].name}${skip ? ` · ${skip} already in the register (skipped)` : ''}${nXi ? ` · ${nXi} already in the register: updated from Tally${nBl ? ` (bill-wise details of ${nBl})` : ''}` : ''}${m === 'pi' ? ` · new suppliers created: ${nSup}` : ''}${bad.length ? ' · Problems: ' + bad.join(' · ') : ''}.`};
   if (m === 'pi' && nSup) await logAct('Inventory', `Purchase Invoice XML import: ${n} saved, ${nSup} suppliers created`);
   F.avView = {}; ACT.nav({dataset:{k:K.regK, keep:1}}); forceRender = true; render();
 }
