@@ -1,0 +1,2 @@
+-- 09-12-2026: trigger por_dup_guard on docs (col = 'por'): a PO request whose file (fh) or read PO details (sig)
+-- match an earlier request is refused with "DUP_POR <request no>". Migration: por_dup_guard.

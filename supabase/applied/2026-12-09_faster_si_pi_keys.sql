@@ -1,0 +1,3 @@
+-- 09-12-2026: my_si_keys / my_pi_keys read the user's areas and team once instead of once per row
+-- (database was timing out for executives / managers). Same results as before. Applied with Santhosh's OK.
+-- See the live functions in Supabase for the exact text (migration faster_pi_keys_fix_name).
