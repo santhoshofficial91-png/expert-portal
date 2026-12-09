@@ -6744,14 +6744,16 @@ function pdRows(){
 }
 const pdCells = r => [r.L.name, r.ex || '—', fmtD(r.date), r.no + ' ' + r.ref, inr(r.amt) + ' ' + r.amt, String(r.days)];
 const pdExecs = () => [...D.users.values()].filter(u => u.active !== false && /purchase|excoso/i.test(u.prDept || '')).sort((a, b) => String(a.name).localeCompare(String(b.name)));
-function pdExecSel(r){ const cur = r.ex ? (pdExecs().find(u => pdSame(u.name, r.ex)) || {}).id || '' : '';
+// once someone is set for the supplier it is shown locked; only empty ones can be picked (Santhosh 09-12-2026)
+function pdExecSel(r){ if (r.ex) return `<span title="Set in the Supplier List">${esc(r.ex)}</span>`; const cur = '';
   return `<select class="mdi" data-pdex="${esc(r.L.id)}" aria-label="Who deals with ${esc(r.L.name)}" style="min-width:130px"><option value="">${r.ex && !cur ? esc(r.ex) : '— Pick —'}</option>${pdExecs().map(u => `<option value="${esc(u.id)}" ${u.id === cur ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>`; }
 // Admin side: picking who deals with the supplier saves it in the Supplier List (made there if the supplier is not in it yet)
 document.addEventListener('change', async ev => { const t = ev.target; if (!t.dataset || t.dataset.pdex == null || !pdAll()) return; const L = D.ledgers.get(t.dataset.pdex), u = D.users.get(t.value); if (!L || !u) return;
+  if (pdExec(L)){ toast(`${L.name} is already set to ${pdExec(L)}; it cannot be changed here.`); PD_MEMO = null; forceRender = true; render(); return; }
   const m = D.users.get(u.managerId) || null, set = {exec_id:u.id, exec_name:u.name, mgr_id:m ? m.id : null, mgr_name:m ? m.name : null, updated_at:nowISO()};
   t.disabled = true;
   try { loadSupl(); let sp = supFind({supGst:L.gstin || '', supName:L.name}), q;
-    if (sp && sp.id) q = await Store.sb.from('pr_suppliers').update(set).eq('id', sp.id);
+    if (sp && sp.id){ q = await Store.sb.from('pr_suppliers').update(set).eq('id', sp.id).or('exec_id.is.null,exec_id.eq.').select('id'); if (!q.error && !(q.data || []).length) throw new Error('someone is already set for this supplier – refresh the page'); }
     else { const g = String(L.gstin || '').toUpperCase(); q = await Store.sb.from('pr_suppliers').insert({name:L.name, under:'Sundry Creditors', addr1:L.addr1 || '', addr2:L.addr2 || '', addr3:L.addr3 || '', state:L.state || STCODE[g.slice(0, 2)] || '', pincode:L.pincode || '', gstin:g, pan:L.pan || g.slice(2, 12), ...set}).select(); if (!q.error && q.data && q.data[0] && SUPL) SUPL.push(q.data[0]); sp = null; }
     if (q.error) throw q.error; if (sp) Object.assign(sp, set);
     await logAct('Purchase', `Supplier ${L.name}: dealt with by ${u.name} (set from Pending Supplier Bills)`); toastOk(`${L.name}: ${u.name} saved in the Supplier List.`); PD_MEMO = null; forceRender = true; render();
