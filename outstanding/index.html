@@ -248,6 +248,14 @@ tbody tr[data-act]:hover{background:var(--info-bg)}
 .xr{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}.xr div{background:color-mix(in srgb,var(--c) 8%,var(--surface));border-radius:10px;padding:8px 12px}.xr span,.xb span{display:block;font-size:12px;color:var(--ink2)}.xr b{font-size:17px;font-variant-numeric:tabular-nums}.xr .gd{color:#12713a}.xr .bd{color:#a31d25}
 .xb{display:flex;justify-content:space-between;align-items:center;margin-top:8px;padding:8px 12px;border-top:1px dashed var(--line)}.xb b{font-size:17px;font-variant-numeric:tabular-nums}.xb span{display:inline}
 @media (max-width:1000px){.kx{grid-column:1/-1}}
+.pdhero{border-radius:18px;padding:20px 24px;margin-bottom:14px;color:#fff;cursor:pointer;background:radial-gradient(500px 180px at 100% 0%,rgba(255,214,102,.40),transparent 60%),linear-gradient(120deg,#c2410c 0%,#e11d48 55%,#9333ea 100%);box-shadow:0 14px 34px rgba(225,29,72,.28)}
+.pdhero h2{margin:0;font-size:24px;font-weight:800;letter-spacing:-.01em;color:#fff}
+.pdhero .pdn{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0 10px}.pdhero .pdn div{background:rgba(255,255,255,.16);border-radius:12px;padding:10px 14px}
+.pdhero .pdn span{display:block;font-size:13px;opacity:.9}.pdhero .pdn b{font-size:30px;font-weight:800;font-variant-numeric:tabular-nums}
+.pdhero p{margin:0;opacity:.9;font-size:13px}.pdhero:focus-visible{outline:3px solid #fde68a;outline-offset:2px}
+.pdt{background:linear-gradient(135deg,color-mix(in srgb,var(--c) 16%,var(--card,#fff)),color-mix(in srgb,var(--c) 4%,var(--card,#fff)))}.pdt .l{color:var(--c);font-weight:700}.pdt .v{color:var(--c)}
+.pdlist .pdlh{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:-4px -4px 8px;padding:10px 12px;border-radius:12px;background:linear-gradient(90deg,rgba(37,99,235,.12),rgba(147,51,234,.10))}
+@media (max-width:600px){.pdhero{padding:16px}.pdhero h2{font-size:21px}.pdhero .pdn b{font-size:22px}}
 .x3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin-top:10px;border:1px solid var(--line);border-radius:12px;overflow:hidden}.x3 div{padding:10px 14px}.x3 div+div{border-left:1px solid var(--line)}.x3 span{display:block;font-size:12px;color:var(--ink2);margin-bottom:2px}.x3 b{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}.x3 .gd{color:#12713a}.x3 .bd{color:#a31d25}
 .tp{table-layout:fixed}.tp th,.tp td{vertical-align:middle}
 .har{display:inline-block;margin-left:12px;padding:3px 12px;border-radius:999px;background:rgba(255,255,255,.22);font-weight:700;font-size:13px;letter-spacing:.2px}
@@ -4460,21 +4468,21 @@ function viewPurDash(){
   const openVal = r2(open.reduce((a, p) => a + poLinesX(p, M).reduce((x, l) => x + Math.max(0, l.left) * (+l.rate || 0) * (1 + (+l.gst || 0) / 100), 0), 0));
   const por = [...D.por.values()].filter(d => d.by === S.me), porP = por.filter(d => d.status !== 'PO Raised').length, porR = por.filter(d => d.status === 'PO Raised').length;
   const tot = L => L.reduce((a, p) => a + poGross(p), 0);
-  const can = k => NAV.some(n => n[0] === k && n[3]()), tile = (l, v, sub, k0) => { const k = k0 && can(k0) ? k0 : ''; return `<div class="card kpi" style="--c:#4f46e5${k ? ';cursor:pointer' : ''}"${k ? ` data-act="nav" data-k="${k}" role="button" tabindex="0"` : ''}><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`; };
+  const can = k => NAV.some(n => n[0] === k && n[3]()), TC = ['#2563eb', '#7c3aed', '#0d9488', '#db2777'], tile = (l, v, sub, k0) => { const k = k0 && can(k0) ? k0 : ''; return `<div class="card kpi pdt" style="--c:${TC.shift()}${k ? ';cursor:pointer' : ''}"${k ? ` data-act="nav" data-k="${k}" role="button" tabindex="0"` : ''}><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`; };
   const rows = pos.slice(0, 10).map(p => `<tr><td class="mono"><b>${esc(p.no)}</b></td><td>${fmtD(p.date)}</td><td class="wrap">${esc(p.supName || '')}</td><td class="num">${money(poGross(p))}</td><td><span class="pill ${PO_PILL[st.get(p.id)] || ''}">${esc(st.get(p.id))}</span></td></tr>`).join('');
   let pdN = 0, pdV = 0; try { const R0 = pdRows(); pdN = R0.length; pdV = r2(R0.reduce((a, r) => a + r.amt, 0)); } catch(e){}
   const pdK = can('pb_pend') ? 'pb_pend' : '';
   return `<div class="head"><div><h1>Dashboard</h1><p class="sub">Your purchases · as of ${fmtD(TODAY)}</p></div><button class="btn pri" data-act="go" data-k="por_new">+ Raise PO Request</button></div>
-  <div class="card kpi" style="--c:#c2410c;margin-bottom:14px${pdK ? ';cursor:pointer' : ''}"${pdK ? ` data-act="nav" data-k="${pdK}" role="button" tabindex="0" aria-label="Open Pending Supplier Bills"` : ''}><div class="l">Pending Supplier Bills</div>
-    <div class="x3" style="grid-template-columns:1fr 1fr"><div><span>Total bills</span><b>${pdN}</b></div><div><span>Total value</span><b>${money(pdV)}</b></div></div>
-    <div class="s">Payments made to your suppliers whose bill is not uploaded yet</div></div>
+  <div class="pdhero"${pdK ? ` data-act="nav" data-k="${pdK}" role="button" tabindex="0" aria-label="Open Pending Supplier Bills"` : ''}><h2>Pending Supplier Bills</h2>
+    <div class="pdn"><div><span>Total bills</span><b>${pdN}</b></div><div><span>Total value</span><b>${money(pdV)}</b></div></div>
+    <p>Payments made to your suppliers whose bill is not uploaded yet${pdK ? ' · tap to open' : ''}</p></div>
   <div class="grid kp4">
     ${tile('POs this month', compact(tot(mon)), `${mon.length} PO${mon.length === 1 ? '' : 's'}`, 'mat_po')}
     ${tile('POs this year', compact(tot(fy)), `${fy.length} PO${fy.length === 1 ? '' : 's'} since ${fmtD(fs)}`, 'mat_po')}
     ${tile('Still to receive', compact(openVal), `${open.length} PO${open.length === 1 ? '' : 's'} pending or partly received`, 'po_rep')}
     ${tile('PO requests', String(porP), `pending with Hariharan · ${porR} raised`, 'por_mine')}
   </div>
-  <div class="card" style="margin-top:14px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Your latest purchase orders</h2>${can('mat_po') ? '<button class="btn sm" data-act="nav" data-k="mat_po">Open Purchase Orders</button>' : ''}</div>
+  <div class="card pdlist" style="margin-top:14px"><div class="pdlh"><h2 style="margin:0">Your latest purchase orders</h2>${can('mat_po') ? '<button class="btn sm" data-act="nav" data-k="mat_po">Open Purchase Orders</button>' : ''}</div>
     <div class="tw"><table><thead><tr><th>PO No</th><th>Date</th><th>Supplier</th><th class="num">Value</th><th>Status</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="empty">No purchase orders in your name yet.</td></tr>'}</tbody></table></div></div>`;
 }
 function viewDashboard(){
