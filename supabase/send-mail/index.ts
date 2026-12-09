@@ -26,6 +26,12 @@ const istNow = () => new Date(Date.now() + IST);
 const TODAY = () => istNow().toISOString().slice(0, 10);
 const dn = (s: string) => { const [y, m, d] = s.split('-').map(Number); return Math.floor(Date.UTC(y, m - 1, d) / 864e5); };
 
+// the customer's PO no / date from our Tally sales invoice (Buyer's Order No.), added to each row (Santhosh 09-12-2026)
+const poSplit = (s: any, fb: any, invDate: any) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); if (!t) return {po:'', poDate:''}; const m = t.match(/^(.*?)[\s,;(]*\b(?:dt|dtd|dated|date)\b[\s.:-]*(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{2,4})/i); if (m){ const y = m[4].length === 2 ? '20' + m[4] : m[4]; return {po:m[1].replace(/[\s,;:(-]+$/, '').trim() || t, poDate:`${y}-${m[3].padStart(2, '0')}-${m[2].padStart(2, '0')}`}; } return {po:t, poDate:fb && fb !== invDate ? fb : ''}; };
+async function poRows(rows: any[]) { const refs = [...new Set(rows.map((e: any) => String(e.ref || '').trim()).filter(Boolean))]; if (!refs.length) return rows;
+  const { data } = await admin.from('docs').select('data').eq('col', 'mat_si').in('data->>no', refs); const m = new Map((data || []).map((r: any) => [String(r.data.no).trim().toUpperCase(), r.data]));
+  return rows.map((e: any) => { const x: any = m.get(String(e.ref || '').trim().toUpperCase()); if (!x) return e; const xi = x.xi || {}; return { ...e, ...poSplit(xi.orderNo || xi.refNo || '', xi.orderDate || '', x.date) }; }); }
+
 /* ---------- mail body: same as supabase/mailtpl.js (the app preview) ---------- */
 function mailBody(party: string, rows: any[], kind: string, remN: number, today: string): string {
   const E = (s: any) => String(s == null ? '' : s).replace(/[&<>"]/g, (c: string) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'} as any)[c]);
@@ -43,10 +49,10 @@ function mailBody(party: string, rows: any[], kind: string, remN: number, today:
   const th = (t: string, x?: string) => `<th style="${td}font-weight:normal;text-align:center${x || ''}">${t}</th>`;
   const lastCol = (kind === 'inv' || kind === 'ack') ? '' : (over ? 'Overdue (days)' : 'Due in (days)');
   const cell = (e: any) => (kind === 'inv' || kind === 'ack') ? '' : `<td style="${td}text-align:center">${!e.due ? '—' : over ? ((od(e) as number) > 0 ? od(e) : '—') : (left(e) === 0 ? 'Today' : left(e))}</td>`;
-  const cols = (kind === 'inv' || kind === 'ack') ? 4 : 5;
-  const body = rows.map((e: any) => `<tr><td style="${td}text-align:center">${DS(e.date)}</td><td style="${td}text-align:center">${E(e.ref || '—')}</td><td style="${td}text-align:right">${N2(e.amount)}</td><td style="${td}text-align:center">${DS(e.due)}</td>${cell(e)}</tr>`).join('');
-  const tot = rows.length > 1 ? `<tr><td style="${td}font-weight:bold" colspan="2">Total</td><td style="${td}text-align:right;font-weight:bold">${N2(total)}</td><td style="${td}" colspan="${cols - 3}"></td></tr>` : '';
-  const table = `<table style="border-collapse:collapse;font-family:Verdana,Arial,sans-serif;font-size:13px;margin:10px 0"><tr><td colspan="${cols}" style="${td}text-align:center;font-weight:bold">${E(party)}</td></tr><tr>${th('Date')}${th('Inv Num')}${th((kind === 'inv' || kind === 'ack') ? 'Amount' : 'Pending Amt')}${th('Due Date')}${lastCol ? th(lastCol, ';font-style:italic') : ''}</tr>${body}${tot}</table>`;
+  const cols = (kind === 'inv' || kind === 'ack') ? 6 : 7;
+  const body = rows.map((e: any) => `<tr><td style="${td}text-align:center">${DS(e.date)}</td><td style="${td}text-align:center">${E(e.ref || '—')}</td><td style="${td}text-align:center">${E(e.po || '')}</td><td style="${td}text-align:center">${e.poDate ? DS(e.poDate) : ''}</td><td style="${td}text-align:right">${N2(e.amount)}</td><td style="${td}text-align:center">${DS(e.due)}</td>${cell(e)}</tr>`).join('');
+  const tot = rows.length > 1 ? `<tr><td style="${td}font-weight:bold" colspan="4">Total</td><td style="${td}text-align:right;font-weight:bold">${N2(total)}</td><td style="${td}" colspan="${cols - 5}"></td></tr>` : '';
+  const table = `<table style="border-collapse:collapse;font-family:Verdana,Arial,sans-serif;font-size:13px;margin:10px 0"><tr><td colspan="${cols}" style="${td}text-align:center;font-weight:bold">${E(party)}</td></tr><tr>${th('Date')}${th('Inv Num')}${th('PO No')}${th('PO Date')}${th((kind === 'inv' || kind === 'ack') ? 'Amount' : 'Pending Amt')}${th('Due Date')}${lastCol ? th(lastCol, ';font-style:italic') : ''}</tr>${body}${tot}</table>`;
   const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
   const sign = (kind === 'inv' ? p('Thank you for your business.') : p('Thank you for your cooperation.')) + `<p style="margin:0">Best Regards,<br>Accounts Department<br>Expert Corporate Solutions</p>`;
   const inv = rows.length > 1 ? 'invoices' : 'invoice', are = rows.length > 1 ? 'are' : 'is';
@@ -296,7 +302,7 @@ async function runCron() {
     if (!to.length) { skipped.push(t.party + ' (no mail ID)'); continue; }
     try {
       const amt = rows.reduce((a: number, e: any) => a + (e.amount || 0), 0);
-      await sendInThread({ t, id, party: t.party, to, cc, html: mailBody(t.party, rows, k.kind, k.remN, today), n: t.count ?? 0, kind: k.kind, inv: rows.map((e: any) => e.ref), ids: rows.map((e: any) => e.id), amount: amt, by: 'auto', byName: 'Automatic', auto: true });
+      await sendInThread({ t, id, party: t.party, to, cc, html: mailBody(t.party, await poRows(rows), k.kind, k.remN, today), n: t.count ?? 0, kind: k.kind, inv: rows.map((e: any) => e.ref), ids: rows.map((e: any) => e.id), amount: amt, by: 'auto', byName: 'Automatic', auto: true });
       await admin.from('docs').upsert({ col: 'activity', id: 'a_auto_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), data: { at: new Date().toISOString(), by: 'auto', byName: 'Automatic mail', action: 'Payment mail', detail: `${t.party}${t.contactName && t.contactName !== 'Main contact' ? ' (' + t.contactName + ')' : ''} · ${k.kind === 'rem' ? 'Reminder ' + k.remN : k.kind === 'ack' ? 'Invoice acknowledgement ' + ackLabel(k.remN) : 'Follow-up (due in ' + dmin + ' days)'} (automatic) · ${rows.length} invoice(s) ₹${Math.trunc(amt).toLocaleString('en-IN')}` } });
       sent++;
     } catch (e) { errs.push(t.party + ': ' + (e as Error).message); await putDoc('mailthread', id, { ...t, lastDay: today, autoErr: (e as Error).message }); }

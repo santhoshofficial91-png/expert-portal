@@ -749,7 +749,13 @@ const threadRows = t => [...D.entries.values()].filter(e => (e.party || '').trim
 // Payment mail body. Used by the app preview (outstanding/index.html) and by the mail service (supabase/send-mail). Keep both copies identical.
 // kind: 'inv' = invoice copy mail (first mail), 'out' = outstanding mail (first mail, overdue),
 //       'fu'  = follow-up before the due date, 'rem' = Reminder N after the due date.
+// the customer's PO no / date printed on our invoice (Tally "Buyer's Order No."), e.g. "4000034716 dt:24.11.2026" or "Mail confirmation dt:03-12-2026" (Santhosh 09-12-2026: ZF asked for the PO no)
+const poSplit = (s, fb, invDate) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); if (!t) return {po:'', poDate:''}; const m = t.match(/^(.*?)[\s,;(]*\b(?:dt|dtd|dated|date)\b[\s.:-]*(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{2,4})/i); if (m){ const y = m[4].length === 2 ? '20' + m[4] : m[4]; return {po:m[1].replace(/[\s,;:(-]+$/, '').trim() || t, poDate:`${y}-${m[3].padStart(2, '0')}-${m[2].padStart(2, '0')}`}; } return {po:t, poDate:fb && fb !== invDate ? fb : ''}; };
+let SIPO = null;
+function siPoOf(ref){ if (!SIPO || SIPO.v !== DV){ const m = new Map(); D.mat_si.forEach(x => { if (x.no) m.set(String(x.no).trim().toUpperCase(), x); }); SIPO = {v:DV, m}; }
+  const x = SIPO.m.get(String(ref || '').trim().toUpperCase()); if (!x) return {po:'', poDate:''}; const xi = x.xi || {}; return poSplit(xi.orderNo || xi.refNo || '', xi.orderDate || '', x.date); }
 function mailBody(party, rows, kind, remN, today){
+  rows = rows.map(e => e.po != null ? e : {...e, ...siPoOf(e.ref)});
   const E = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const M3 = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const DS = s => { if (!s) return '—'; const [y, m, d] = s.split('-'); return d + '-' + M3[+m - 1] + '-' + y.slice(2); };
@@ -765,10 +771,10 @@ function mailBody(party, rows, kind, remN, today){
   const th = (t, x) => `<th style="${td}font-weight:normal;text-align:center${x || ''}">${t}</th>`;
   const lastCol = (kind === 'inv' || kind === 'ack') ? '' : (over ? 'Overdue (days)' : 'Due in (days)');
   const cell = e => (kind === 'inv' || kind === 'ack') ? '' : `<td style="${td}text-align:center">${!e.due ? '—' : over ? (od(e) > 0 ? od(e) : '—') : (left(e) === 0 ? 'Today' : left(e))}</td>`;
-  const cols = (kind === 'inv' || kind === 'ack') ? 4 : 5;
-  const body = rows.map(e => `<tr><td style="${td}text-align:center">${DS(e.date)}</td><td style="${td}text-align:center">${E(e.ref || '—')}</td><td style="${td}text-align:right">${N2(e.amount)}</td><td style="${td}text-align:center">${DS(e.due)}</td>${cell(e)}</tr>`).join('');
-  const tot = rows.length > 1 ? `<tr><td style="${td}font-weight:bold" colspan="2">Total</td><td style="${td}text-align:right;font-weight:bold">${N2(total)}</td><td style="${td}" colspan="${cols - 3}"></td></tr>` : '';
-  const table = `<table style="border-collapse:collapse;font-family:Verdana,Arial,sans-serif;font-size:13px;margin:10px 0"><tr><td colspan="${cols}" style="${td}text-align:center;font-weight:bold">${E(party)}</td></tr><tr>${th('Date')}${th('Inv Num')}${th((kind === 'inv' || kind === 'ack') ? 'Amount' : 'Pending Amt')}${th('Due Date')}${lastCol ? th(lastCol, ';font-style:italic') : ''}</tr>${body}${tot}</table>`;
+  const cols = (kind === 'inv' || kind === 'ack') ? 6 : 7;
+  const body = rows.map(e => `<tr><td style="${td}text-align:center">${DS(e.date)}</td><td style="${td}text-align:center">${E(e.ref || '—')}</td><td style="${td}text-align:center">${E(e.po || '')}</td><td style="${td}text-align:center">${e.poDate ? DS(e.poDate) : ''}</td><td style="${td}text-align:right">${N2(e.amount)}</td><td style="${td}text-align:center">${DS(e.due)}</td>${cell(e)}</tr>`).join('');
+  const tot = rows.length > 1 ? `<tr><td style="${td}font-weight:bold" colspan="4">Total</td><td style="${td}text-align:right;font-weight:bold">${N2(total)}</td><td style="${td}" colspan="${cols - 5}"></td></tr>` : '';
+  const table = `<table style="border-collapse:collapse;font-family:Verdana,Arial,sans-serif;font-size:13px;margin:10px 0"><tr><td colspan="${cols}" style="${td}text-align:center;font-weight:bold">${E(party)}</td></tr><tr>${th('Date')}${th('Inv Num')}${th('PO No')}${th('PO Date')}${th((kind === 'inv' || kind === 'ack') ? 'Amount' : 'Pending Amt')}${th('Due Date')}${lastCol ? th(lastCol, ';font-style:italic') : ''}</tr>${body}${tot}</table>`;
   const p = t => `<p style="margin:0 0 12px">${t}</p>`;
   const sign = (kind === 'inv' ? p('Thank you for your business.') : p('Thank you for your cooperation.')) + `<p style="margin:0">Best Regards,<br>Accounts Department<br>Expert Corporate Solutions</p>`;
   const inv = rows.length > 1 ? 'invoices' : 'invoice', are = rows.length > 1 ? 'are' : 'is';
