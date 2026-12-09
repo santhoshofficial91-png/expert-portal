@@ -6276,13 +6276,21 @@ async function porDupOf(hs, exceptId){
   return hit;
 }
 // fingerprints of the requests made before this check: read once from their PO files (PO desk / Admin, who can save them)
+// what is printed in the PO (read by the AI): the same PO sent again as another file (re-saved, renamed, scanned) is still caught (Santhosh 09-12-2026)
+const porK = s => String(s || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+function porSigOf(x){ if (!x) return []; const g = porK(x.supplier_gstin), sup = g.length === 15 ? 'G' + g : 'N' + porK(x.supplier_name).slice(0, 24); if (sup.length < 4) return [];
+  const no = porK(x.po_no), tot = Math.round(+x.total || 0), L = (x.lines || []).map(l => `${+(+l.qty || 0).toFixed(2)}@${+(+l.rate || 0).toFixed(2)}`).sort().join(',');
+  return [...(no.length >= 3 ? ['N:' + sup + '|' + no] : []), ...(tot > 0 && L ? ['C:' + sup + '|' + tot + '|' + L] : [])]; }
+async function porSigFile(f){ try { return porSigOf(await aiDoc(f, 'po')); } catch(e){ return []; } }
+const porSigHit = (sig, exceptId) => sig.length ? [...D.por.values()].filter(d => d.id !== exceptId && (d.sig || []).some(k => sig.includes(k))) : [];
+const porDupErr = e => { const m = String(e && (e.message || e) || '').match(/DUP_POR\s+(\S+)/); return m ? `This PO is already requested in ${m[1]}. The same PO cannot be requested twice.` : ''; };
 const POR_FHB = {};
 async function porBackfill(list){
   if (!Store.sb || !porDesk()) return;
-  for (const d of list){ if (d.fh || POR_FHB[d.id]) continue; POR_FHB[d.id] = 1;
-    try { const L = (await porFiles(d.id)).filter(f => f.name.startsWith('int_')); const fh = [];
-      for (const f of L){ const q = await Store.sb.storage.from(POR_BK).download('por/' + d.id + '/' + f.name); if (!q.error && q.data) fh.push(await fileHash(q.data)); }
-      const cur = D.por.get(d.id); if (cur && !cur.fh){ D.por.set(d.id, {...cur, fh}); try { await Store.set('por', d.id, {...cur, fh}); } catch(e){} forceRender = true; render(); }
+  for (const d of list){ if ((d.fh && d.sig) || POR_FHB[d.id]) continue; POR_FHB[d.id] = 1;
+    try { const L = (await porFiles(d.id)).filter(f => f.name.startsWith('int_')); const fh = [], sig = [];
+      for (const f of L){ const q = await Store.sb.storage.from(POR_BK).download('por/' + d.id + '/' + f.name); if (!q.error && q.data){ fh.push(await fileHash(q.data)); if (!d.sig){ const b = new File([q.data], f.name, {type:q.data.type || (/\.pdf$/i.test(f.name) ? 'application/pdf' : 'image/jpeg')}); sig.push(...await porSigFile(b)); } } }
+      const cur = D.por.get(d.id); if (cur && (!cur.fh || !cur.sig)){ const nd = {...cur, fh:cur.fh || fh, sig:cur.sig || [...new Set(sig)]}; D.por.set(d.id, nd); try { await Store.set('por', d.id, nd); } catch(e){} forceRender = true; render(); }
     } catch(e){} }
 }
 // another request (earlier) with the same PO file
@@ -6359,7 +6367,11 @@ const PORACT = {
       if (h && d.files.some(x => x._h === h)){ skip.push(f.name + ' (already attached here)'); continue; }
       const hit = h ? await porDupOf([h]) : [];
       if (hit.length){ dupM.push(`${f.name} is already sent in ${hit.map(x => x.no + (x.by ? ' (' + x.by + ', ' + fmtD(x.dt) + ')' : '')).join(', ')}`); continue; }
-      f._h = h; d.files.push(f); }
+      toast(`Reading ${f.name} to check it is not requested already…`); const sg = await porSigFile(f);
+      const twin = porSigHit(sg), here = d.files.some(x => (x._sig || []).some(k => sg.includes(k)));
+      if (here){ skip.push(f.name + ' (the same PO is already attached here)'); continue; }
+      if (twin.length){ dupM.push(`${f.name} is the same PO as ${twin.map(x => x.no + ' (' + (uname(x.by) || '') + ', ' + fmtD(x.date) + ')').join(', ')}`); continue; }
+      f._h = h; f._sig = sg; d.files.push(f); }
     if (dupM.length) await dlvAsk('Same PO already sent', dupM.join('; ') + '. The same PO cannot be sent twice. For a balance quantity, make a new PO in the internal app and attach that.', 'OK', '', true);
     if (skip.length) toast('Not added: ' + skip.join('; ')); forceRender = true; render(); }),
   porRmF:t => { const d = F.porN; d.remarks = document.getElementById('por_rm')?.value ?? d.remarks; d.files.splice(+t.dataset.i, 1); forceRender = true; render(); },
@@ -6369,10 +6381,11 @@ const PORACT = {
     const fh = []; for (const f of d.files){ if (!f._h) try { f._h = await fileHash(f); } catch(e){} if (f._h) fh.push(f._h); }
     const hit = fh.length ? await porDupOf(fh) : [];
     if (hit.length){ t.disabled = false; t.textContent = 'Send Request to Hariharan'; e.textContent = `This PO is already sent in ${hit.map(x => x.no).join(', ')}. The same PO cannot be sent twice.`; return; }
-    const id = uid('por'), doc = {id, no:'POR/…', date:TODAY, by:S.me, mgr:me()?.managerId || '', remarks:d.remarks.trim(), status:'Pending', at:nowISO(), fh, log:[{at:nowISO(), by:S.me, what:'Requested'}]};
+    const sig = [...new Set(d.files.flatMap(f => f._sig || []))];
+    const id = uid('por'), doc = {id, no:'POR/…', date:TODAY, by:S.me, mgr:me()?.managerId || '', remarks:d.remarks.trim(), status:'Pending', at:nowISO(), fh, sig, log:[{at:nowISO(), by:S.me, what:'Requested'}]};
     try { if (Store.sb){ const {data:row, error} = await Store.sb.from('docs').insert({col:'por', id, data:doc}).select('data').single(); if (error) throw error; Object.assign(doc, row.data, {id}); D.por.set(id, doc); } else await Store.set('por', id, doc);
       if (Store.sb){ const r = await porUpload(id, d.files, 'int'); if (r.bad.length) toast('Not attached: ' + r.bad.join('; ')); }
-    } catch(err){ t.disabled = false; t.textContent = 'Send Request to Hariharan'; e.textContent = 'Could not send: ' + (err.message || err); return; }
+    } catch(err){ t.disabled = false; t.textContent = 'Send Request to Hariharan'; e.textContent = porDupErr(err) || ('Could not send: ' + (err.message || err)); return; }
     if (PO_DESK !== S.me) Store.set('chats', uid('c'), {from:S.me, to:PO_DESK, text:`🧾 New PO request ${doc.no} from ${me()?.name || ''}${doc.remarks ? '\nRemarks: ' + doc.remarks : ''}\nOpen Raise PO Request → Request Received.`, at:nowISO()}).catch(() => {});
     await logAct('Inventory', `PO request sent: ${doc.no}`); F.porN = null; toastOk(`${doc.no} sent to Hariharan.`); if (NAV.some(n => n[0] === 'por_mine' && n[3]())) ACT.nav({dataset:{k:'por_mine'}}); else { forceRender = true; render(); } },
   porView:t => porFilesDlg(t.dataset.id),
@@ -6405,7 +6418,9 @@ async function porEditDlg(id){
     o.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { keep(); if (b.dataset.x === 'o') rm.add(b.dataset.v); else add.splice(+b.dataset.v, 1); draw(); });
     o.querySelector('#pe_no').onclick = () => o.remove();
     o.querySelector('#pe_add').onclick = () => { keep(); porPick(true, async fl => { const bad = [];
-      for (const f of fl){ let h = ''; try { h = await fileHash(f); } catch(e){} const hit = h ? await porDupOf([h], id) : []; if (hit.length){ bad.push(`${f.name}: already in ${hit.map(x => x.no).join(', ')}`); continue; } f._h = h; add.push(f); }
+      for (const f of fl){ let h = ''; try { h = await fileHash(f); } catch(e){} const hit = h ? await porDupOf([h], id) : []; if (hit.length){ bad.push(`${f.name}: already in ${hit.map(x => x.no).join(', ')}`); continue; }
+        o.querySelector('#pe_err').textContent = 'Reading ' + f.name + '…'; const sg = await porSigFile(f), tw = porSigHit(sg, id); o.querySelector('#pe_err').textContent = '';
+        if (tw.length){ bad.push(`${f.name}: same PO as ${tw.map(x => x.no).join(', ')}`); continue; } f._h = h; f._sig = sg; add.push(f); }
       draw(); if (bad.length) o.querySelector('#pe_err').textContent = 'Not added – same PO already sent: ' + bad.join('; '); }); };
     o.querySelector('#pe_ok').onclick = async ev => { const b = ev.target; if (b.disabled) return; b.disabled = true; b.textContent = 'Saving…'; keep();
       try { if (Store.sb && rm.size) await Store.sb.storage.from(POR_BK).remove([...rm].map(n => 'por/' + id + '/' + n));
@@ -6413,10 +6428,14 @@ async function porEditDlg(id){
         let fh = d.fh || [];
         if (Store.sb && (rm.size || add.length)){ fh = []; const L2 = (await porFiles(id)).filter(f => f.name.startsWith('int_')); for (const f of L2){ const q = await Store.sb.storage.from(POR_BK).download('por/' + id + '/' + f.name); if (!q.error && q.data) fh.push(await fileHash(q.data)); } }
         const cur = D.por.get(id) || d, ch = [];
+        let sig = cur.sig;
+        if (Store.sb && rm.size){ sig = []; const L3 = (await porFiles(id)).filter(f => f.name.startsWith('int_')); for (const f of L3){ const q = await Store.sb.storage.from(POR_BK).download('por/' + id + '/' + f.name); if (!q.error && q.data) sig.push(...await porSigFile(new File([q.data], f.name, {type:q.data.type || 'application/pdf'}))); } }
+        else if (add.length) sig = [...(cur.sig || []), ...add.flatMap(f => f._sig || [])];
+        if (sig) sig = [...new Set(sig)];
         if ((o._rm || '').trim() !== (cur.remarks || '')) ch.push('remarks'); if (rm.size) ch.push(rm.size + ' file(s) removed'); if (add.length) ch.push(add.length + ' file(s) added');
-        await Store.set('por', id, {...cur, remarks:(o._rm || '').trim(), fh, log:[...(cur.log || []), {at:nowISO(), by:S.me, what:'Edited by Admin: ' + (ch.join(', ') || 'no change')}]});
+        await Store.set('por', id, {...cur, remarks:(o._rm || '').trim(), fh, ...(sig ? {sig} : {}), log:[...(cur.log || []), {at:nowISO(), by:S.me, what:'Edited by Admin: ' + (ch.join(', ') || 'no change')}]});
         await logAct('Inventory', `PO request edited: ${d.no}${ch.length ? ' · ' + ch.join(', ') : ''}`); toastOk(d.no + ' saved'); o.remove(); forceRender = true; render();
-      } catch(e){ b.disabled = false; b.textContent = 'Save'; o.querySelector('#pe_err').textContent = 'Could not save: ' + (e.message || e); } };
+      } catch(e){ b.disabled = false; b.textContent = 'Save'; o.querySelector('#pe_err').textContent = porDupErr(e) || ('Could not save: ' + (e.message || e)); } };
   };
   draw(); document.body.appendChild(o);
 }
