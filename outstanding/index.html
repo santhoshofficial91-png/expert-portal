@@ -3382,8 +3382,13 @@ async function poXmlFile(t){
   let L; try { L = tallyPOXml(await xmlText(file)); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
   if (!L.length){ toast('No Purchase Order found in this XML file. In Tally open the PO, press Alt+E, pick XML (Data Interchange) and export.'); return; }
   if (L[0].co && L[0].co !== curCo()){ F.co = L[0].co; try { localStorage.setItem('eo_co', F.co); } catch(e){} }
-  const fresh = L.filter(x => !poRegDup(x.po_no)), skip = L.length - fresh.length;
-  if (!fresh.length){ toast(`${L.map(x => x.po_no).join(', ')} ${L.length === 1 ? 'is' : 'are'} already in the ${COS[curCo()].name} Purchase Order List.`); return; }
+  // a PO already in the list that was revised in Tally (rows, quantities, rates, GST, date or supplier changed) is updated (Santhosh 09-12-2026)
+  const poSigT = x => JSON.stringify([ymdOk(x.po_date) || '', normName(x.supplier_name || ''), (x.lines || []).filter(l => l && String(l.name || '').trim() && (+l.qty > 0 || +l.amount > 0)).map(l => [r2(+l.qty || 0), r2(+l.rate || (+l.qty ? l.amount / l.qty : 0)), +l.gst || 0]).sort()]);
+  const poSigA = d => JSON.stringify([d.date || '', normName(d.supName || ''), (d.lines || []).map(l => [r2(+l.qty || 0), r2(+l.rate || 0), +l.gst || 0]).sort()]);
+  const oldOf = x => [...D.mat_po.values()].find(d => coOf(d, 'mat_po') === curCo() && normName(d.no) === normName(x.po_no));
+  const rev = L.filter(x => { const o = poRegDup(x.po_no) && oldOf(x); return o && poSigT(x) !== poSigA(o); });
+  const fresh = L.filter(x => !poRegDup(x.po_no)), skip = L.length - fresh.length - rev.length;
+  if (!fresh.length && !rev.length){ toast(`${L.map(x => x.po_no).join(', ')} ${L.length === 1 ? 'is' : 'are'} already in the ${COS[curCo()].name} Purchase Order List, with no change in Tally.`); return; }
   F.poQueue = []; F.poXmlRes = {busy:true, n:fresh.length, done:[], fail:[], skip}; ACT.nav({dataset:{k:'mat_po'}});
   let pi_ = 0; impProg('Importing Purchase Orders', 0, fresh.length);
   for (const x of fresh){ impProg('Importing Purchase Orders', pi_++, fresh.length);
@@ -3394,10 +3399,21 @@ async function poXmlFile(t){
       else F.poXmlRes.fail.push(x.po_no + ': ' + (F.poBadMsg || 'not saved'));
     } catch(e){ F.poXmlRes.fail.push(x.po_no + ': ' + (e.message || e)); }
   }
+  F.poXmlRes.rev = []; F.poXmlRes.revFail = [];
+  for (const x of rev){ const o = oldOf(x); if (!o) continue; F.po = null; F.poBadMsg = ''; F.poBulkDone = null;
+    try { if (await poFill(x, () => {}, true, o.id) === false){ F.poXmlRes.revFail.push(x.po_no + ': not updated'); continue; }
+      // keep what the app added (executive, team, PO request, ENQ links, closed); the same product keeps its stock item
+      const items = new Map((o.lines || []).map(l => [normName(l.name), l.item]));
+      F.po = {...o, date:F.po.date, supName:F.po.supName, supGst:F.po.supGst || o.supGst, supAddr:F.po.supAddr || o.supAddr, other:F.po.other ?? o.other, otherLabel:F.po.otherLabel ?? o.otherLabel, aiTotal:F.po.aiTotal,
+        lines:F.po.lines.map(l => ({...l, item:items.get(normName(l.name)) || l.item})), bulk:true, tallyRev:nowISO()};
+      await ACT.poSave({disabled:false, dataset:{}});
+      if (F.poBulkDone) F.poXmlRes.rev.push(x.po_no); else F.poXmlRes.revFail.push(x.po_no + ': ' + (F.poBadMsg || 'not updated'));
+    } catch(e){ F.poXmlRes.revFail.push(x.po_no + ': ' + (e.message || e)); } }
   F.po = null; F.poXmlRes.busy = false; impProg('Importing Purchase Orders', fresh.length, fresh.length);
   const R = F.poXmlRes, miss = [...D.inv_items.values()].filter(x => R.done.some(r => (D.mat_po.get(r.id)?.lines || []).some(l => l.item === x.id)) && (!x.brand || !x.cat || !x.sub || !x.unit)).length;
   const pmN = k => R.done.filter(r => r.pm === k).length;
-  R.msg = `Saved ${R.done.length} of ${R.n} PO${R.n === 1 ? '' : 's'} from ${file.name}${skip ? ` · ${skip} already in the register (skipped)` : ''}.` +
+  R.msg = `Saved ${R.done.length} of ${R.n} PO${R.n === 1 ? '' : 's'} from ${file.name}${skip ? ` · ${skip} already in the register with no change (skipped)` : ''}.` +
+    (R.rev.length ? ` Revised in Tally, updated: ${R.rev.join(', ')}.` : '') + (R.revFail.length ? ` Not updated: ${R.revFail.join('; ')}.` : '') +
     (R.done.length ? ` PO Master: ${pmN('added')} added${pmN('exists') ? `, ${pmN('exists')} already there (left as it is)` : ''}${pmN('old') ? `, ${pmN('old')} dated on or before 25-Nov-2026 (Register only)` : ''}.` : '') +
     (R.done.some(r => r.noTeam || r.noExec) ? ` ${R.done.filter(r => r.noTeam || r.noExec).length} without team / executive: open the PO and press Edit.` : '') +
     (miss ? ` ${miss} new stock item${miss === 1 ? '' : 's'} without brand / category / unit: Create Stock Item → Export Excel, fill them, Import Excel.` : '');
@@ -4180,13 +4196,13 @@ async function matXmlFile(t){
   ACT.nav({dataset:{k:MX_REG[pg], keep:1}}); forceRender = true; render();
 }
 document.addEventListener('change', ev => { if (ev.target.classList && ev.target.classList.contains('matxml')) matXmlFile(ev.target); });
-async function poFill(x, say, quiet){
+async function poFill(x, say, quiet, reviseId){
       let g = String(x.supplier_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); if (OUR_GSTS.includes(g)) g = '';
       const sm = supFind({supGst:g, supName:String(x.supplier_name || '').trim()});
       const lines = (x.lines || []).filter(l => l && String(l.name || '').trim() && (+l.qty > 0 || +l.amount > 0)).map(l => { const nm = String(l.name || '').replace(/\s+/g, ' ').trim(), it = guessItem(nm, l.hsn) || guessItem(enqStrip(nm), l.hsn); return {name:nm, enq:enqOf(nm) || String(x.enq || '').replace(/[^\dA-Za-z\-]/g, '').toUpperCase(), item:it || '', brand:l.brand, category:l.category, sub_category:l.sub_category, hsn:String(l.hsn || '').replace(/\D/g, ''), qty:r2(l.qty) || '', unit:String(l.unit || '').toUpperCase(), rate:r2(l.rate) || (+l.qty ? r2(l.amount / l.qty) : ''), value:r2(l.amount) || r2((+l.qty || 0) * (+l.rate || 0)), gst:+l.gst || 18}; });
       const no = String(x.po_no || '').trim(), dup = [...D.mat_po.values()].find(d => normName(d.no) === normName(no));
       F.po = {...(x.fromXml ? xmlOther(x) : {}), no, date:ymdOk(x.po_date) || TODAY, supName:sm ? sm.name : String(x.supplier_name || '').replace(/\s+/g, ' ').trim(), supGst:sm && sm.gstin ? sm.gstin : g, supAddr:{addr1:String(x.supplier_addr1 || '').trim(), addr2:String(x.supplier_addr2 || '').trim(), addr3:String(x.supplier_addr3 || '').trim()}, comp:(sm && TEAMS.includes(sm.team) ? sm.team : '') || myTeam(), remarks:String(x.notes || '').trim().slice(0, 300), aiTotal:r2(x.total) || 0, lines:lines.length ? lines : [blankPOL()]};
-      if (dup){ F.po = {no:'', date:TODAY, supName:'', supGst:'', comp:myTeam(), remarks:'', lines:[blankPOL()]}; forceRender = true; render(); say(`${no} is already in the Purchase Order List, so it was not taken again.`, true); return false; }
+      if (dup && dup.id !== reviseId){ F.po = {no:'', date:TODAY, supName:'', supGst:'', comp:myTeam(), remarks:'', lines:[blankPOL()]}; forceRender = true; render(); say(`${no} is already in the Purchase Order List, so it was not taken again.`, true); return false; }
       // already in the PO Master (entered by the executive): the register still gets it; the PO Master row stays as it is
       const pm = await poMasterInfo(no); F.po.inMaster = !!pm;
       if (pm && pm.requester){ const u = [...(ALLU.size ? ALLU : D.users).values()].find(y => normName(y.name) === normName(pm.requester)); if (u && isPurExec(u)){ F.po.exec = u.id; F.po.execName = u.name; const t = teamOfUser(u); if (t) F.po.comp = t; } }
