@@ -626,7 +626,7 @@ const scoped = () => [...D.entries.values()].filter(visible);
 const SALES_MGRS = ['27681d1e-259a-4565-98e2-330366248281', '8b9c8c31-564b-4fe4-b04a-b68974262e6a'];
 const salesOut = () => isTop() || role() === 'Manager' || (role() === 'Executive' && SALES_MGRS.includes(me()?.managerId));
 // executives outside the sales team get the purchase dashboard instead of outstanding / collection / billing
-const purDash = () => role() === 'Executive' && !salesOut();
+const purDash = () => role() === 'Executive' && (!salesOut() || /purch|excoso/i.test((me() || {}).prDept || ''));
 const dashTop = () => isTop() || !!(me() && me().role === 'Manager' && me().dashAll === true);
 const dScoped = () => dashTop() ? [...D.entries.values()] : scoped();
 /* ---------- WhatsApp alerts: opens WhatsApp with a ready message; the sender presses Send ---------- */
@@ -4462,7 +4462,12 @@ function viewPurDash(){
   const tot = L => L.reduce((a, p) => a + poGross(p), 0);
   const can = k => NAV.some(n => n[0] === k && n[3]()), tile = (l, v, sub, k0) => { const k = k0 && can(k0) ? k0 : ''; return `<div class="card kpi" style="--c:#4f46e5${k ? ';cursor:pointer' : ''}"${k ? ` data-act="nav" data-k="${k}" role="button" tabindex="0"` : ''}><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`; };
   const rows = pos.slice(0, 10).map(p => `<tr><td class="mono"><b>${esc(p.no)}</b></td><td>${fmtD(p.date)}</td><td class="wrap">${esc(p.supName || '')}</td><td class="num">${money(poGross(p))}</td><td><span class="pill ${PO_PILL[st.get(p.id)] || ''}">${esc(st.get(p.id))}</span></td></tr>`).join('');
-  return `<div class="head"><div><h1>Dashboard</h1><p class="sub">Your purchase orders · as of ${fmtD(TODAY)}</p></div><button class="btn pri" data-act="go" data-k="por_new">+ Raise PO Request</button></div>
+  let pdN = 0, pdV = 0; try { const R0 = pdRows(); pdN = R0.length; pdV = r2(R0.reduce((a, r) => a + r.amt, 0)); } catch(e){}
+  const pdK = can('pb_pend') ? 'pb_pend' : '';
+  return `<div class="head"><div><h1>Dashboard</h1><p class="sub">Your purchases · as of ${fmtD(TODAY)}</p></div><button class="btn pri" data-act="go" data-k="por_new">+ Raise PO Request</button></div>
+  <div class="card kpi" style="--c:#c2410c;margin-bottom:14px${pdK ? ';cursor:pointer' : ''}"${pdK ? ` data-act="nav" data-k="${pdK}" role="button" tabindex="0" aria-label="Open Pending Supplier Bills"` : ''}><div class="l">Pending Supplier Bills</div>
+    <div class="x3" style="grid-template-columns:1fr 1fr"><div><span>Total bills</span><b>${pdN}</b></div><div><span>Total value</span><b>${money(pdV)}</b></div></div>
+    <div class="s">Payments made to your suppliers whose bill is not uploaded yet</div></div>
   <div class="grid kp4">
     ${tile('POs this month', compact(tot(mon)), `${mon.length} PO${mon.length === 1 ? '' : 's'}`, 'mat_po')}
     ${tile('POs this year', compact(tot(fy)), `${fy.length} PO${fy.length === 1 ? '' : 's'} since ${fmtD(fs)}`, 'mat_po')}
@@ -6736,8 +6741,8 @@ function pdRows(){
       (parts.length ? parts : [{date:x.date, amt:x.bal, no:''}]).forEach(p => { if (left <= 0.5) return; const amt = r2(Math.min(left, p.amt)); left = r2(left - amt);
         const key = L.id + '|' + (x.ref || '') + '|' + (p.no || '') + '|' + (p.date || ''); if (up.has(key)) return;
         const days = p.date ? Math.max(0, Math.round((new Date(TODAY) - new Date(p.date)) / 864e5)) : 0;
-        // the purchase team sees payments under ₹10,000 (samples) and bigger advances only after a month without a bill; the Admin side sees all
-        if (!pdAll() && !(amt < 10000 || days > 30)) return;
+        // for everyone (Santhosh 09-12-2026): payments under ₹10,000 at once; ₹10,000 and above only after 30 days from the payment
+        if (!(amt < 10000 || days > 30)) return;
         rows.push({key, L, ex, co:L.co, ref:x.ref || '', no:p.no || '', date:p.date || '', amt, days}); }); }); });
   rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
   PD_MEMO = {sig, rows}; return rows;
@@ -6762,16 +6767,17 @@ function viewPbPend(){
   const co = F.pdCo || (F.pdCo = 'B'), every = pdRows(), all = every.filter(r => r.co === co), L = all.filter(r => cfOk('pbp', pdCells(r))), P = pg(L, 'pbp', 15), tot = L.reduce((a, r) => a + r.amt, 0);
   const body = P.items.map(r => `<tr><td class="wrap"><b>${esc(r.L.name)}</b>${r.L.gstin ? `<div class="mut mono" style="font-size:12px">${esc(r.L.gstin)}</div>` : ''}</td><td>${pdAll() ? pdExecSel(r) : esc(r.ex || '—')}</td><td class="nowrap">${r.date ? fmtD(r.date) : '—'}</td><td class="wrap" style="font-size:12px">${r.no ? `<b>${esc(r.no)}</b> · ` : ''}${esc(r.ref)}</td><td class="r num"><b>${inr(r.amt)}</b></td><td class="r num">${r.date ? r.days : '—'}</td>
     <td><label class="btn sm pri" style="cursor:pointer;white-space:nowrap">📤 Upload bill<input type="file" class="pdfile" data-key="${esc(r.key)}" accept="application/pdf,.pdf,image/*" hidden></label></td></tr>`).join('');
-  return `<div class="head"><div><h1>Pending Supplier Bills</h1><p class="sub">Payments to suppliers whose bill is not booked yet (the debit balance a Payment voucher left in their ledger). ${pdAll() ? 'You see all of them.' : 'Shown: payments under ₹10,000, and bigger advances after one month without a bill.'} Upload the supplier's bill against the row; it moves to <b>Upload Purchase Bill</b> (Pending for Booking) and then to Invoice Booked.</p></div>${L.length ? '<button class="btn" data-act="pdX">Export Excel</button>' : ''}</div>
+  return `<div class="head"><div><h1>Pending Supplier Bills</h1><p class="sub">Payments to suppliers whose bill is not booked yet (the debit balance a Payment voucher left in their ledger). Upload the supplier's bill against the row; it moves to <b>Upload Purchase Bill</b> (Pending for Booking) and then to Invoice Booked.</p>
+  <div class="mut" style="font-size:13px;margin:6px 0 0"><b>Rules for this list</b><ul style="margin:4px 0 0;padding-left:18px"><li>Payment below ₹10,000: shown from the day of payment.</li><li>Payment of ₹10,000 or more: shown only after 30 days from the payment date.</li><li>${pdAll() ? 'You see the rows of all purchase executives.' : role() === 'Manager' ? 'You see the suppliers whose Purchase Executive is you or your team.' : 'You see only the suppliers whose Purchase Executive is you.'}</li><li>The row leaves the list when you upload the bill, or when Tally books the bill against the payment.</li></ul></div></div>${L.length ? '<button class="btn" data-act="pdX">Export Excel</button>' : ''}</div>
   <div role="tablist" style="display:flex;gap:8px;margin:0 0 10px">${['B', 'E'].map(c => `<button class="btn ${c === co ? 'pri' : ''}" role="tab" aria-selected="${c === co}" data-act="pdCo" data-co="${c}">${PB_CO[c]} (${every.filter(r => r.co === c).length})</button>`).join('')}</div>
-  <div class="tw"><table><thead><tr><th>Supplier</th><th>Deals with</th><th>Paid on</th><th>Payment no / ref</th><th class="r">Amount paid, bill pending</th><th class="r">Days</th><th></th></tr>${cfRow('pbp', 6, 0)}</thead>
+  <div class="tw"><table><thead><tr><th>Supplier</th><th>Purchase Executive</th><th>Paid on</th><th>Payment no / ref</th><th class="r">Amount paid, bill pending</th><th class="r">Days</th><th></th></tr>${cfRow('pbp', 6, 0)}</thead>
   <tbody>${body || `<tr><td colspan="7" class="empty">${all.length ? 'No row matches the filters.' : 'No pending supplier bills. 🎉'}</td></tr>`}</tbody>${L.length ? `<tfoot><tr><td colspan="4" class="r">Total (${L.length})</td><td class="r num"><b>${inr(tot)}</b></td><td colspan="2"></td></tr></tfoot>` : ''}</table></div>${P.html}`;
 }
 document.addEventListener('change', async ev => { const t = ev.target; if (!t.classList || !t.classList.contains('pdfile') || !t.files || !t.files[0]) return;
   const f = t.files[0], r = pdRows().find(x => x.key === t.dataset.key); t.value = ''; if (!r) return;
   const pend = {key:r.key, led:r.L.id, ref:r.ref, date:r.date, amt:r2(r.amt), supplier:r.L.name};
   ACT.nav({dataset:{k:'pb_up'}}); await pbPick([f], pend); });
-const PDACT = {pdCo:t => { F.pdCo = t.dataset.co; forceRender = true; render(); },pdX:() => exportSheet('Pending_supplier_bills', 'Pending supplier bills', ['Supplier', 'GSTIN', 'Company', 'Deals with', 'Paid on', 'Payment / ref', 'Amount paid, bill pending', 'Days'],
+const PDACT = {pdCo:t => { F.pdCo = t.dataset.co; forceRender = true; render(); },pdX:() => exportSheet('Pending_supplier_bills', 'Pending supplier bills', ['Supplier', 'GSTIN', 'Company', 'Purchase Executive', 'Paid on', 'Payment / ref', 'Amount paid, bill pending', 'Days'],
   pdRows().map(r => [r.L.name, r.L.gstin || '', PB_CO[r.co] || '', r.ex || '', r.date, [r.no, r.ref].filter(Boolean).join(' · '), r2(r.amt), r.days]), [34, 17, 11, 14, 11, 24, 16, 7])};
 
 /* ---------- Customer PO Upload (Santhosh, 07-12-2026) ----------
