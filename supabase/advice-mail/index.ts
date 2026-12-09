@@ -106,6 +106,38 @@ Deno.serve(async (req) => {
       await admin.from('docs').upsert({ col: 'advmail', id: key, data: { id: (po && po.id) || pb.id, at: new Date().toISOString(), by: user.id, to, cc: cc2, subject, pdf: !!files.length, sends: ((prev && prev.sends) || 0) + 1, firstAt: (prev && prev.firstAt) || new Date().toISOString() } });
       return json({ ok: true, to, cc: cc2, pdf: files.length > 0 });
     }
+    // Pending Supplier Bills (kind 'pdb', Santhosh 09-12-2026): the Admin side ticks rows; the app sends one call per purchase executive.
+    // From accounts3@. To = the executive, CC = their manager + accounts@, bala@, sam@. The rows (worked out in the app from the Tally ledgers) are listed in a table.
+    if (pb.kind === 'pdb') {
+      const top = me && me.active !== false && (me.role === 'Admin' || me.role === 'Sub Admin' || user.id === '964ec079-0dc3-4bb5-b24b-2988749362e0');
+      if (!top) return json({ error: 'Only the Admin, Sub Admins or Hariharan can mail pending supplier bills' }, 403);
+      if (!PO_PASS) return json({ error: 'mail not set up: add ACCOUNTS3_APP_PASSWORD (Gmail app password of accounts3@) in Supabase' }, 400);
+      const u = await getDoc('users', String(pb.exec || '')), to = u && ok(u.email) ? String(u.email).trim() : '';
+      if (!u) return json({ error: 'executive not found' }, 404);
+      if (!to) return json({ error: u.name + ' has no mail ID (Admin → Users)' }, 400);
+      const R = (Array.isArray(pb.rows) ? pb.rows : []).slice(0, 300).map((r: any) => ({ key: String(r.key || '').slice(0, 300), sup: String(r.sup || ''), gst: String(r.gst || ''), co: String(r.co || ''), date: String(r.date || ''), no: String(r.no || ''), ref: String(r.ref || ''), amt: +r.amt || 0, days: +r.days || 0, full: !!r.full }));
+      if (!R.length) return json({ error: 'no rows' }, 400);
+      const mid = u.managerId || u.prManagerId, m = mid ? await getDoc('users', mid) : null;
+      const cc = withMust([to], [...(m && ok(m.email) ? [String(m.email).trim()] : []), FROM], PO_FROM);
+      const total = Math.round(R.reduce((a: number, r: any) => a + r.amt, 0) * 100) / 100;
+      const dd = (d: string) => d ? d.split('-').reverse().map((v, i) => i === 1 ? MON[+v - 1] : v).join('-') : '';
+      const td = 'style="border:1px solid #999;padding:5px 7px;vertical-align:top"', p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
+      const CO: Record<string, string> = { B: 'Branditude', E: 'Expert' };
+      const rows = R.map((r: any, i: number) => `<tr><td ${td}>${i + 1}</td><td ${td}>${E(r.sup)}${r.gst ? '<br><span style="font-size:11px;color:#555">' + E(r.gst) + '</span>' : ''}</td><td ${td}>${E(CO[r.co] || r.co)}</td><td ${td}>${E(dd(r.date))}</td><td ${td}>${E([r.no, r.ref].filter(Boolean).join(' · '))}${r.full ? ' (PO fully paid)' : ''}</td><td ${td} align="right">₹${n2(r.amt)}</td><td ${td} align="right">${r.days}</td></tr>`).join('');
+      const tbl = `<table style="border-collapse:collapse;font-size:12px;margin:0 0 12px"><tr><th ${td}>Sl</th><th ${td}>Supplier</th><th ${td}>Company</th><th ${td}>Paid on</th><th ${td}>Payment no / ref</th><th ${td}>Amount paid, bill pending</th><th ${td}>Days</th></tr>${rows}<tr><td ${td} colspan="5" align="right"><b>Total</b></td><td ${td} align="right"><b>₹${n2(total)}</b></td><td ${td}></td></tr></table>`;
+      const subject = `Pending Supplier Bills – ${u.name} – ${R.length} payment${R.length === 1 ? '' : 's'} – ₹${n2(total)}`;
+      const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p(`Dear ${E(u.name)},`) +
+        p(`We have made the following payment${R.length === 1 ? '' : 's'} to your supplier${R.length === 1 ? '' : 's'}, but the supplier's bill is not received yet.`) + tbl +
+        p(`Kindly collect the bill${R.length === 1 ? '' : 's'} from the supplier${R.length === 1 ? '' : 's'} and upload ${R.length === 1 ? 'it' : 'them'} in ExpertOne (Pending Supplier Bills → Upload bill) at the earliest.`) +
+        `<p style="margin:0">Regards,<br>Hariharan<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
+      const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: PO_FROM, pass: PO_PASS } });
+      await tr.sendMail({ from: { name: 'Accounts - Expert Corporate Solutions', address: PO_FROM }, to: [to], cc, subject, html });
+      // remember which rows were mailed (shown as "Mailed" in the list)
+      const now = new Date().toISOString(), cur = (await getDoc('meta', 'pdmail')) || {};
+      for (const r of R) if (r.key) { const o = cur[r.key] || {}; cur[r.key] = { at: now, by: user.id, to, sends: (o.sends || 0) + 1 }; }
+      await admin.from('docs').upsert({ col: 'meta', id: 'pdmail', data: cur });
+      return json({ ok: true, to, cc, n: R.length });
+    }
     // Customer receipt mails (kind 'rcpt'): the accounts team ticks receipts in the Receipt List; the app groups them by area and
     // sends one mail per area from accounts@. To = the executives who handle that area, CC = their managers + management
     // (Bala, Sam, Shanmugam) + accounts@ rules. A mail carries only that area's receipts.
