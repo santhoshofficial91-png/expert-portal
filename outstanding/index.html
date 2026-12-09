@@ -481,17 +481,27 @@ const Store = {
     const loadAll = async () => {
       // each collection on its own, page by page after the last id (not by offset): a deep offset over all documents made the
       // database time out for users who see only part of the data (Divakar, 03-12-2026 – "Cannot load data")
+      // Only what changed since the last load is fetched when this computer's copy is less than 3 hours old (a page refresh, the
+      // app reopening, the live connection coming back); otherwise everything. Every full load re-read all documents and used up
+      // the database's disk budget (Supabase warning, 09-12-2026).
+      if (this.syncUser !== S.me){ this.sync = ''; this.syncAt = 0; } this.syncUser = S.me;
+      const since = this.sync && Date.now() - (this.syncAt || 0) < 3 * 3600e3 ? new Date(Date.parse(this.sync) - 120e3).toISOString() : '';
       const PG = 1000, colRows = async c => { let out = [], last = '';
-        for (;;){ let q = sb.from('docs').select('col,id,data').eq('col', c).order('id').limit(PG); if (last) q = q.gt('id', last);
+        for (;;){ let q = sb.from('docs').select('col,id,data,updated_at').eq('col', c).order('id').limit(PG); if (last) q = q.gt('id', last); if (since) q = q.gt('updated_at', since);
           const r = await q; if (r.error) throw r.error; const d = r.data || []; out = out.concat(d); if (d.length < PG) break; last = d[d.length - 1].id; }
         return out; };
       const Q = [...COLS_DB], parts = []; let rows = [];
       const worker = async () => { while (Q.length){ const c = Q.shift(); parts.push(await colRows(c)); } };
       await Promise.all(Array.from({length:6}, worker));
       parts.forEach(p => { rows = rows.concat(p); });
-      applyRows(rows);
+      let mx = since ? this.sync : ''; rows.forEach(r => { if (r.updated_at && r.updated_at > mx) mx = r.updated_at; });
+      if (since){ if (rows.length){ DV++; rows.forEach(r => { if (r.col === 'users'){ ALLU.set(r.id, {...r.data, id:r.id}); if (hasOut(r.data)) D.users.set(r.id, {...r.data, id:r.id}); else D.users.delete(r.id); } else if (D[r.col]) D[r.col].set(r.id, {...r.data, id:r.id}); }); } }
+      else applyRows(rows);
+      this.sync = mx || this.sync; if (!since) this.syncAt = Date.now();
       if (D.users.get(S.me)?.role === 'Admin') await this.loadSecrets();
-      schedule(); IDB.put('docs:' + S.me, {at:Date.now(), rows});
+      schedule();
+      if (!since || rows.length){ const all = []; COLS_DB.forEach(c => { if (c === 'users') ALLU.forEach((v, id) => { const {id:_, ...d} = v; all.push({col:c, id, data:d}); }); else (D[c] || new Map()).forEach((v, id) => { const {id:_, ...d} = v; all.push({col:c, id, data:d}); }); });
+        IDB.put('docs:' + S.me, {at:this.syncAt || Date.now(), rows:all, sync:this.sync}); }
     };
     await loadAll();
     const u = D.users.get(S.me);
@@ -517,7 +527,7 @@ const Store = {
     S.me = null;
     try { const {data:{session}} = await this.sb.auth.getSession(); if (session){ S.me = session.user.id;
         // show the last saved copy at once (this computer, this user), then bring it up to date
-        const c = await IDB.get('docs:' + S.me); if (c && c.rows && Date.now() - c.at < 7 * 864e5 && !loaded.users){ applyRows(c.rows); const u0 = D.users.get(S.me); if (u0 && u0.active !== false){ render(); } }
+        const c = await IDB.get('docs:' + S.me); if (c && c.rows && Date.now() - c.at < 7 * 864e5 && !loaded.users){ applyRows(c.rows); if (c.sync){ this.sync = c.sync; this.syncAt = c.at; this.syncUser = S.me; } const u0 = D.users.get(S.me); if (u0 && u0.active !== false){ render(); } }
         await this.startSB(); if (!D.users.get(S.me) || D.users.get(S.me).active === false){ await this.sb.auth.signOut(); S.me = null; } } else { COLS_DB.forEach(c => loaded[c] = true); IDB.clear(); } }
     catch(e){ if (!loaded.users) loadFailed = true; else toast('Could not refresh the data. Showing the last saved copy.'); }
     loaded.users = loaded.users || !loadFailed; render();
