@@ -575,6 +575,32 @@ function parseExpText(t){var o={},m={date:'ed',enq:'en','enq num':'en','enquiry 
  if(o.am){var n=parseFloat(o.am.replace(/[^\d.]/g,''));if(n>0)o.am=String(n);else delete o.am}
  if(o.pr){var p=['High','Medium','Low'].filter(function(x){return x.toLowerCase()===o.pr.toLowerCase()})[0];if(p)o.pr=p;else delete o.pr}
  return o}
+/* PO number in the request tables opens that PO in a new tab (Santhosh 09-12-2026): the Tally PO PDF attached at "PO Raised"
+   when there is one, else a printable copy made from the Purchase Order List (Print → Save as PDF). */
+function poLinkify(){try{var v=document.getElementById('view');if(!v)return;[].slice.call(v.querySelectorAll('table')).forEach(function(t){var hs=[].slice.call(t.querySelectorAll('thead th'));var ix=hs.findIndex(function(h){return /^\s*PO Number\s*$/i.test(h.textContent)});if(ix<0)return;
+ [].slice.call(t.querySelectorAll('tbody tr')).forEach(function(tr){var c=tr.children[ix];if(!c||c.querySelector('input,select,a,button'))return;var tx=c.textContent.replace(/\s+/g,'');if(!/^PO\/\d+\/\d{2}-\d{2}$/i.test(tx))return;c.innerHTML='<a href="#" class="polink" data-popdf="'+esc(tx)+'" title="Open this PO in a new tab" style="color:#3b4fd8;text-decoration:underline">'+esc(c.textContent.trim())+'</a>'})})}catch(e){}}
+(function(){var r0=render;render=function(k){var x=r0.apply(this,arguments);poLinkify();return x};})();
+document.addEventListener('click',async function(e){var a=e.target.closest('[data-popdf]');if(!a)return;e.preventDefault();var no=a.dataset.popdf;
+ var w=window.open('','_blank');if(!w){showErr('Pop-up blocked','Allow pop-ups for expertone.org to open the PO in a new tab.');return}
+ w.document.write('<title>'+esc(no)+'</title><p style="font-family:Verdana,Arial;padding:30px">Opening '+esc(no)+'…</p>');
+ try{var q=await SB.from('docs').select('id,data').eq('col','mat_po').eq('data->>no',no).limit(1);var d=q.data&&q.data[0]?q.data[0].data:null;
+  if(!d){var q2=await SB.from('docs').select('id,data').eq('col','mat_po').ilike('data->>no',no).limit(1);d=q2.data&&q2.data[0]?q2.data[0].data:null}
+  if(!d){w.document.body.innerHTML='<p style="font-family:Verdana,Arial;padding:30px">'+esc(no)+' is not in the Purchase Order List (or you cannot see it).</p>';return}
+  if(d.porId){var L=await SB.storage.from('pr-files').list('por/'+d.porId,{limit:100});var f=(L.data||[]).filter(function(x){return /^tally_/.test(x.name)}).sort(function(a,b){return b.name.localeCompare(a.name)})[0];
+   if(f){var u=await SB.storage.from('pr-files').createSignedUrl('por/'+d.porId+'/'+f.name,600);if(u.data&&u.data.signedUrl){w.location.href=u.data.signedUrl;return}}}
+  w.document.open();w.document.write(poCopyHtml(d));w.document.close();
+ }catch(x){try{w.document.body.innerHTML='<p style="font-family:Verdana,Arial;padding:30px">Could not open '+esc(no)+': '+esc(x.message||String(x))+'</p>'}catch(z){}}});
+function poCopyHtml(d){var CO={B:['Branditude Corporate Pvt Ltd','33AAHCB4086D1ZX'],E:['Expert Corporate Solutions','33AAEFE2799Q1ZS']}[d.co||'B']||['',''];
+ var L=d.lines||[],tx=0,gs=0,rows=L.map(function(l,i){var v=+l.value||((+l.qty||0)*(+l.rate||0));tx+=v;gs+=v*(+l.gst||0)/100;return '<tr><td>'+(i+1)+'</td><td>'+esc(l.name||'')+'</td><td>'+esc(l.hsn||'')+'</td><td class="r">'+esc(l.qty)+' '+esc(l.unit||'')+'</td><td class="r">'+n2(+l.rate||0)+'</td><td class="r">'+esc(l.gst||0)+'%</td><td class="r">'+n2(v)+'</td></tr>'}).join('');
+ var oth=+d.other||0,tot=tx+gs+oth,fd=function(s){if(!s)return '';var p=String(s).split('-');return p.length===3?p[2]+'-'+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+p[1]-1]+'-'+p[0]:s};
+ var sa=d.supAddr||{};
+ return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>'+esc(d.no)+' – '+esc(d.supName||'')+'</title><style>body{font-family:Verdana,Arial,sans-serif;font-size:12px;color:#000;margin:24px}h1{font-size:18px;text-align:center;margin:0 0 4px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #888;padding:5px 7px;vertical-align:top}th{background:#f0f0f0}.r{text-align:right}.hd td{border:none;padding:2px 0}.bar{margin:0 0 14px}@media print{.bar{display:none}body{margin:10mm}}</style></head><body>'+
+  '<div class="bar"><button onclick="print()" style="font:14px Verdana;padding:8px 16px">Print / Save as PDF</button> <span style="color:#666">Copy made from the ExpertOne Purchase Order List (the Tally PO PDF is not attached to this PO).</span></div>'+
+  '<h1>PURCHASE ORDER</h1><p style="text-align:center;margin:0 0 14px"><b>'+esc(CO[0])+'</b> · GSTIN '+esc(CO[1])+'</p>'+
+  '<table class="hd" style="margin-bottom:12px"><tr><td style="width:60%"><b>Supplier:</b> '+esc(d.supName||'')+'<br>'+[sa.addr1,sa.addr2,sa.addr3].filter(Boolean).map(esc).join('<br>')+(d.supGst?'<br>GSTIN: '+esc(d.supGst):'')+'</td><td><b>PO No:</b> '+esc(d.no||'')+'<br><b>Date:</b> '+esc(fd(d.date))+(d.enq?'<br><b>ENQ:</b> '+esc(d.enq):'')+'</td></tr></table>'+
+  '<table><tr><th>Sl</th><th>Description</th><th>HSN</th><th>Qty</th><th>Rate</th><th>GST</th><th>Amount</th></tr>'+rows+
+  '<tr><td colspan="6" class="r">Taxable value</td><td class="r">'+n2(tx)+'</td></tr><tr><td colspan="6" class="r">GST</td><td class="r">'+n2(gs)+'</td></tr>'+(oth?'<tr><td colspan="6" class="r">'+esc(d.otherLabel||'Other charges')+'</td><td class="r">'+n2(oth)+'</td></tr>':'')+
+  '<tr><td colspan="6" class="r"><b>Total</b></td><td class="r"><b>₹'+n2(Math.round(tot))+'</b></td></tr></table>'+(d.remarks?'<p><b>Remarks:</b> '+esc(d.remarks)+'</p>':'')+'</body></html>'}
 /* Expense Request by voice (Santhosh 09-12-2026): record, the AI (read-invoice, action voice_exp) fills the new row; the user checks it and presses Add */
 document.addEventListener('click',async function(e){var b=e.target.closest('[data-evoice]');if(!b)return;
  if(!navigator.mediaDevices||!window.MediaRecorder){showErr('Voice not supported','This browser cannot record. Use Chrome, or type the request.');return}
