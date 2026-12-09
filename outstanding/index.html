@@ -6756,7 +6756,7 @@ function pdRows(){
   PD_MEMO = {sig, rows}; return rows;
 }
 const pdCells = r => [r.L.name, r.ex || '—', fmtD(r.date), r.no + ' ' + r.ref, inr(r.amt) + ' ' + r.amt, String(r.days)];
-const pdExecs = () => [...D.users.values()].filter(u => u.active !== false && /purchase|excoso/i.test(u.prDept || '')).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+const pdExecs = () => [...D.users.values()].filter(u => u.active !== false && /purchase|excoso|branding/i.test(u.prDept || '')).sort((a, b) => String(a.name).localeCompare(String(b.name)));
 // once someone is set for the supplier it is shown locked; only empty ones can be picked (Santhosh 09-12-2026)
 function pdExecSel(r){ if (r.ex) return `<span title="Set in the Supplier List">${esc(r.ex)}</span>`; const cur = '';
   return `<select class="mdi" data-pdex="${esc(r.L.id)}" aria-label="Who deals with ${esc(r.L.name)}" style="min-width:130px"><option value="">${r.ex && !cur ? esc(r.ex) : '— Pick —'}</option>${pdExecs().map(u => `<option value="${esc(u.id)}" ${u.id === cur ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>`; }
