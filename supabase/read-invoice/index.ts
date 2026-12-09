@@ -231,6 +231,35 @@ Deno.serve(async (req) => {
       }
       return json({ error: 'Could not suggest groups.' }, 502);
     }
+    // Expense Request by voice (Santhosh 09-12-2026): the user speaks the request (Tamil, English or both); the reply fills the form.
+    if (body.action === 'voice_exp') {
+      const amime = String(body.mime || '').split(';')[0], adata = String(body.data || '');
+      if (!/^audio\/(webm|ogg|mp4|mpeg|mp3|wav|x-wav|aac|x-m4a|m4a)$/.test(amime)) return json({ error: 'Send a voice recording.' }, 400);
+      if (!adata || adata.length > 14_000_000) return json({ error: 'The recording is too long.' }, 400);
+      const today = /^\d{4}-\d\d-\d\d$/.test(String(body.today || '')) ? String(body.today) : new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+      const debits = (Array.isArray(body.debits) ? body.debits : []).map((x: unknown) => String(x).slice(0, 60)).slice(0, 30);
+      const prompt = `This recording is an employee of an Indian company speaking an EXPENSE REQUEST (money to be paid for an expense). They may speak Tamil, English or a mix (Tanglish).
+Today is ${today}. Fill the request form:
+- transcript: what was said, written as heard (Tamil words in Tamil script are fine).
+- ed: the request date as YYYY-MM-DD. "today"/"இன்னைக்கு" = today, "yesterday"/"நேத்து" = the day before; if no date is said, use today.
+- en: the enquiry number if said (digits, with a letter suffix if said, e.g. 8115 or 8115-A; "ENQ" or "என்க்வயரி" before it). Else "".
+- db: "Debit To" – pick exactly one of ${JSON.stringify(debits)} that matches what the expense is for (e.g. courier/porter/delivery → Delivery Charges, food/tea/snacks for staff → Staff Welfare, printing/xerox/stationery → Printing and Stationeries, loading/unloading → Loading and Unloading Charges, labour/daily wages → Wages). If none fits, "Others".
+- pt: "Paid To" – the person or company the money goes to, as spoken. Else "".
+- pu: "Purpose" – a short English phrase of what the expense is for.
+- am: the amount in rupees as a plain number (convert Tamil or English number words, e.g. "ஆயிரத்து ஐநூறு" = 1500, "two and a half thousand" = 2500). 0 if not said.
+- pr: priority "High" if they say urgent/அவசரம்/immediately, "Low" if they say no hurry, else "Medium".
+- rm: any other useful detail in short English (e.g. bill number, place, vehicle). Else "".
+Never invent values that were not said, except the date (today) and priority (Medium). Return only JSON.`;
+      const sch = { type: 'OBJECT', properties: { transcript: { type: 'STRING' }, ed: { type: 'STRING' }, en: { type: 'STRING' }, db: { type: 'STRING' }, pt: { type: 'STRING' }, pu: { type: 'STRING' }, am: { type: 'NUMBER' }, pr: { type: 'STRING', enum: ['High', 'Medium', 'Low'] }, rm: { type: 'STRING' } },
+        required: ['transcript', 'ed', 'en', 'db', 'pt', 'pu', 'am', 'pr', 'rm'] };
+      let lastV: Error | null = null; const tv = Date.now();
+      for (const m of MODELS) {
+        const left = 38_000 - (Date.now() - tv); if (left < 4_000) break;
+        try { return json({ ok: true, model: m, result: await ask(m, amime, adata, Math.min(left, 20_000), prompt, sch) }); }
+        catch (e) { lastV = e as Error; console.log('gemini voice', m, lastV.message); }
+      }
+      return json({ error: lastV?.message || 'Could not understand the recording.' }, 502);
+    }
     const mime = String(body.mime || '');
     const data = String(body.data || '');
     if (!/^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/.test(mime)) return json({ error: 'Send a photo or a PDF.' }, 400);
