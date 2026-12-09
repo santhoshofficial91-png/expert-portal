@@ -6720,6 +6720,7 @@ const PBACT = {
    When Tally books the bill against the advance, the debit goes away and the row leaves by itself. */
 const pdExec = L => { const s = supExecName(L.name, L.gstin); if (s) return s; const m = String(L.group || '').match(/^\s*([A-Za-z][A-Za-z .]*?)\s*-\s*Purc?h?a?s/i); return m ? m[1].trim() : ''; };
 const pdSame = (a, b) => { const x = normName(a), y = normName(b); return !!x && !!y && (x === y || x.split(' ')[0] === y.split(' ')[0]); };
+const pdPoNo = s => { const m = String(s || '').toUpperCase().match(/PO\s*\/\s*(\d+)\s*\/\s*(\d{2,4})\s*-\s*(\d{2,4})/); return m ? `PO/${+m[1]}/${m[2].slice(-2)}-${m[3].slice(-2)}` : ''; };
 const pdAll = () => isTop() || S.me === HARI_ID || S.me === FIN_ID;
 function pdMine(ex){
   if (isTop() || S.me === HARI_ID || S.me === FIN_ID) return true; const u = me() || {}; if (!ex) return false;
@@ -6728,22 +6729,29 @@ function pdMine(ex){
 let PD_MEMO = null;
 function pdRows(){
   loadSupl();
-  const sig = DV + '|' + D.ledgers.size + '|' + D.pbill.size + '|' + (SUPL ? SUPL.length : -1);
+  const sig = DV + '|' + D.ledgers.size + '|' + D.mat_po.size + '|' + D.pbill.size + '|' + (SUPL ? SUPL.length : -1);
   if (PD_MEMO && PD_MEMO.sig === sig) return PD_MEMO.rows;
   const up = new Set([...D.pbill.values()].filter(b => b.pend && b.pend.key).map(b => b.pend.key)), rows = [];
+  // POs by number, to see whether the open payments on a PO add up to its value (Santhosh 09-12-2026)
+  const poBy = new Map(); [...D.mat_po.values()].forEach(p => { const k = pdPoNo(p.no); if (k) poBy.set((p.co || 'B') + '|' + k, p); });
   [...D.ledgers.values()].filter(L => L.kind === 'sup').forEach(L => {
     let P; try { P = ledPending(L); } catch(e){ return; }
     // only what a Payment voucher put on the debit side (not journals, not the opening balance) – Santhosh 08-12-2026
     const dr = P.filter(x => x.bal > 0.5 && (x.src || []).length && x.src.every(s => s === 'pay')); if (!dr.length) return;
     const ex = pdExec(L); if (!pdMine(ex)) return;
+    // open payments of this supplier per PO number (taken from the payment's bill ref)
+    const onPo = {}; dr.forEach(x => { const k = pdPoNo(x.ref); if (k) onPo[k] = r2((onPo[k] || 0) + x.bal); });
+    const full = k => { const po = k && poBy.get((L.co || 'B') + '|' + k); return !!po && onPo[k] >= poGross(po) - 10; };
     // one line per payment: what is still pending on a bill ref is put on its latest payments first (older ones were adjusted first)
     dr.forEach(x => { let left = x.bal; const parts = [...(x.parts || [])].sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.no).localeCompare(String(a.no), undefined, {numeric:true}));
       (parts.length ? parts : [{date:x.date, amt:x.bal, no:''}]).forEach(p => { if (left <= 0.5) return; const amt = r2(Math.min(left, p.amt)); left = r2(left - amt);
         const key = L.id + '|' + (x.ref || '') + '|' + (p.no || '') + '|' + (p.date || ''); if (up.has(key)) return;
         const days = p.date ? Math.max(0, Math.round((new Date(TODAY) - new Date(p.date)) / 864e5)) : 0;
         // for everyone (Santhosh 09-12-2026): payments under ₹10,000 at once; ₹10,000 and above only after 30 days from the payment
-        if (!(amt < 10000 || days > 30)) return;
-        rows.push({key, L, ex, co:L.co, ref:x.ref || '', no:p.no || '', date:p.date || '', amt, days}); }); }); });
+        // fully paid PO (the open payments on it add up to the PO value): shown at once
+        const poFull = full(pdPoNo(x.ref));
+        if (!(amt < 10000 || days > 30 || poFull)) return;
+        rows.push({key, L, ex, co:L.co, ref:x.ref || '', no:p.no || '', date:p.date || '', amt, days, poFull}); }); }); });
   rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
   PD_MEMO = {sig, rows}; return rows;
 }
@@ -6765,10 +6773,10 @@ document.addEventListener('change', async ev => { const t = ev.target; if (!t.da
   } catch(e){ t.disabled = false; toast('Not saved: ' + (e.message || e)); } });
 function viewPbPend(){
   const co = F.pdCo || (F.pdCo = 'B'), every = pdRows(), all = every.filter(r => r.co === co), L = all.filter(r => cfOk('pbp', pdCells(r))), P = pg(L, 'pbp', 15), tot = L.reduce((a, r) => a + r.amt, 0);
-  const body = P.items.map(r => `<tr><td class="wrap"><b>${esc(r.L.name)}</b>${r.L.gstin ? `<div class="mut mono" style="font-size:12px">${esc(r.L.gstin)}</div>` : ''}</td><td>${pdAll() ? pdExecSel(r) : esc(r.ex || '—')}</td><td class="nowrap">${r.date ? fmtD(r.date) : '—'}</td><td class="wrap" style="font-size:12px">${r.no ? `<b>${esc(r.no)}</b> · ` : ''}${esc(r.ref)}</td><td class="r num"><b>${inr(r.amt)}</b></td><td class="r num">${r.date ? r.days : '—'}</td>
+  const body = P.items.map(r => `<tr><td class="wrap"><b>${esc(r.L.name)}</b>${r.L.gstin ? `<div class="mut mono" style="font-size:12px">${esc(r.L.gstin)}</div>` : ''}</td><td>${pdAll() ? pdExecSel(r) : esc(r.ex || '—')}</td><td class="nowrap">${r.date ? fmtD(r.date) : '—'}</td><td class="wrap" style="font-size:12px">${r.no ? `<b>${esc(r.no)}</b> · ` : ''}${esc(r.ref)}${r.poFull ? ' <span class="pill" title="The open payments on this PO add up to the PO value">PO fully paid</span>' : ''}</td><td class="r num"><b>${inr(r.amt)}</b></td><td class="r num">${r.date ? r.days : '—'}</td>
     <td><label class="btn sm pri" style="cursor:pointer;white-space:nowrap">📤 Upload bill<input type="file" class="pdfile" data-key="${esc(r.key)}" accept="application/pdf,.pdf,image/*" hidden></label></td></tr>`).join('');
   return `<div class="head"><div><h1>Pending Supplier Bills</h1><p class="sub">Payments to suppliers whose bill is not booked yet (the debit balance a Payment voucher left in their ledger). Upload the supplier's bill against the row; it moves to <b>Upload Purchase Bill</b> (Pending for Booking) and then to Invoice Booked.</p>
-  <div class="mut" style="font-size:13px;margin:6px 0 0"><b>Rules for this list</b><ul style="margin:4px 0 0;padding-left:18px"><li>Payment below ₹10,000: shown from the day of payment.</li><li>Payment of ₹10,000 or more: shown only after 30 days from the payment date.</li><li>${pdAll() ? 'You see the rows of all purchase executives.' : role() === 'Manager' ? 'You see the suppliers whose Purchase Executive is you or your team.' : 'You see only the suppliers whose Purchase Executive is you.'}</li><li>The row leaves the list when you upload the bill, or when Tally books the bill against the payment.</li></ul></div></div>${L.length ? '<button class="btn" data-act="pdX">Export Excel</button>' : ''}</div>
+  <div class="mut" style="font-size:13px;margin:6px 0 0"><b>Rules for this list</b><ul style="margin:4px 0 0;padding-left:18px"><li>Payment below ₹10,000: shown from the day of payment.</li><li>Payment of ₹10,000 or more: shown only after 30 days from the payment date.</li><li>Full PO value paid: when the open payments carrying the same PO number (e.g. 50% today and 50% a week later) add up to the PO value, they are shown at once, without waiting 30 days.</li><li>${pdAll() ? 'You see the rows of all purchase executives.' : role() === 'Manager' ? 'You see the suppliers whose Purchase Executive is you or your team.' : 'You see only the suppliers whose Purchase Executive is you.'}</li><li>The row leaves the list when you upload the bill, or when Tally books the bill against the payment.</li></ul></div></div>${L.length ? '<button class="btn" data-act="pdX">Export Excel</button>' : ''}</div>
   <div role="tablist" style="display:flex;gap:8px;margin:0 0 10px">${['B', 'E'].map(c => `<button class="btn ${c === co ? 'pri' : ''}" role="tab" aria-selected="${c === co}" data-act="pdCo" data-co="${c}">${PB_CO[c]} (${every.filter(r => r.co === c).length})</button>`).join('')}</div>
   <div class="tw"><table><thead><tr><th>Supplier</th><th>Purchase Executive</th><th>Paid on</th><th>Payment no / ref</th><th class="r">Amount paid, bill pending</th><th class="r">Days</th><th></th></tr>${cfRow('pbp', 6, 0)}</thead>
   <tbody>${body || `<tr><td colspan="7" class="empty">${all.length ? 'No row matches the filters.' : 'No pending supplier bills. 🎉'}</td></tr>`}</tbody>${L.length ? `<tfoot><tr><td colspan="4" class="r">Total (${L.length})</td><td class="r num"><b>${inr(tot)}</b></td><td colspan="2"></td></tr></tfoot>` : ''}</table></div>${P.html}`;
