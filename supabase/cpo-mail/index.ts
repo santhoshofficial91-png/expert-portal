@@ -41,7 +41,7 @@ async function run(dry: boolean, day?: string, preview = false, ids: string[] | 
   const mgrs = U.filter((u) => u.role === 'Manager' && CC_MGR.test(String(u.name || '').trim()) && okMail(u.email));
   const to = [...TO_FIXED];
   const team = mgrs.map((u) => String(u.email).trim());
-  const skip = new Set([...to, FROM].map((x) => x.toLowerCase()));
+  const skip = new Set(to.map((x) => x.toLowerCase()));   // accounts@ (the sender) stays in CC too (Santhosh 10-12-2026)
   const cc = [...new Map([...team, ...CC_FIXED].filter((x) => !skip.has(x.toLowerCase())).map((x) => [x.toLowerCase(), x])).values()];
   // SO numbers from the Sales Orders imported from Tally (Reference No. = customer PO no)
   const SO = (await all('mat_so')).map((r) => r.data).map((so) => [cpoKey((so.xi && so.xi.refNo) || so.ref || so.refNo || ''), so]).filter((x) => x[0]);
