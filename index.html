@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261210090331';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261210090925';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -503,7 +503,7 @@ function buildNav(){
   const inv = [get('inv_item'), get('inv_stock'), get('cls_stock'), vch('mat_ps', 'ps_new'), vch('mat_sj', 'sj_new'), ...['inv_brand', 'inv_cat', 'inv_sub', 'inv_unit', 'inv_gst'].map(get)].filter(Boolean);
   if (inv.length) h += groupHTML('inventory', 'Inventory', sub(inv), anyOn(inv));
   // 6b Coimbatore branch (10-12-2026): its own stock, DC / RDC / RN / physical stock and customers, separate from everything else
-  const cbe = [get('cb_inv_item'), get('cb_inv_stock'), get('cb_cls_stock'), vch('cb_mat_rdc', 'cb_rdc_new'), vch('cb_mat_dc', 'cb_dc_new'), vch('cb_mat_rn', 'cb_rn_new'), vch('cb_mat_ps', 'cb_ps_new'), get('cb_cust_list')].filter(Boolean);
+  const cbe = [get('cb_inv_item'), get('cb_inv_stock'), get('cb_cls_stock'), vch('cb_mat_rdc', 'cb_rdc_new'), vch('cb_mat_rn', 'cb_rn_new'), vch('cb_mat_ps', 'cb_ps_new'), get('cb_cust_list')].filter(Boolean);
   if (cbe.length) h += groupHTML('cbe', 'Coimbatore', sub(cbe), anyOn(cbe) || (current === 'outstanding' && /^cb_/.test(view)));
   // 7 Accounts: customer outstanding, collection, billing, receipt, payment, journal, ledgers
   const acc = [get('ledgers'), get('outstanding'), get('cus_out'), get('collection'), vch('mat_rcpt', 'rcpt_new'), vch('mat_pay', 'pay_new'), vch('mat_jv', 'jv_new')].filter(Boolean);

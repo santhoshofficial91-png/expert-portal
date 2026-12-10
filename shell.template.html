@@ -503,7 +503,7 @@ function buildNav(){
   const inv = [get('inv_item'), get('inv_stock'), get('cls_stock'), vch('mat_ps', 'ps_new'), vch('mat_sj', 'sj_new'), ...['inv_brand', 'inv_cat', 'inv_sub', 'inv_unit', 'inv_gst'].map(get)].filter(Boolean);
   if (inv.length) h += groupHTML('inventory', 'Inventory', sub(inv), anyOn(inv));
   // 6b Coimbatore branch (10-12-2026): its own stock, DC / RDC / RN / physical stock and customers, separate from everything else
-  const cbe = [get('cb_inv_item'), get('cb_inv_stock'), get('cb_cls_stock'), vch('cb_mat_rdc', 'cb_rdc_new'), vch('cb_mat_dc', 'cb_dc_new'), vch('cb_mat_rn', 'cb_rn_new'), vch('cb_mat_ps', 'cb_ps_new'), get('cb_cust_list')].filter(Boolean);
+  const cbe = [get('cb_inv_item'), get('cb_inv_stock'), get('cb_cls_stock'), vch('cb_mat_rdc', 'cb_rdc_new'), vch('cb_mat_rn', 'cb_rn_new'), vch('cb_mat_ps', 'cb_ps_new'), get('cb_cust_list')].filter(Boolean);
   if (cbe.length) h += groupHTML('cbe', 'Coimbatore', sub(cbe), anyOn(cbe) || (current === 'outstanding' && /^cb_/.test(view)));
   // 7 Accounts: customer outstanding, collection, billing, receipt, payment, journal, ledgers
   const acc = [get('ledgers'), get('outstanding'), get('cus_out'), get('collection'), vch('mat_rcpt', 'rcpt_new'), vch('mat_pay', 'pay_new'), vch('mat_jv', 'jv_new')].filter(Boolean);

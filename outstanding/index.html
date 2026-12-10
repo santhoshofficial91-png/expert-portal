@@ -461,7 +461,9 @@ const D = {}; COLS_DB.forEach(c => D[c] = new Map());
    (cbe_items, cbe_dc, cbe_rn, cbe_ps, cbe_cust) in place of the main ones; GRN and Stock Journal are empty there. Customers: the main
    list's Coimbatore-area customers plus the branch's own (cbe_cust). Database: only these users can read / write cbe_* (RLS). */
 let BRM = false, BRCN = 0;
-const CBE_MGR = '8b9c8c31-564b-4fe4-b04a-b68974262e6a', CBE_AREA = 'Coimbatore';
+const CBE_MGR = '8b9c8c31-564b-4fe4-b04a-b68974262e6a', CBE_AREA = 'Coimbatore', CBE_EXEC = 'af11e021-18d4-4396-bca6-a369d8b3a5d9';   // Shankar (manager), Sathish (executive)
+// Coimbatore branch: executive = the person entering it when they report to Shankar, else Sathish; manager = Shankar (Santhosh 10-12-2026)
+const cbeExec = () => { const u = D.users.get(S.me); return u && u.role === 'Executive' && u.managerId === CBE_MGR ? u.id : CBE_EXEC; };
 const BRK = {inv_items:'cbe_items', mat_dc:'cbe_dc', mat_rn:'cbe_rn', mat_ps:'cbe_ps'}, BRX = {mat_in:new Map(), mat_sj:new Map()}, RD = {};
 [...Object.keys(BRK), ...Object.keys(BRX)].forEach(k => { RD[k] = D[k]; Object.defineProperty(D, k, {configurable:true, enumerable:true, get(){ return BRM ? (BRK[k] ? D[BRK[k]] : BRX[k]) : RD[k]; }, set(v){ RD[k] = v; }}); });
 RD.cust_addr = D.cust_addr; let BRC = null, BRCV = '';
@@ -2324,7 +2326,7 @@ function dcFormHTML(){
 function viewMatOut(m, mode){
   const col = MATCOL[m];
   if (mode === 'dc' || mode === 'rdc'){
-    if (!F.dc || (!F.dc.id && dcKind(F.dc) !== mode)) F.dc = {kind:mode, no:vno('mat_dc', mode === 'dc' ? 'DC' : 'RDC'), date:TODAY, comp:'Expert', party:'', exec:'', mgr:'', remarks:'', lines:[]};
+    if (!F.dc || (!F.dc.id && dcKind(F.dc) !== mode)) F.dc = {kind:mode, no:vno('mat_dc', mode === 'dc' ? 'DC' : 'RDC'), date:TODAY, comp:'Expert', party:'', exec:BRM ? cbeExec() : '', mgr:BRM ? CBE_MGR : '', remarks:'', lines:[]};
     const k = dcKind(F.dc);
     return `<div class="head"><div><h1>${F.dc.id ? 'Edit ' : 'Create '}${k === 'dc' ? 'DC' : 'Returnable DC'}</h1><p class="sub">${k === 'dc' ? 'Stock going out (not samples)' : 'Samples an executive takes to a customer and brings back'}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${F.dc.id ? '' : matXmlBtn(k)}<button class="btn" data-act="go" data-k="${k === 'dc' ? 'mat_dc' : 'mat_rdc'}">${k === 'dc' ? 'Delivery Challan Register' : 'Returnable DC Register'}</button></div></div>${k === 'dc' ? saleBox(F.dc) : ''}${dcFormHTML()}`;
   }
@@ -2802,7 +2804,6 @@ function viewCustList(){
     return `<div class="card" id="clform" style="margin-bottom:12px"><h2 style="margin:0 0 8px">${F.cled === '__new' ? 'Create Customer' : esc(ed.party)}</h2><div class="igrid">${F.cled === '__new' ? inp('party', 'Customer name *') : ''}${inp('addr1', 'Address line 1')}${inp('addr2', 'Address line 2')}${inp('addr3', 'Address line 3')}${inp('gstin', 'GSTIN')}${inp('email', 'Email')}${inp('mobile', 'Mobile')}
       <label class="f">Area<select class="clf" data-k="area" id="cl_area"><option value="">From Billing / Outstanding${ed.area && !c.area ? ' (' + esc(ed.area) + ')' : ''}</option>${[...new Set([...allSubs(), ...execs().flatMap(u => u.subs || [])].filter(Boolean))].sort((a, b) => a.localeCompare(b)).map(a => `<option ${c.area === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label>
       <label class="f">Executive<select class="clf" data-k="exec" id="cl_exec"><option value="">From the area${ed.area ? ' (' + esc(ed.area) + ')' : ''}</option>${execs().sort((a, b) => a.name.localeCompare(b.name)).map(u => `<option value="${esc(u.id)}" ${c.exec === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></label>
-      <label class="f">Purchase executive<select class="clf" data-k="pexLabel" id="cl_pex"><option value="">From the purchase (PO / bill)</option>${(() => { const L = pdExecs().map(u => u.name); if (c.pexLabel && !L.includes(c.pexLabel)) L.unshift(c.pexLabel); return L.map(n => `<option ${c.pexLabel === n ? 'selected' : ''}>${esc(n)}</option>`).join(''); })()}</select></label>
       <label class="f">Manager<select class="clf" data-k="mgr" id="cl_mgr"><option value="">The executive's manager</option>${managers().map(u => `<option value="${esc(u.id)}" ${c.mgr === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></label></div>
       <div class="acts" style="justify-content:flex-start"><button class="btn pri" data-act="clSave">Save</button><button class="btn" data-act="clCancel">Cancel</button></div></div>`; })();
   const body = P.items.map(r => `<tr><td class="wrap"><b>${esc(r.party)}</b></td><td class="wrap">${esc(r.addr)}</td><td class="mono">${esc(r.gstin)}</td><td class="wrap">${esc(r.email)}</td><td>${esc(r.mobile)}</td><td>${r.area ? esc(r.area) : '<span class="mut">—</span>'}</td><td>${esc(exName(r.exec) || r.label || '')}</td><td>${esc(exName(r.mgr))}</td><td><button class="btn sm" data-act="clEdit" data-p="${esc(r.party)}">Edit</button></td></tr>`).join('');
@@ -3142,7 +3143,7 @@ function matInput(t){
     if (m === 'mi' && k === 'supGst'){ d.supGst = v.toUpperCase().replace(/\s/g, ''); const s = (SUPL || []).find(x => x.gstin === d.supGst); if (s && !d.supName){ d.supName = s.name; const n = document.getElementById('mi_supName'); if (n) n.value = s.name; } }
     if (m === 'mi' && k === 'supName'){ const s = (SUPL || []).find(x => x.name.toLowerCase() === v.trim().toLowerCase()); if (s && s.gstin && !d.supGst){ d.supGst = s.gstin; const g = document.getElementById('mi_supGst'); if (g) g.value = s.gstin; } }
     if (m === 'dc' && k === 'party'){ clearTimeout(matInput.t); matInput.t = setTimeout(() => { const tm = partyTeam(d.party);
-        if (tm.exec) d.exec = tm.exec; if (tm.mgr) d.mgr = tm.mgr;
+        if (BRM){ d.exec = d.exec || cbeExec(); d.mgr = CBE_MGR; } else { if (tm.exec) d.exec = tm.exec; if (tm.mgr) d.mgr = tm.mgr; }
         const ca = custAddr(d.party); if (ca && normName(d.addrFor) !== normName(d.party)){ ['addr1', 'addr2', 'addr3', 'gstin'].forEach(f => { d[f] = ca[f] || ''; }); d.addrFor = d.party; }
         forceRender = true; render(); const e = document.getElementById('dc_party'); if (e && document.activeElement !== e){ e.focus(); try { e.setSelectionRange(e.value.length, e.value.length); } catch(x){} } }, 500); return; }
     if (m === 'dc' && k === 'exec'){ const u = D.users.get(v); if (u && u.managerId){ d.mgr = u.managerId; const e = document.getElementById('dc_mgr'); if (e) e.value = u.managerId; } return; }
@@ -4356,14 +4357,14 @@ const MATACT = {
   rnPick:t => { const d = F.rn, x = D.mat_dc.get(t.dataset.id); if (!d || !x) return; d.dc = x.id; d.party = x.party; d.lines = dcPending(x, d.id).filter(l => l.left > 0).map(l => ({item:l.item, qty:l.left, rate:l.rate, value:r2(l.left * (+l.rate || 0))})); forceRender = true; render(); },
   go:t => { F.justSaved = ''; ACT.nav({dataset:{k:t.dataset.k}}); },
   impGo:t => impGo(t),
-  clEdit:t => { const p = t.dataset.p, r = custRows().find(x => x.party === p); if (!r) return; F.cled = p; F.clform = {addr1:r.c.addr1 || '', addr2:r.c.addr2 || '', addr3:r.c.addr3 || '', gstin:r.gstin, email:r.email, mobile:r.mobile, area:r.c.area || '', exec:r.c.exec || '', pexLabel:r.c.pexLabel || '', mgr:r.c.mgr || ''}; forceRender = true; render(); document.getElementById('clform')?.scrollIntoView({block:'start'}); },
+  clEdit:t => { const p = t.dataset.p, r = custRows().find(x => x.party === p); if (!r) return; F.cled = p; F.clform = {addr1:r.c.addr1 || '', addr2:r.c.addr2 || '', addr3:r.c.addr3 || '', gstin:r.gstin, email:r.email, mobile:r.mobile, area:r.c.area || '', exec:r.c.exec || '', mgr:r.c.mgr || ''}; forceRender = true; render(); document.getElementById('clform')?.scrollIntoView({block:'start'}); },
   clCancel:() => { F.cled = ''; forceRender = true; render(); },
-  clNew:() => { F.cled = '__new'; F.clform = {party:'', addr1:'', addr2:'', addr3:'', gstin:'', email:'', mobile:'', area:'', exec:'', pexLabel:'', mgr:''}; F.climp = false; forceRender = true; render(); },
+  clNew:() => { F.cled = '__new'; F.clform = {party:'', addr1:'', addr2:'', addr3:'', gstin:'', email:'', mobile:'', area:BRM ? CBE_AREA : '', exec:BRM ? cbeExec() : '', mgr:BRM ? CBE_MGR : ''}; F.climp = false; forceRender = true; render(); },
   clImp:() => { F.climp = !F.climp; F.cled = ''; forceRender = true; render(); },
   clSave:async t => { const f = F.clform, isNew = F.cled === '__new', p = isNew ? String(f.party || '').replace(/\s+/g, ' ').trim() : F.cled; if (!p){ toast('Type the customer name.'); return; }
     if (isNew && (D.cust_addr.get(mapKey(p)) || custRows().some(r => normName(r.party) === normName(p)))){ toast('This customer is already in the list. Use Edit.'); return; }
     t.disabled = true; const k = mapKey(p), o = D.cust_addr.get(k) || {};
-    try { await Store.set('cust_addr', k, {...o, id:k, party:o.party || p, addr1:f.addr1.trim(), addr2:f.addr2.trim(), addr3:f.addr3.trim(), gstin:f.gstin.trim().toUpperCase(), email:f.email.trim(), mobile:f.mobile.trim(), area:f.area || '', exec:f.exec || '', pexLabel:f.pexLabel || '', mgr:f.mgr || '', by:S.me, at:nowISO()});
+    try { await Store.set('cust_addr', k, {...o, id:k, party:o.party || p, addr1:f.addr1.trim(), addr2:f.addr2.trim(), addr3:f.addr3.trim(), gstin:f.gstin.trim().toUpperCase(), email:f.email.trim(), mobile:f.mobile.trim(), area:f.area || '', exec:f.exec || '', mgr:f.mgr || '', by:S.me, at:nowISO()});
       await logAct('Sales', (isNew ? 'Customer created: ' : 'Customer details edited: ') + p); F.cled = ''; toastOk('Saved.'); } catch(e){ toast('Could not save: ' + (e.message || e)); } t.disabled = false; forceRender = true; render(); },
   csAll:t => { F.csall = !F.csall; forceRender = true; render(); },
   qrOpen:t => qrDialog(t.dataset.m, t.dataset.id),
@@ -4425,6 +4426,7 @@ const MATACT = {
       if (!d.no || !d.date || (!d.party && m !== 'ps')) return bad(m === 'ps' ? 'Fill in the number and date.' : `Fill in the ${m === 'dc' ? 'DC' : 'receipt note'} number, date and customer.`);
       if ((m === 'dc' || m === 'rn') && shipOk(d)) return bad(shipOk(d));
       if (!B && m === 'dc' && dcKind(d) === 'rdc' && !d.exec) return bad('Pick the executive who takes the samples.');
+      if (BRM && (m === 'dc' || m === 'rn') && !custRowsBr().some(r => normName(r.party) === normName(d.party))) return bad(`${d.party} is not in the Coimbatore Customer List. Create the customer first (Coimbatore → Customer List → + Create Customer), then make the ${m === 'dc' ? 'Returnable DC' : 'Receipt Note'}.`);
       { const iv = d.invNo || (d.sale && d.refNo); if (m === 'dc' && iv && [...D.mat_dc.values()].some(x => x.id !== d.id && (normName(x.invNo) === normName(iv) || (x.sale && normName(x.refNo) === normName(iv))))) return bad('A DC for sales invoice ' + iv + ' is already saved.'); }
       if ([...D[col].values()].some(x => x.id !== d.id && normName(x.no) === normName(d.no))) return bad('This number is already used.');
       if (!lines.length) return bad('Add at least one item.');
@@ -5492,7 +5494,7 @@ const NAV = [
   ['por_new','Raise PO Request',viewPorNew,()=>porCan()],['por_mine','Pending PO Request',viewPorMine,()=>!isTop() && !isPoDesk() && (role() === 'Executive' || role() === 'Manager')],['por_recv','Request Received',viewPorRecv,()=>porDesk()],
   ['dlv_my','Delivery Request',viewDlvMy,()=>dlvMenu() && !isDlvTeam() && role() === 'Executive'],['dlv_all','Delivery Request',viewDlvAll,()=>isDlvTeam() || isTop() || role() === 'Manager'],['dlv_done','Delivered',viewDlvDone,()=>dlvMenu()],['dlv_inv','Invoice Requests',viewDlvInv,()=>finDesk()],['dlv_trip','Trip sheet',viewTrip,()=>tripCan()],['dlv_trips','Trip sheets',viewTrips,()=>tripCan() || isTop()],['pb_pend','Pending Supplier Bills',viewPbPend,()=>!!me() && me().prDept !== 'Sales'],['pb_up','Upload Purchase Bill',viewPbUp,()=>!!me() && me().prDept !== 'Sales'],['pb_book','Invoice Booked',viewPbBook,()=>!!me() && me().prDept !== 'Sales'],['cpo_up','Upload Customer PO',viewCpoUp,()=>!!me() && cpoCan()],
   ['cb_inv_item','Create Stock Item',()=>brv(viewInvItems),canCbe],['cb_inv_stock','Stock List',()=>brv(viewStock),canCbe],['cb_cls_stock','Closing Stock',()=>brv(viewClosing),canCbe],
-  ['cb_dc_new','Create Delivery Challan',()=>brv(()=>viewMatOut('dc','dc')),canCbe],['cb_rdc_new','Create Returnable DC',()=>brv(()=>viewMatOut('dc','rdc')),canCbe],['cb_mat_dc','Delivery Challan Register',()=>brv(()=>viewMatOut('dc')),canCbe],['cb_mat_rdc','Returnable DC Register',()=>brv(()=>viewMatOut('dc')),canCbe],
+  ['cb_rdc_new','Create Returnable DC',()=>brv(()=>viewMatOut('dc','rdc')),canCbe],['cb_mat_rdc','Returnable DC Register',()=>brv(()=>viewMatOut('dc')),canCbe],
   ['cb_rn_new','Create Receipt Note',()=>brv(()=>viewMatOut('rn','new')),canCbe],['cb_mat_rn','Receipt Note Register',()=>brv(()=>viewMatOut('rn')),canCbe],
   ['cb_ps_new','Create Physical Stock',()=>brv(()=>viewPS('new')),canCbe],['cb_mat_ps','Physical Stock Register',()=>brv(()=>viewPS('list')),canCbe],['cb_cust_list','Customer List',()=>brv(viewCustList),canCbe],
   ['edits','Edit History',viewEdits,()=>true],
