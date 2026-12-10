@@ -1,0 +1,2 @@
+-- Customer PO duplicate guard: trigger cpo_dup_guard_trg on public.docs (col 'cpo') raises 'DUP_CPO <poNo>' for the same PO number
+-- (same customer first word / same GSTIN / PO number of 8+ characters) or the same file fingerprint (data.fh). Applied 10-12-2026.

@@ -6968,7 +6968,12 @@ const PDACT = {
    number shows against it by itself. Files: storage pr-files/cpo/<id>/… (kept); records: docs collection cpo. */
 const cpoCan = () => isTop() || role() === 'Manager' || (me() || {}).prDept === 'CRM';
 // the same customer PO cannot be uploaded twice: same PO number and the same customer (name or GSTIN); a long PO number alone is enough
-const cpoDup = (x, skip) => { const k = pbInvKey(x.poNo); if (!k) return null; return [...D.cpo.values()].find(d => d.id !== skip && pbInvKey(d.poNo) === k && (cpoSame(d.customer, x.customer) || (x.gstin && d.gstin === x.gstin) || k.length >= 8)) || null; };
+/* Duplicate check reads what is INSIDE the PO, never the file name (Santhosh 10-12-2026): refused when (1) the same PO number for the same
+   customer (name or GSTIN; a long PO number alone is enough), (2) the very same file (fingerprint), or (3) the same customer, PO date,
+   products and value even if the PO number was read or typed differently. The database refuses (1) and (2) too (DUP_CPO). */
+const cpoSig = x => [normName(x.customer).split(' ')[0] || '', x.poDate || '', Math.round(+x.basic || cpoBasicOf(x) || 0), (x.lines || []).length, (x.lines || []).map(l => +l.qty || 0).sort((a, b) => a - b).join('+')].join('|');
+const cpoDup = (x, skip) => { const k = pbInvKey(x.poNo), sg = x.poDate && (x.lines || []).length ? cpoSig(x) : '';
+  return [...D.cpo.values()].find(d => d.id !== skip && ((k && pbInvKey(d.poNo) === k && (cpoSame(d.customer, x.customer) || (x.gstin && d.gstin === x.gstin) || k.length >= 8)) || (x.fh && d.fh === x.fh) || (sg && cpoSig(d) === sg))) || null; };
 const cpoDupMsg = d => `This customer PO is already uploaded by ${uname(d.by) || 'someone'} on ${fmtD(String(d.at || '').slice(0, 10))} (${d.customer} · ${d.poNo}). The same PO cannot be uploaded twice.`;
 // "PO/CHN/GA/0098/27 dt:26.11.2026" → POCHNGA009827; text without a digit ("Mail confirmation") is not a PO number
 const cpoKey = s => { const k = String(s || '').toUpperCase().replace(/\s*\b(DT|DTD|DATED|DATE)\b[\s.:-]*\d.*$/, '').replace(/[^0-9A-Z]/g, '').replace(/^0+/, ''); return k.length >= 4 && /\d/.test(k) ? k : ''; };
@@ -7010,7 +7015,11 @@ async function cpoPick(files){ F.cpq = F.cpq || [];
   for (const f of files){
     if (!(/pdf/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type))){ toast(f.name + ': send a PDF or a photo.'); continue; }
     if (f.size > 10485760){ toast(f.name + ': the file is over 10 MB.'); continue; }
-    const c = {k:uid('q'), file:f, name:f.name, busy:true, x:{customer:'', gstin:'', poNo:'', poDate:'', enq:'', lines:[], basic:'', net:'', remarks:''}}; F.cpq.push(c); await cpoRead(c); } }
+    let fh = ''; try { fh = await fileHash(f); } catch(e){}
+    const same = fh && [...D.cpo.values()].find(d => d.fh === fh);
+    const c = {k:uid('q'), file:f, name:f.name, busy:!same, x:{customer:'', gstin:'', poNo:'', poDate:'', enq:'', lines:[], basic:'', net:'', remarks:'', fh}}; F.cpq.push(c);
+    if (same || F.cpq.some(o => o !== c && o.x && o.x.fh && o.x.fh === fh)){ c.reject = (same ? cpoDupMsg(same) : 'This file is already in the list above.') + ' Not uploaded.'; c.ok = false; forceRender = true; render(); continue; }
+    await cpoRead(c); } }
 function cpoCard(c, i){
   if (c.reject) return `<div class="card" role="alert" style="margin-bottom:10px;padding:12px;border:1px solid #f04438;background:#fef3f2"><b style="color:#b42318">❌ ${esc(c.name || 'File')}</b><p style="margin:6px 0 8px;color:#b42318;font-weight:600">${esc(c.reject)}</p><div style="display:flex;gap:8px"><button class="btn sm" data-act="cpoRead" data-i="${i}">↻ Check again</button><button class="btn sm" data-act="cpoDrop" data-i="${i}">Remove</button></div></div>`;
   const x = c.x, f = (k, lb, t, o = '') => `<label class="sf"><span>${lb}</span><input class="mdi" data-cpq="${i}" data-k="${k}" type="${t || 'text'}" value="${esc(x[k] ?? '')}" ${o}></label>`;
@@ -7034,11 +7043,11 @@ async function cpoSave(i, b){
   const id = c.edit || uid('cp'), old = c.edit ? D.cpo.get(c.edit) : null;
   try {
     if (c.file){ const nm = cpoFileName(x.customer, x.poNo, (String(c.file.name).match(/\.\w+$/) || [/pdf/i.test(c.file.type) ? '.pdf' : '.jpg'])[0].toLowerCase()); const q = await Store.sb.storage.from('pr-files').upload('cpo/' + id + '/' + nm, c.file, {contentType:c.file.type || 'application/pdf', upsert:false}); if (q.error) throw q.error; }
-    const doc = {...(old || {}), id, customer:x.customer, gstin:String(x.gstin || '').toUpperCase(), poNo:x.poNo, poDate:x.poDate, enq:String(x.enq || '').trim().toUpperCase(), lines:x.lines.map(l => ({name:String(l.name).trim(), qty:+l.qty || 0, unit:l.unit || '', rate:+l.rate || 0, amount:cpoLineAmt(l)})), basic:r2(+x.basic), net:+x.net ? r2(+x.net) : 0, remarks:String(x.remarks || '').trim(), by:old ? old.by : S.me, at:old ? old.at : nowISO()};
+    const doc = {...(old || {}), id, fh:x.fh || (old && old.fh) || '', customer:x.customer, gstin:String(x.gstin || '').toUpperCase(), poNo:x.poNo, poDate:x.poDate, enq:String(x.enq || '').trim().toUpperCase(), lines:x.lines.map(l => ({name:String(l.name).trim(), qty:+l.qty || 0, unit:l.unit || '', rate:+l.rate || 0, amount:cpoLineAmt(l)})), basic:r2(+x.basic), net:+x.net ? r2(+x.net) : 0, remarks:String(x.remarks || '').trim(), by:old ? old.by : S.me, at:old ? old.at : nowISO()};
     if (old){ doc.editedBy = S.me; doc.editedAt = nowISO(); }
     await Store.set('cpo', id, doc); await logAct('Sales', `Customer PO ${old ? 'edited' : 'uploaded'}: ${x.customer} ${x.poNo} ${inr(doc.basic)}`);
     const so = cpoSOs(doc); F.cpq.splice(i, 1); toastOk(`Saved${so.length ? ' · matched ' + so.map(s => s.no).join(', ') : ' · SO not found yet (it shows when the SO with this PO number is imported)'}.`); forceRender = true; render();
-  } catch(e){ c.saving = false; b.disabled = false; b.textContent = 'Save'; bad('Not saved: ' + (e.message || e)); }
+  } catch(e){ c.saving = false; b.disabled = false; b.textContent = 'Save'; const m = String(e.message || e); bad(/DUP_CPO/.test(m) ? 'This customer PO is already uploaded (same PO number or the same file). The same PO cannot be uploaded twice. Not uploaded.' : 'Not saved: ' + m); }
 }
 function viewCpoUp(){
   const L = cpoAll().filter(d => cfOk('cpo', cpoCells(d))), P = pg(L, 'cpo', 15), q = F.cpq || [], open = F.cpoOpen || (F.cpoOpen = new Set());
