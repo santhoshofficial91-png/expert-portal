@@ -1188,12 +1188,23 @@ function nameSim(a,b){var A=norm(a),B=norm(b);if(!A||!B)return 0;if(A.indexOf(B)
  var tw=wa.some(function(x){return wb.some(function(y){return x===y||(x.length>=4&&y.length>=4&&(x.indexOf(y)===0||y.indexOf(x)===0))})})?.8:0;
  var bg=function(x){var o={};for(var i=0;i<x.length-1;i++){var g=x.substr(i,2);o[g]=(o[g]||0)+1}return o},ga=bg(A),gb=bg(B),c=0,na=0,nb=0,g;for(g in ga){na+=ga[g];if(gb[g])c+=Math.min(ga[g],gb[g])}for(g in gb)nb+=gb[g];
  var dice=na+nb?2*c/(na+nb):0;return Math.max(tw,dice,nameScore(a,b))}
-function matchE(a){var amtOk=function(r){return Math.abs((+r[5])-a.amt)<0.01},rem=String(a.rem||''),xn=(/EX\W*0*(\d+)/i.exec(rem)||[])[1];
- var test=function(r){if(!amtOk(r))return 0;var sc=Math.max(nameSim(a.ben,r[4]),nameSim(a.ben,r[1])),idn=(/0*(\d+)$/.exec(r[0])||[])[1];
-  if(xn&&idn&&xn===idn)return 10+sc;if(r[15]&&rem&&norm(rem).indexOf(norm(r[15]))>=0&&norm(r[15]).length>=3)return 8+sc;if(sc>=.45)return 5+sc;return 0};
- var best=function(list){var b=null,bs=0;list.forEach(function(r){var s=test(r);if(s>bs){bs=s;b=r}});return b?{r:b,s:bs}:null};
- var open=best(EXP.filter(function(r){return r[9]==='Request Sent'&&r[6]!=='Paid'}));if(open)return {r:open.r,mode:'pay',name:open.s>=10?open.s-10:open.s>=8?open.s-8:open.s-5};
- var done=best(EXP.filter(function(r){return r[6]==='Paid'&&!r[19]}));if(done)return {r:done.r,mode:'attach',name:done.s>=10?done.s-10:done.s>=8?done.s-8:done.s-5};return null}
+/* Expense payment advice → request (Santhosh 10-12-2026), among the expense requests with the SAME amount:
+   1. only one → that one; 2. more than one → the Paid To name that matches best (even partly);
+   3. still more than one → the request number written in the advice remarks (EX12 / EX-12 / EX 12), then the ENQ number in the remarks.
+   Open requests (Request Sent, not Paid) first; then Paid ones without an advice (the advice is attached). */
+function matchE(a){var amtOk=function(r){return Math.abs((+r[5])-a.amt)<0.01},rem=String(a.rem||''),xs=[],re=/\bEX\s*[-\/#:.]?\s*0*(\d{1,6})\b/ig,m;while((m=re.exec(rem)))xs.push(+m[1]);
+ var nm=function(r){return Math.max(nameSim(a.ben,r[4]),nameScore(a.ben,r[4]))},idn=function(r){var x=/(\d+)\s*$/.exec(String(r[0]||''));return x?+x[1]:-1};
+ var pick=function(list){if(!list.length)return null;if(list.length===1)return {r:list[0],how:'amount'};
+  var sc=list.map(function(r){return [r,nm(r)]}).filter(function(x){return x[1]>=.45}).sort(function(x,y){return y[1]-x[1]});
+  if(sc.length&&(sc.length===1||sc[0][1]>sc[1][1]))return {r:sc[0][0],how:'name'};
+  var pool=sc.length?sc.filter(function(x){return x[1]===sc[0][1]}).map(function(x){return x[0]}):list;
+  var byId=pool.filter(function(r){return xs.indexOf(idn(r))>=0});if(byId.length===1)return {r:byId[0],how:'id'};
+  byId=list.filter(function(r){return xs.indexOf(idn(r))>=0});if(byId.length===1)return {r:byId[0],how:'id'};
+  var byEnq=pool.filter(function(r){return r[15]&&norm(r[15]).length>=3&&norm(rem).indexOf(norm(r[15]))>=0});if(byEnq.length===1)return {r:byEnq[0],how:'enq'};
+  return null};
+ var res=function(p,mode){return p?{r:p.r,mode:mode,name:nm(p.r),how:p.how}:null};
+ return res(pick(EXP.filter(function(r){return amtOk(r)&&r[9]==='Request Sent'&&r[6]!=='Paid'})),'pay')||res(pick(EXP.filter(function(r){return amtOk(r)&&r[6]==='Paid'&&!r[19]})),'attach')}
+window.advMatchE=matchE;
 function matchE_old(a){var amtOk=function(r){return Math.abs((+r[5])-a.amt)<0.01},rem=String(a.rem||''),xn=(/EX\W*0*(\d+)/i.exec(rem)||[])[1];
  var test=function(r){if(!amtOk(r))return 0;var sc=nameScore(a.ben,r[4]),idn=(/0*(\d+)$/.exec(r[0])||[])[1];
   if(xn&&idn&&xn===idn)return 10+sc;if(r[15]&&rem&&norm(rem).indexOf(norm(r[15]))>=0&&norm(r[15]).length>=3)return 8+sc;if(sc>0)return 5+sc;return 0};
@@ -1242,9 +1253,9 @@ window.advRun=async function(files,log,kind){var ex=kind==='exp',out=[];var item
   var base={f:it.f,to:a.ben,amt:a.amt,rem:a.rem};
   if(!/success/i.test(a.st)){out.push(Object.assign(base,{ok:false,msg:'Transaction status is "'+a.st+'", not Success.'}));continue}
   var k=key(a);if(used[k]){out.push(Object.assign(base,{ok:false,msg:'Already imported for '+used[k]+'.'}));continue}
-  var m=ex?matchE(a):match(a);if(!m){out.push(Object.assign(base,{ok:false,msg:ex?'No expense request matched (amount ₹'+n2(a.amt)+' plus the Paid To name, the EX number or the ENQ number in the remarks "'+a.rem+'" must match a sent request).':'No request matched: no sent request is for ₹'+n2(a.amt)+', or several are and neither the request ID (PR-…) or PO number in the remarks "'+a.rem+'" nor the supplier name "'+a.ben+'" picks one.'}));continue}
+  var m=ex?matchE(a):match(a);if(!m){out.push(Object.assign(base,{ok:false,msg:ex?'No expense request matched: no sent request is for ₹'+n2(a.amt)+', or several are and neither the Paid To name "'+a.ben+'" nor the EX number / ENQ number in the remarks "'+a.rem+'" picks one.':'No request matched: no sent request is for ₹'+n2(a.amt)+', or several are and neither the request ID (PR-…) or PO number in the remarks "'+a.rem+'" nor the supplier name "'+a.ben+'" picks one.'}));continue}
   var r=m.r;if(ex&&m.mode!=='pay')PDFS[r[0]]={buf:it.buf,f:it.f};if(m.mode==='pay'){if(ex){r[6]='Paid';r[10]=Date.now()}else{r[13]='Paid';r[17]=Date.now();poApply(r,1)}paidNow.push(r);PDFS[r[0]]={buf:it.buf,f:it.f}}r[ex?19:23]=a;used[k]=r[0];
-  out.push(Object.assign(base,{ok:true,id:r[0],msg:(m.mode==='pay'?'Marked Paid':'Already Paid – advice attached')+(!ex&&m.how?{amount:' (only request for this amount)',id:' (request ID in the remarks)',po:' (PO number)',name:' (supplier name)'}[m.how]||'':'')+(m.name<.5?(ex?' (paid-to name differs: '+r[4]+')':' (supplier name differs: '+r[5]+')'):'')}))}
+  out.push(Object.assign(base,{ok:true,id:r[0],msg:(m.mode==='pay'?'Marked Paid':'Already Paid – advice attached')+(m.how?{amount:' (only request for this amount)',id:' (request ID in the remarks)',po:' (PO number)',name:ex?' (Paid To name)':' (supplier name)',enq:' (ENQ number in the remarks)'}[m.how]||'':'')+(m.name<.5?(ex?' (paid-to name differs: '+r[4]+')':' (supplier name differs: '+r[5]+')'):'')}))}
  if(out.some(function(o){return o.ok}))await save();
  if(paidNow.length){var sent=await (ex?advChatE:advChat)(paidNow);out.forEach(function(o){var x=sent[o.id];if(x)o.msg+=' · '+x})}
  if(ex)Object.keys(PDFS).forEach(function(id){var r=EXP.filter(function(y){return y[0]===id})[0];if(r)advKeep('exp',id,PDFS[id],(r[19]||{}).ref)});
