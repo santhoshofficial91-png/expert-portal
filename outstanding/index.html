@@ -10,6 +10,10 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <meta name="app-build" content="20261117100752">
 <style>
+/* laptop touchpad: a sideways two-finger swipe at the end of a wide table must not act as the browser's Back (Naveen, 10-12-2026) */
+html,body{overscroll-behavior-x:none}
+*{overscroll-behavior-x:contain}
+
 /* Direction: midnight-indigo ledger. Hero total in a violet-to-rose gradient, every metric its own hue, areas as colour-coded tiles. */
 :root{
   --bg:#f3f2fb; --surface:#ffffff; --surface2:#f8f7fe; --ink:#17163a; --ink2:#55537c; --ink3:#7d7aa3; --line:#e7e5f5;

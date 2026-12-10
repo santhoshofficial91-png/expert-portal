@@ -6,6 +6,10 @@
 <meta name="color-scheme" content="only light"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Payment Request</title>
 <style>
+/* laptop touchpad: a sideways two-finger swipe at the end of a wide table must not act as the browser's Back (Naveen, 10-12-2026) */
+html,body{overscroll-behavior-x:none}
+*{overscroll-behavior-x:contain}
+
 :root{--bg:#eaeef6;--app:#f3f1fd;--card:#fff;--ink:#0f1a3a;--mute:#556080;--line:#e4e6f0;--teal:#067f78;--teal-s:#d9f2ee;--pur:#5b21b6;--pur-s:#ede7fb;--amb:#fdebc4;--amb-t:#8a5a00;--grn:#d3f3ea;--grn-t:#0b6b55;--head:#ece8fb;
 box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d1224;--app:#131833;--card:#1a2040;--ink:#eef0ff;--mute:#a4abcc;--line:#2b3260;--teal:#2bc4b8;--teal-s:#123c45;--pur:#c4a8ff;--pur-s:#2c2358;--amb:#4a3a12;--amb-t:#ffd986;--grn:#12413a;--grn-t:#7be3c4;--head:#242a52;color-scheme:dark}}
