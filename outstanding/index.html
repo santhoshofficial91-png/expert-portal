@@ -2016,10 +2016,10 @@ const POACT = {
     try { await poSupplier(d); for (const l of nw) await niCreate(l); } catch(e){ t.disabled = false; forceRender = true; render(); return bad('Could not create: ' + (e.message || e)); }
     const id = d.id || uid('po'), clean = lines.map(l => ({name:String(l.name || '').trim() || (l.item ? D.inv_items.get(l.item)?.name || '' : ''), enq:String(l.enq || '').trim().toUpperCase() || enqOf(l.name) || '', item:l.item && l.item !== '__new' ? l.item : '', hsn:String(l.hsn || '').replace(/\D/g, ''), qty:r2(l.qty), unit:l.unit || '', rate:r2(l.rate), value:r2(l.value || (+l.qty || 0) * (+l.rate || 0)), gst:+l.gst || 0}));
     const doc = {...d, id, lines:clean, enq:[...new Set(clean.map(l => l.enq).filter(Boolean))].join(', '), value:r2(clean.reduce((a, l) => a + l.value, 0)), by:d.by || S.me, at:d.at || nowISO(), editedBy:d.id ? S.me : undefined, editedAt:d.id ? nowISO() : undefined};
-    doc.co = coOf(d, 'mat_po'); doc.ship = shipClean(d); delete doc.bulk; delete doc.supAddr; delete doc.inMaster; delete doc.teamSet; delete doc.execSet; doc.execName = doc.exec ? userName(doc.exec) : ''; try { await teamItems(clean, doc.comp); await teamSupplier(doc); } catch(e){}
+    doc.co = coOf(d, 'mat_po'); doc.ship = shipClean(d); delete doc.bulk; delete doc.porLink; delete doc.supAddr; delete doc.inMaster; delete doc.teamSet; delete doc.execSet; doc.execName = doc.exec ? userName(doc.exec) : ''; try { await teamItems(clean, doc.comp); await teamSupplier(doc); } catch(e){}
     try { if (await Store.set('mat_po', id, doc) === false){ t.disabled = false; return bad('The Purchase Order was not saved (the server refused it). Nothing was added to the PO Master.'); } await logAct('Inventory', `Purchase Order ${d.id ? 'edited' : 'saved'}: ${doc.no} · ${doc.supName}`); } catch(e){ t.disabled = false; return bad('Could not save: ' + (e.message || e)); }
     let pm = ''; try { pm = d.id ? await poMasterEdit(oldNo, doc) : await poMaster(doc); } catch(e){ toast('PO saved, but it could not be added to the PO Master: ' + (e.message || e)); }
-    if (d.porId && !d.id){ try { await porRaised(d.porId, doc); } catch(e){ toast('PO saved, but the PO request was not marked PO Raised: ' + (e.message || e)); } }
+    if (d.porId && (!d.id || d.porLink)){ try { await porRaised(d.porId, doc); } catch(e){ toast('PO saved, but the PO request was not marked PO Raised: ' + (e.message || e)); } }
     if (B){ F.po = null; F.poBulkDone = {doc, pm}; return true; }
     toastOk(`Saved ${doc.no}${pm === 'added' ? ' and added to the PO Master' : pm === 'updated' ? ' · PO Master updated too' : pm === 'exists' ? ' in the Purchase Order List (it was already in the PO Master)' : pm === 'old' ? ' in the Purchase Order List (dated on or before 25-Nov-2026, so not added to the PO Master)' : ''}.`);
     F.po = null; F.justSaved = id;
@@ -6531,9 +6531,16 @@ async function porSetRaised(id, sel){
   const stop = m => { delete PORBUSY[id]; forceRender = true; render(); if (m) toast(m); };
   let x; try { x = await aiDoc(file, 'po'); } catch(e){ return stop('Could not read the Tally PO: ' + e.message); }
   const keep = F.po; F.po = null; F.poBadMsg = '';
-  let okFill; try { okFill = await poFill(x, () => {}, true); } catch(e){ F.po = keep; return stop('Could not read the Tally PO: ' + (e.message || e)); }
+  // the same PO already came in from the Tally XML import (Day Book) before the request was marked: link the request to that PO
+  // instead of refusing it (Hari 10-12-2026: POR/027 → PO/1045, POR/028 → PO/1047)
+  const ex = [...D.mat_po.values()].find(o => normName(o.no) === normName(String(x.po_no || '').trim()));
+  if (ex && ex.porId && ex.porId !== id){ F.po = keep; return stop(`${String(x.po_no || '').trim()} is already in the Purchase Order List for ${D.por.get(ex.porId)?.no || 'another PO request'}.`); }
+  let okFill; try { okFill = await poFill(x, () => {}, true, ex ? ex.id : undefined); } catch(e){ F.po = keep; return stop('Could not read the Tally PO: ' + (e.message || e)); }
   if (okFill === false){ F.po = keep; return stop(`${String(x.po_no || '').trim()} is already in the Purchase Order List.`); }
   const u = D.users.get(d.by) || ALLU.get(d.by);
+  if (ex){ const items = new Map((ex.lines || []).map(l => [normName(l.name), l.item]));
+    F.po = {...ex, date:F.po.date, supName:F.po.supName || ex.supName, supGst:F.po.supGst || ex.supGst, supAddr:F.po.supAddr || ex.supAddr, other:F.po.other ?? ex.other, otherLabel:F.po.otherLabel ?? ex.otherLabel, aiTotal:F.po.aiTotal,
+      lines:F.po.lines.map(l => ({...l, item:items.get(normName(l.name)) || l.item})), porLink:true}; }
   F.po.porId = id; if (u){ F.po.exec = u.id; F.po.execName = u.name; const tm = teamOfUser(u); if (tm) F.po.comp = tm; }
   F.po.lines.forEach(l => { if (l.item === '__new') l.item = ''; });   // no new stock items from here; link them later if needed
   F.po.bulk = true; let saved = false; try { saved = await ACT.poSave({disabled:false, dataset:{}}); } catch(e){ F.poBadMsg = e.message || String(e); }
