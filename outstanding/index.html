@@ -1843,7 +1843,8 @@ function purMgrOf(name){ const k = normName(name); if (!k) return ''; const U = 
 // ticked rows of the Sales Invoice list: sales invoices and credit notes ("si:id" / "cn:id")
 const siPicked = () => [...(F.siSel || [])].map(k => { const [m, id] = String(k).split(':'), x = id && D[m === 'cn' ? 'mat_cn' : 'mat_si'].get(id); return x ? {...x, _m:m === 'cn' ? 'cn' : 'si'} : null; }).filter(Boolean);
 function siMgrPlan(){ const G = new Map(), miss = []; G.miss = miss; const add = (mid, inv, why) => { const u = D.users.get(mid); if (!u) return; const g = G.get(mid) || G.set(mid, {id:mid, name:u.name, email:String(u.email || '').trim(), inv:new Set(), why:new Set()}).get(mid); g.inv.add(inv._m + ':' + inv.id); g.why.add(why); };
-  siPicked().forEach(x => { const sm = partyTeam(x.party).mgr; if (sm) add(sm, x, 'Sales manager');
+  // Branditude invoices are never mailed to managers; only Expert (Santhosh 10-12-2026)
+  siPicked().filter(x => (x.co || 'E') === 'E').forEach(x => { const sm = partyTeam(x.party).mgr; if (sm) add(sm, x, 'Sales manager');
     (x.lines || []).forEach((l, i) => { const o = gmLine(l, x, i); if (o.svc) return; const pm = purMgrOf(o.pex); if (pm) add(pm, x, 'Purchase manager'); else miss.push(x.no + ' · ' + String(l.name || '').slice(0, 40)); }); });
   G.miss = miss; return G; }
 const siRows = inv => inv.flatMap(x => { const sg = x._m === 'cn' ? -1 : 1; return (x.lines || []).map(l => { const q = +l.qty || 0, v = r2(+l.value || +l.taxable || +l.amount || q * (+l.rate || 0)); return {type:sg < 0 ? 'Credit note' : 'Invoice', date:x.date, no:x.no, party:x.party, name:l.name || '', qty:sg * q, unit:l.unit || '', rate:+l.rate || (q ? v / q : 0), value:r2(sg * v)}; }); });

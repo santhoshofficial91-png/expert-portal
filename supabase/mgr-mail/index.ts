@@ -49,7 +49,8 @@ async function runAuto(dry: boolean) {
   const co = (x: any) => x.co || 'E', maxD: Record<string, string> = {};
   SI.forEach((x) => { if (String(x.date) > (maxD[co(x)] || '')) maxD[co(x)] = String(x.date); });
   // a day is complete when its company already has an invoice of a later date; nothing of today goes
-  const due = [...SI, ...CN].filter((x) => !x.mgrMailed && String(x.date) >= AUTO_FROM && String(x.date) < today && String(x.date) < (maxD[co(x)] || ''));
+  // only Expert invoices go to the managers; Branditude never (Santhosh 10-12-2026)
+  const due = [...SI, ...CN].filter((x) => co(x) === 'E' && !x.mgrMailed && String(x.date) >= AUTO_FROM && String(x.date) < today && String(x.date) < (maxD[co(x)] || ''));
   if (!due.length) return { ok: true, sent: 0, note: 'nothing due', maxD };
   const U = (await all('users')).map((r) => ({ ...r.data, id: r.id })).filter((u) => u.active !== false), UB = new Map(U.map((u) => [u.id, u]));
   const CA = new Map((await all('cust_addr')).map((r) => [r.id, r.data]));
@@ -112,9 +113,9 @@ async function lateCheck(dry: boolean) {
   const CN = (await all('mat_cn', (q) => q.gte('data->>date', from))).map((r) => r.data);
   // waiting only because no later-dated invoice of that company is in yet (invoices with no manager found are not counted here)
   const mx: Record<string, string> = {}; SI.forEach((x) => { const c = x.co || 'E'; if (String(x.date) > (mx[c] || '')) mx[c] = String(x.date); });
-  const held = [...SI, ...CN].filter((x) => !x.mgrMailed && String(x.date) >= AUTO_FROM && String(x.date) < today && String(x.date) >= (mx[x.co || 'E'] || ''));
+  const held = [...SI, ...CN].filter((x) => (x.co || 'E') === 'E' && !x.mgrMailed && String(x.date) >= AUTO_FROM && String(x.date) < today && String(x.date) >= (mx[x.co || 'E'] || ''));
   let lastWork = addD(today, -1); if (DOW(lastWork) === 0) lastWork = addD(lastWork, -1);
-  const noImport = !SI.some((x) => String(x.date) >= lastWork);
+  const noImport = !SI.some((x) => (x.co || 'E') === 'E' && String(x.date) >= lastWork);
   if (!held.length && !noImport) return { alert: false };
   const days = [...new Set(held.map((x) => String(x.date)))].sort().map(fd);
   const coN = (c: string) => (c === 'B' ? 'Branditude' : 'Expert');
