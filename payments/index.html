@@ -192,7 +192,9 @@ header .me{gap:14px}.so{display:inline-flex;align-items:center;gap:8px;height:40
 .saco{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;border:0;background:transparent;border-radius:7px;padding:7px 10px;font:inherit;font-size:13px;cursor:pointer;color:#1f2937}.saco span{font-size:12px;color:#6b7280}.saco.on,.saco:hover{background:#eef2ff}
 .sacm{margin:6px 8px;font-size:13px;color:#6b7280}.sacm.bad{color:#b42318;font-weight:600}
 input.supok{border-color:#16a34a!important;background:#f0fdf4!important}input.supbad{border-color:#dc2626!important}
-th.tsh{cursor:pointer;user-select:none;white-space:nowrap}th.tsh:hover{text-decoration:underline}th.tsh::after{content:attr(data-tsd);margin-left:4px;font-size:10px}th.tsh:focus-visible{outline:2px solid #4f46e5;outline-offset:-2px}</style>
+th.tsh{cursor:pointer;user-select:none;white-space:nowrap}th.tsh:hover{text-decoration:underline}th.tsh::after{content:attr(data-tsd);margin-left:4px;font-size:10px}th.tsh:focus-visible{outline:2px solid #4f46e5;outline-offset:-2px}/* Expense Request / Supplier Payment Request: the row under the mouse is yellow from end to end, like the moving bar in the registers (Santhosh 10-12-2026) */
+@media (hover:hover){#view tbody tr:not(.newrow):not(.editing):not(.frow):hover td,:root #view tbody tr:not(.newrow):not(.editing):not(.frow):hover td{background:#fcd34d!important;color:#111!important}}
+</style>
 <script>try{if(window.parent!==window&&/[?&]embed=1/.test(location.search))document.documentElement.classList.add("embed")}catch(e){}</script><style>html.embed #login:not(.noacc){display:none!important}html.embed body{background:#f6f5fb}</style>
 <style>
 /* compact tables inside the portal: fit on one screen where possible, scroll only the very wide ones */
