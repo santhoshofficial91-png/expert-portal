@@ -1156,6 +1156,11 @@ const fyOf = dt => { const d = new Date(dt || TODAY), y = d.getMonth() >= 3 ? d.
 // voucher numbers: GRN/001/2627, DC/001/2627, RDC/001/2627, RN/001/2627 (counting again from 001 each financial year)
 const vno = (col, pre, f = 'no', dt, co) => { if (BRM) pre = 'CBE/' + pre; const fy = fyOf(dt), re = new RegExp('^' + pre + '/(\\d+)/' + fy + '$'); let m = 0; co = FIXED_CO[col] || co || curCo(); D[col].forEach(d => { if (coOf(d, col) !== co) return; const k = String(d[f] || '').match(re); if (k) m = Math.max(m, +k[1]); }); return `${pre}/${String(m + 1).padStart(3, '0')}/${fy}`; };
 const isAutoNo = v => /^[A-Z]+\/\d{3,}\/\d{4}$/.test(String(v || ''));
+/* Round off (Santhosh 10-12-2026): GRN, Delivery Challan / Returnable DC and Receipt Note have a Round off box at the end. A plain
+   number is added to the total, a number with a minus is taken off it (supplier bill 50,000.05 → Round off -0.05 → 50,000.00). */
+const rofVal = d => { const v = String(d && d.rof != null ? d.rof : '').replace(/[^\d.\-]/g, ''); return v === '' || v === '-' || isNaN(+v) ? 0 : r2(+v); };
+const rofBox = (m, d) => `<label class="f">Round off (+ / −)${mInp(m, 'rof', d.rof, {num:1, ph:'0.00  (e.g. -0.05)'})}</label>`;
+const rofGT = (m, tot, d) => `<tr><td colspan="4" class="r"><span style="display:inline-flex;gap:8px;align-items:center;justify-content:flex-end">Round off (+ / −)<input class="mdi" id="${m}_rof" data-m="${m}" data-k="rof" value="${esc(d.rof ?? '')}" inputmode="decimal" placeholder="0.00" aria-label="Round off, plus or minus" autocomplete="off" style="width:110px;text-align:right"></span></td><td class="r num" id="${m}_rofv">${rofVal(d) ? (rofVal(d) < 0 ? '(−) ' : '') + inr(Math.abs(rofVal(d))) : '—'}</td></tr><tr><td colspan="4" class="r"><b>Grand total</b></td><td class="r num" id="${m}_gt"><b>${inr(r2(tot + rofVal(d)))}</b></td></tr>`;
 function miTotals(d){
   const by = {}; let tx = 0;
   (d.lines || []).forEach(l => { const t = +l.taxable || 0, g = +l.gst || 0; tx += t; by[g] = (by[g] || 0) + t; });
@@ -1163,7 +1168,8 @@ function miTotals(d){
   if (frt){ tx += frt; by[frtG] = (by[frtG] || 0) + frt; }
   const rows = Object.keys(by).map(Number).sort((a, b) => a - b).map(g => ({g, base:r2(by[g]), half:r2(by[g] * g / 200), full:r2(by[g] * g / 100)}));
   const inter = isInter(d.supGst), tax = rows.reduce((a, r) => a + (inter ? r.full : r.half * 2), 0);
-  return {inter, rows, tx:r2(tx), tax:r2(tax), frt, frtG, frtNt, total:r2(tx + tax + frtNt)};
+  const rof = rofVal(d);
+  return {inter, rows, tx:r2(tx), tax:r2(tax), frt, frtG, frtNt, rof, total:r2(tx + tax + frtNt + rof)};
 }
 function miSumHTML(d){
   const T = miTotals(d);
@@ -1174,7 +1180,7 @@ function miSumHTML(d){
 function miSum2HTML(d){
   const T = miTotals(d);
   const chk = d.aiTotal ? (Math.abs(d.aiTotal - T.total) <= 2 ? `<p class="mut" style="margin:6px 0 0;color:#0c7d70">Matches the invoice total ${inr(d.aiTotal)}.</p>` : `<p style="margin:6px 0 0;color:#b42318;font-weight:700">The invoice says ${inr(d.aiTotal)}, the lines add up to ${inr(T.total)}. Check the rows (round-off or freight may be the difference).</p>`) : '';
-  return `<table class="msum"><tbody><tr class="mtot"><td>Invoice total</td><td class="r num">${inr(T.total)}</td></tr></tbody></table>
+  return `<table class="msum"><tbody>${T.rof ? `<tr><td>Round off</td><td class="r num">${T.rof < 0 ? '(−) ' : ''}${inr(Math.abs(T.rof))}</td></tr>` : ''}<tr class="mtot"><td>Invoice total</td><td class="r num">${inr(T.total)}</td></tr></tbody></table>
     <p class="mut" style="margin:4px 0 0">${d.supGst ? (T.inter ? 'Supplier is outside Tamil Nadu, so the tax is IGST.' : 'Supplier is in Tamil Nadu, so the tax is CGST + SGST.') : 'Type the supplier GST number to choose CGST + SGST or IGST.'}</p>${chk}`;
 }
 // the whole summary box: transport with GST (above the taxable value), taxes, transport without GST, total
@@ -1183,6 +1189,7 @@ function miSumBox(d){
   return `<div class="msumf" style="display:flex;gap:8px;align-items:flex-end;margin-bottom:6px"><label class="f" style="flex:1">Transport charges (with GST)${mInp('mi', 'frt', d.frt, {num:1, ph:'0.00'})}</label><label class="f" style="width:96px">GST %<select class="mdi" id="mi_frtGst" data-m="mi" data-k="frtGst" aria-label="GST % on transport">${[0, 5, 12, 18, 28].map(x => `<option value="${x}" ${g === x ? 'selected' : ''}>${x}%</option>`).join('')}</select></label></div>
     <div id="mi_sum">${miSumHTML(d)}</div>
     <div class="msumf" style="margin:6px 0"><label class="f">Transport charges (no GST)${mInp('mi', 'frtNt', d.frtNt, {num:1, ph:'0.00'})}</label></div>
+    <div class="msumf" style="margin:6px 0">${rofBox('mi', d)}</div>
     <div id="mi_sum2">${miSum2HTML(d)}</div>`;
 }
 const blankLine = m => m === 'po' ? blankPOL() : m === 'mi' ? {name:'', item:'', hsn:'', qty:'', unit:'', rate:'', taxable:'', gst:18} : {item:'', qty:'', rate:'', value:''};
@@ -1383,7 +1390,7 @@ function rnFormHTML(){
     ${d.party ? `<h3 style="margin:12px 0 4px;font-size:14px">Bill from <span class="mut" style="font-weight:400;font-size:12px">· from the delivery challan; a change here is saved only on this receipt note</span></h3><div class="igrid"><label class="f">Address line 1${mInp('rn', 'addr1', d.addr1 ?? (sel || {}).addr1)}</label><label class="f">Address line 2${mInp('rn', 'addr2', d.addr2 ?? (sel || {}).addr2)}</label><label class="f">Address line 3${mInp('rn', 'addr3', d.addr3 ?? (sel || {}).addr3)}</label><label class="f">Customer GSTIN${mInp('rn', 'gstin', d.gstin ?? (sel || {}).gstin)}</label></div>${shipBox('rn', d, 'Ship to our office (Expert)')}` : ''}
     ${scanBox('rn')}
     ${dcTable}
-    ${sel ? `<h3 style="margin:14px 0 6px">Items coming back against ${esc(sel.no)}</h3><div class="tw"><table class="mtab"><thead><tr><th>Stock item</th><th class="r">Pending</th><th class="r">Qty back *</th><th class="r">Rate</th><th class="r">Value</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="4" class="r"><b>Total value</b></td><td class="r num" id="rn_tot"><b>${inr(tot)}</b></td></tr></tfoot></table></div>
+    ${sel ? `<h3 style="margin:14px 0 6px">Items coming back against ${esc(sel.no)}</h3><div class="tw"><table class="mtab"><thead><tr><th>Stock item</th><th class="r">Pending</th><th class="r">Qty back *</th><th class="r">Rate</th><th class="r">Value</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="4" class="r"><b>Total value</b></td><td class="r num" id="rn_tot"><b>${inr(tot)}</b></td></tr>${rofGT('rn', tot, d)}</tfoot></table></div>
     <p class="mut" style="margin:6px 0 0">Type 0 for an item that has not come back; the DC stays pending for it.</p>` : ''}
     <div class="err" id="rn_err"></div><div class="acts" style="justify-content:flex-start">${sel ? `<button class="btn pri" data-act="matSave" data-m="rn">${d.id ? 'Save changes' : 'Save Receipt Note'}</button>` : ''}<button class="btn" data-act="matCancel" data-m="rn">Cancel</button></div></div>`;
 }
@@ -2310,7 +2317,7 @@ function dcFormHTML(){
       <label class="f">Customer GSTIN${mInp('dc', 'gstin', d.gstin)}</label>
     </div>${shipBox('dc', d, 'Same as Bill to')}${!d.id ? ncBox(d) : ''}
     <datalist id="mat_parties">${matParties().map(s => `<option value="${esc(s)}">`).join('')}</datalist>
-    <div class="tw" style="margin-top:10px">${scanBox('dc')}<table class="mtab"><thead><tr><th>Stock item *</th><th>Available</th><th class="r">Qty *</th><th class="r">Rate</th><th class="r">Value</th><th>Item note (printed)</th><th></th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="4" class="r"><b>Total value</b></td><td class="r num" id="dc_tot"><b>${inr(tot)}</b></td><td colspan="2"></td></tr></tfoot></table></div>
+    <div class="tw" style="margin-top:10px">${scanBox('dc')}<table class="mtab"><thead><tr><th>Stock item *</th><th>Available</th><th class="r">Qty *</th><th class="r">Rate</th><th class="r">Value</th><th>Item note (printed)</th><th></th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="4" class="r"><b>Total value</b></td><td class="r num" id="dc_tot"><b>${inr(tot)}</b></td><td colspan="2"></td></tr>${rofGT('dc', tot, d)}</tfoot></table></div>
     <div class="err" id="dc_err"></div><div class="acts" style="justify-content:flex-start"><button class="btn pri" data-act="matSave" data-m="dc">${d.id ? 'Save changes' : 'Save ' + DCT[k]}</button><button class="btn" data-act="matCancel" data-m="dc">Cancel</button></div>
     <p class="mut" style="margin:6px 0 0">The rate is the value the item came in at; you can change it. Stock goes down when you save${k === 'rdc' ? '; it comes back with a Receipt Note' : ''}.</p></div>`;
 }
@@ -2353,7 +2360,7 @@ function docHTML(M){
   M.lines.forEach(l => { sub += l.amt; qty += l.qty; const k = (l.hsn || '—') + '|' + l.gst; tx[k] = tx[k] || {hsn:l.hsn || '—', gst:l.gst, base:0}; tx[k].base += l.amt; });
   const T = Object.values(tx).map(t => ({...t, tax:M.inter ? r2(t.base * t.gst / 100) : r2(t.base * t.gst / 200) * 2}));
   const byRate = {}; T.forEach(t => { if (t.gst) byRate[t.gst] = (byRate[t.gst] || 0) + t.tax; });
-  const taxTot = r2(T.reduce((a, t) => a + t.tax, 0)), oth = M.other && +M.other.amt ? r2(+M.other.amt) : 0, raw = sub + taxTot + oth, grand = Math.round(raw), ro = r2(grand - raw);
+  const taxTot = r2(T.reduce((a, t) => a + t.tax, 0)), oth = M.other && +M.other.amt ? r2(+M.other.amt) : 0, raw = sub + taxTot + oth, hasRof = M.rof != null && String(M.rof).trim() !== '', ro = hasRof ? rofVal(M) : r2(Math.round(raw) - raw), grand = r2(raw + ro);
   const taxRows = Object.keys(byRate).map(Number).sort((a, b) => a - b).flatMap(g => M.inter ? [[`${pre}IGST @ ${g}%`, g, byRate[g]]] : [[`${pre}CGST @ ${g / 2}%`, g / 2, byRate[g] / 2], [`${pre}SGST @ ${g / 2}%`, g / 2, byRate[g] / 2]]);
   const units = [...new Set(M.lines.map(l => l.unit))], qu = units.length === 1 ? ' ' + units[0] : '';
   const blk = (lab, p, cls = '') => `<div class="blk ${cls}">${lab ? `<div class="lab">${esc(lab)}</div>` : ''}<div class="pt">${esc(p.title || '')}</div>${p.lines.map(x => `<div>${esc(x)}</div>`).join('')}</div>`;
@@ -2462,7 +2469,7 @@ function docModel(m, d){
     return {kind:'mi', title:'GOODS RECEIPT NOTE', tag:'GRN', no:d.grnNo, co:coBlock, parties:[us('Consignee (Ship to)'), sup], inter:isInter(d.supGst), inputTax:true, hsnSummary:true,
       meta:[['GRN No.', d.grnNo || '', 'Dated', fd(d.at || d.invDate)], ["Supplier's Invoice No.", d.invNo, 'Dated', fd(d.invDate)], ['Reference No. & Date.', d.refNo || '', 'Other References', d.otherRef || ''], ['Received by', '', 'Checked by', '']],
       todLabel:'Remarks', tod:d.remarks || '', lines:(d.lines || []).map(l => ({name:it(l.item).name || l.name, sub:it(l.item).part ? 'Part No. ' + it(l.item).part : '', hsn:l.hsn || it(l.item).hsn || '', qty:+l.qty || 0, unit:(l.unit || unitOf(l.item)).toLowerCase(), rate:+l.rate || 0, amt:+l.taxable || 0, gst:+l.gst || 0})).concat(+d.frt ? [{name:'Transport charges', sub:'', hsn:'9965', qty:0, unit:'', rate:0, amt:r2(+d.frt), gst:d.frtGst === '' || d.frtGst == null ? 18 : +d.frtGst}] : []),
-      other:{label:'Transport charges (no GST)', amt:+d.frtNt || 0}, leftFoot:'Recd. in Good Condition'};
+      other:{label:'Transport charges (no GST)', amt:+d.frtNt || 0}, rof:d.rof, leftFoot:'Recd. in Good Condition'};
   }
   const isRn = m === 'rn', dc = isRn ? (D.mat_dc.get(d.dc) || {}) : d, g = dc.gstin || gstOfParty(d.party || dc.party);
   const A = isRn && d.addr1 != null ? d : dc, g2 = (isRn && d.gstin) || g;
@@ -2472,11 +2479,11 @@ function docModel(m, d){
   const lines = (d.lines || []).map(l => ({name:it(l.item).name || '', sub:it(l.item).part ? 'Part No. ' + it(l.item).part : '', note:l.note || '', hsn:it(l.item).hsn || '', qty:+l.qty || 0, unit:unitOf(l.item), rate:+l.rate || 0, amt:+l.value || 0, gst:itemGst(l.item) || 0}));
   if (isRn) return {kind:'rn', title:'Receipt Note', tag:'RN', no:d.no, co:coBlock, parties:[shp ? shipParty(shp, 'Consignee (Ship to)') : us('Consignee (Bill to / Ship to)'), {label:'Bill from', ...cust}], inter:isInter(g), inputTax:true, hsnSummary:false,
     meta:[['Receipt Note No.', d.no, 'Dated', fd(d.date)], ['Reference No. & Date.', dc.no ? `${dc.no} dt. ${fd(dc.date)}` : '', 'Other References', ex ? 'Executive: ' + ex : '']],
-    todLabel:'', tod:d.remarks || '', lines, leftFoot:'Recd. in Good Condition'};
+    todLabel:'', tod:d.remarks || '', lines, rof:d.rof, leftFoot:'Recd. in Good Condition'};
   const rdc = dcKind(d) === 'rdc';
   return {kind:'dc', title:rdc ? 'RETURNABLE DELIVERY CHALLAN' : 'DELIVERY CHALLAN', copy:'ORIGINAL FOR CONSIGNEE', tag:rdc ? 'RDC' : 'DC', no:d.no, co:coBlock, parties:[shp ? shipParty(shp, 'Consignee (Ship to)') : {label:'Consignee (Ship to)', ...cust}, {label:'Buyer (Bill to)', ...cust}], inter:isInter(g), inputTax:false, hsnSummary:!rdc, qtyOnly:rdc,
     meta:[[rdc ? 'Returnable DC No.' : 'Delivery Note No.', d.no, 'Dated', fd(d.date)], ['Executive', ex, 'Mode/Terms of Payment', d.terms || ''], ...(d.invNo ? [['Invoice No.', d.invNo, 'Invoice Date', d.invDate ? fd(d.invDate) : '']] : []), ['Reference No. & Date.', d.refNo && d.refNo !== d.invNo ? d.refNo : '', 'Other References', d.otherRef || (mg ? 'Manager: ' + mg : '')], ["Buyer's Order No.", d.orderNo || '', 'Dated', d.orderDate ? fd(d.orderDate) : ''], ['Dispatch Doc No.', d.dispDoc || '', '', ''], ['Dispatched through', d.dispatch || '', 'Destination', d.dest || '']],
-    todLabel:'Terms of Delivery', tod:d.tod || (rdc ? 'Returnable samples - not for sale. To be returned in good condition.' : ''), lines, remarks:d.remarks || '', leftFoot:'Recd. in Good Condition'};
+    todLabel:'Terms of Delivery', tod:d.tod || (rdc ? 'Returnable samples - not for sale. To be returned in good condition.' : ''), lines, remarks:d.remarks || '', rof:d.rof, leftFoot:'Recd. in Good Condition'};
 }
 async function printDoc(m, id){
   const d = D[AVK[m] ? AVK[m].col : MATCOL[m]].get(id); if (!d) return;
@@ -3110,7 +3117,8 @@ function viewStock(){
 function matRecalc(m){
   if (m === 'sj' || m === 'sjo'){ const e = document.getElementById(m + '_tot'); if (e) e.innerHTML = `<b>${inr(sjVal(F[m].lines))}</b>`; const df = document.getElementById('sj_diff'); if (df && F.sj) df.innerHTML = sjDiffHTML(F.sj); return; }
   if (m === 'mi'){ const e = document.getElementById('mi_sum'); if (e) e.innerHTML = miSumHTML(F.mi); const e2 = document.getElementById('mi_sum2'); if (e2) e2.innerHTML = miSum2HTML(F.mi); return; }
-  const e = document.getElementById(m + '_tot'); if (e) e.innerHTML = `<b>${inr(F[m].lines.reduce((a, l) => a + (+l.value || 0), 0))}</b>`;
+  const tt = F[m].lines.reduce((a, l) => a + (+l.value || 0), 0), e = document.getElementById(m + '_tot'); if (e) e.innerHTML = `<b>${inr(tt)}</b>`;
+  if (m === 'dc' || m === 'rn'){ const rv = rofVal(F[m]), a = document.getElementById(m + '_rofv'), b = document.getElementById(m + '_gt'); if (a) a.innerHTML = rv ? (rv < 0 ? '(−) ' : '') + inr(Math.abs(rv)) : '—'; if (b) b.innerHTML = `<b>${inr(r2(tt + rv))}</b>`; }
   if (m === 'po'){ delete F.po.aiTotal; const g = document.getElementById('po_gt'); if (g) g.textContent = inr(poGross(F.po)); }
 }
 function matInput(t){
