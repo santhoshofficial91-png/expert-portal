@@ -42,6 +42,10 @@ const fd = (d: string) => { const [y, m, dd] = String(d || '').split('-'); retur
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const all = async (col: string, f?: (q: any) => any) => { const out: any[] = []; let last = ''; for (;;) { let q = admin.from('docs').select('id,data').eq('col', col).order('id').limit(1000); if (last) q = q.gt('id', last); if (f) q = f(q); const { data, error } = await q; if (error) throw new Error(col + ': ' + error.message); out.push(...(data || [])); if (!data || data.length < 1000) break; last = data[data.length - 1].id; } return out; };
 
+const DOW = (d: string) => new Date(d + 'T00:00:00Z').getUTCDay();
+const addD = (d: string, n: number) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
+// the invoice days mailed today: yesterday; on Monday Sunday and Saturday
+const mailDays = (today: string) => { const y = addD(today, -1); return DOW(y) === 0 ? [y, addD(y, -1)] : [y]; };
 async function runAuto(dry: boolean) {
   const today = todayIST(), from = new Date(Date.parse(today) - 10 * 864e5).toISOString().slice(0, 10);
   const SI = (await all('mat_si', (q) => q.gte('data->>date', from))).map((r) => ({ ...r.data, id: r.id, _m: 'si' }));
@@ -49,8 +53,10 @@ async function runAuto(dry: boolean) {
   const co = (x: any) => x.co || 'E', maxD: Record<string, string> = {};
   SI.forEach((x) => { if (String(x.date) > (maxD[co(x)] || '')) maxD[co(x)] = String(x.date); });
   // a day is complete when its company already has an invoice of a later date; nothing of today goes
-  // only Expert invoices go to the managers; Branditude never (Santhosh 10-12-2026)
-  const due = [...SI, ...CN].filter((x) => co(x) === 'E' && !x.mgrMailed && String(x.date) >= AUTO_FROM && String(x.date) < today && String(x.date) < (maxD[co(x)] || ''));
+  // only Expert invoices go to the managers; Branditude never. Only yesterday's invoices (Saturday's too on Monday): an older invoice
+  // entered late is not mailed automatically; the Admin sends it by hand if needed (Santhosh 10-12-2026)
+  const T = mailDays(today);
+  const due = [...SI, ...CN].filter((x) => co(x) === 'E' && !x.mgrMailed && T.includes(String(x.date)) && String(x.date) < (maxD[co(x)] || ''));
   if (!due.length) return { ok: true, sent: 0, note: 'nothing due', maxD };
   const U = (await all('users')).map((r) => ({ ...r.data, id: r.id })).filter((u) => u.active !== false), UB = new Map(U.map((u) => [u.id, u]));
   const CA = new Map((await all('cust_addr')).map((r) => [r.id, r.data]));
@@ -103,8 +109,6 @@ async function runAuto(dry: boolean) {
 /* Late check (Santhosh, 05-12-2026): the daily run is tried at 11:00, 12:00 and 13:00 IST. After the 3rd try (13:00), if invoices of
    an earlier day are still waiting (no later-dated invoice of that company imported from Tally), or no invoice at all is in for the last
    working day and today, the Admin gets a pop-up notification once that day. No alert on Sunday (Saturday's invoices go on Monday). */
-const DOW = (d: string) => new Date(d + 'T00:00:00Z').getUTCDay();
-const addD = (d: string, n: number) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
 async function lateCheck(dry: boolean) {
   const today = todayIST();
   if (DOW(today) === 0) return { alert: false, note: 'Sunday: no alert' };
@@ -113,7 +117,8 @@ async function lateCheck(dry: boolean) {
   const CN = (await all('mat_cn', (q) => q.gte('data->>date', from))).map((r) => r.data);
   // waiting only because no later-dated invoice of that company is in yet (invoices with no manager found are not counted here)
   const mx: Record<string, string> = {}; SI.forEach((x) => { const c = x.co || 'E'; if (String(x.date) > (mx[c] || '')) mx[c] = String(x.date); });
-  const held = [...SI, ...CN].filter((x) => (x.co || 'E') === 'E' && !x.mgrMailed && String(x.date) >= AUTO_FROM && String(x.date) < today && String(x.date) >= (mx[x.co || 'E'] || ''));
+  const T = mailDays(today);
+  const held = [...SI, ...CN].filter((x) => (x.co || 'E') === 'E' && !x.mgrMailed && T.includes(String(x.date)) && String(x.date) >= (mx[x.co || 'E'] || ''));
   let lastWork = addD(today, -1); if (DOW(lastWork) === 0) lastWork = addD(lastWork, -1);
   const noImport = !SI.some((x) => (x.co || 'E') === 'E' && String(x.date) >= lastWork);
   if (!held.length && !noImport) return { alert: false };
@@ -121,7 +126,7 @@ async function lateCheck(dry: boolean) {
   const coN = (c: string) => (c === 'B' ? 'Branditude' : 'Expert');
   const byCo = [...new Set(held.map((x) => x.co || 'E'))].map((c) => coN(c) + ': ' + held.filter((x) => (x.co || 'E') === c).length);
   const body = held.length
-    ? `${held.length} invoice / credit note(s) dated ${days.join(', ')} are not yet mailed to the managers (${byCo.join(', ')}). They go only after an invoice of a later date is imported from Tally. Checked at 11:00, 12:00 and 13:00. Please import today's invoices from Tally; they will go at the next check, or send them by hand from Sales Invoice → Send to managers.`
+    ? `${held.length} invoice / credit note(s) dated ${days.join(', ')} are not yet mailed to the managers (${byCo.join(', ')}). They go only after an invoice of a later date is imported from Tally. Checked at 11:00, 12:00 and 13:00. They are not sent automatically after today (only yesterday's invoices go each day): send them by hand from Sales Invoice → Send to managers.`
     : `No sales invoice dated ${fd(lastWork)} or today is in the app yet, so the managers have not received yesterday's invoice details. Checked at 11:00, 12:00 and 13:00. Please import the invoices from Tally.`;
   const title = "Yesterday's invoices not shared to managers";
   const admins = (await all('users')).filter((r) => r.data && r.data.active !== false && r.data.role === 'Admin').map((r) => r.id);

@@ -137,6 +137,8 @@ Deno.serve(async (req) => {
       // reply all: back to delivery@ and everyone who was on the request (finance@ itself left out)
       const to = [DLV_FROM], cc = withMust(to, [...new Map([...(iv.cc || [])].filter((x: string) => ok(x) && ![low(DLV_FROM), low(FIN_FROM), 'shanmugam@expertcorporatesolutions.com'].includes(low(x))).map((x: string) => [low(x), x])).values()], FIN_FROM);
       const si = body.siId ? await getDoc('mat_si', String(body.siId)) : null, sl = ((si?.lines || []) as any[]);
+      // Branditude invoices are never mailed to anyone (Santhosh 10-12-2026): the request is marked Invoiced without a mail
+      if (si && si.co === 'B') { await save({ st: 'Invoiced', invNo, siId: String(body.siId || ''), invAt: new Date().toISOString(), invBy: user.id, noMail: 'Branditude' }); return json({ ok: true, noMail: true, note: 'Branditude invoice: marked Invoiced, no mail sent' }); }
       const EQ = [...new Set([...enqOf([si?.enq, ...sl.map((l) => l.enq)], sl.map((l) => l.name)), ...EQ0])];
       // same subject as the request (only "Re: " in front) and pointing at the request mail, so Gmail keeps it in one thread
       const subject = /^re:/i.test(iv.subject || '') ? iv.subject : 'Re: ' + (iv.subject || `Invoice Request – ${d.no}`);

@@ -149,6 +149,8 @@ Deno.serve(async (req) => {
       const { data: RD } = await admin.from('docs').select('id, data').eq('col', 'mat_rcpt').in('id', ids);
       const R = (RD || []).map((x: any) => x.data).filter(Boolean).sort((a: any, b: any) => String(a.date).localeCompare(String(b.date)) || String(a.no).localeCompare(String(b.no), undefined, { numeric: true }));
       if (!R.length) return json({ error: 'receipts not found' }, 404);
+      // Branditude receipts / invoices are never mailed to anyone (Santhosh 10-12-2026)
+      if (R.some((x: any) => x.co === 'B')) return json({ error: 'Branditude receipts are not mailed. Untick them and send only Expert receipts.' }, 400);
       const { data: UD } = await admin.from('docs').select('data').eq('col', 'users');
       const U = (UD || []).map((x: any) => x.data).filter((u: any) => u && u.active !== false);
       const exAll = U.filter((u: any) => (u.subs || []).includes(area) && u.role !== 'Admin' && u.role !== 'Sub Admin'), ex = exAll.filter((u: any) => ok(u.email));
