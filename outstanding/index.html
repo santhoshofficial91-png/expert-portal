@@ -162,6 +162,7 @@ tbody tr[data-act]:hover{background:var(--info-bg)}
 .hero .hk{font-weight:600;opacity:.85}.hero .hv{font-size:44px;font-weight:800;letter-spacing:-.02em;line-height:1.1;margin:4px 0}.hero .hs{opacity:.85}
 .hseg{display:flex;height:16px;border-radius:8px;overflow:hidden;background:rgba(255,255,255,.2);gap:2px}.hseg i{display:block;height:100%}
 .hleg{display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;font-size:13px}.hleg span{display:flex;gap:6px;align-items:center}.hleg b{font-weight:800}.hleg u{width:10px;height:10px;border-radius:3px;display:inline-block}
+.brtag{display:inline-block;margin:0 0 10px;padding:5px 12px;border-radius:999px;background:#e8f3ec;color:#1d6b3c;font-size:12.5px;font-weight:600}
 .kpi{position:relative;overflow:hidden;padding:18px 18px 16px}
 .kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--c)}
 .kpi .ic{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;background:color-mix(in srgb,var(--c) 16%,transparent);color:var(--c);margin-bottom:10px}
@@ -443,8 +444,23 @@ async function hashPw(pw, salt){
 }
 
 /* ---------- storage (shared db when available, local fallback) ---------- */
-const COLS_DB = ['cpo','dtrip','pbill','mat_sj','por','dlv','ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps','gm_cost','enq_map','acl'];   // acl: department access matrix (Users & Access, Admin only)   // enq_map: ENQ → purchase / sales executive, from the order process sheets   // gm_cost: purchase rate typed by Admin / Sub Admin on the Gross Margin page   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
+const COLS_DB = ['cbe_items','cbe_dc','cbe_rn','cbe_ps','cbe_cust','cpo','dtrip','pbill','mat_sj','por','dlv','ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps','gm_cost','enq_map','acl'];   // acl: department access matrix (Users & Access, Admin only)   // enq_map: ENQ → purchase / sales executive, from the order process sheets   // gm_cost: purchase rate typed by Admin / Sub Admin on the Gross Margin page   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
 const D = {}; COLS_DB.forEach(c => D[c] = new Map());
+/* ---------- Coimbatore branch (Santhosh 10-12-2026) ----------
+   A separate branch inside the app: its own stock items, Delivery Challan / Returnable DC, Receipt Note, Physical Stock, stock value,
+   numbers (CBE/DC/001/2627 …) and customers, linked to nothing else. Menu "Coimbatore" (routes cb_*), for Admin, Sub Admins, Shankar
+   and Shankar's team. The same pages are used: while a cb_ page is open (BRM) the app reads and writes the branch collections
+   (cbe_items, cbe_dc, cbe_rn, cbe_ps, cbe_cust) in place of the main ones; GRN and Stock Journal are empty there. Customers: the main
+   list's Coimbatore-area customers plus the branch's own (cbe_cust). Database: only these users can read / write cbe_* (RLS). */
+let BRM = false, BRCN = 0;
+const CBE_MGR = '8b9c8c31-564b-4fe4-b04a-b68974262e6a', CBE_AREA = 'Coimbatore';
+const BRK = {inv_items:'cbe_items', mat_dc:'cbe_dc', mat_rn:'cbe_rn', mat_ps:'cbe_ps'}, BRX = {mat_in:new Map(), mat_sj:new Map()}, RD = {};
+[...Object.keys(BRK), ...Object.keys(BRX)].forEach(k => { RD[k] = D[k]; Object.defineProperty(D, k, {configurable:true, enumerable:true, get(){ return BRM ? (BRK[k] ? D[BRK[k]] : BRX[k]) : RD[k]; }, set(v){ RD[k] = v; }}); });
+RD.cust_addr = D.cust_addr; let BRC = null, BRCV = '';
+Object.defineProperty(D, 'cust_addr', {configurable:true, enumerable:true, get(){ if (!BRM) return RD.cust_addr; const v = DV + '|' + RD.cust_addr.size + '|' + D.cbe_cust.size + '|' + BRCN; if (BRC && BRCV === v) return BRC;
+  const m = new Map(); RD.cust_addr.forEach((c, k) => { if (String(c.area || '') === CBE_AREA) m.set(k, c); }); D.cbe_cust.forEach((c, k) => m.set(k, c)); BRC = m; BRCV = v; return m; }, set(v){ RD.cust_addr = v; }});
+const DRM = c => (c in RD ? RD[c] : D[c]);   // the real map of a collection, whatever page is open
+const brCol = c => (BRM && (BRK[c] || (c === 'cust_addr' ? 'cbe_cust' : ''))) || c;
 const hasOut = u => !u || !Array.isArray(u.mods) || u.mods.includes('out'); // Payment Request-only people are not Customer Outstanding users
 const ALLU = new Map();   // every user doc (Sales and Purchase), used only by the Create pages
 const hasPay = u => !!u && Array.isArray(u.mods) && u.mods.includes('pay');
@@ -495,12 +511,12 @@ const Store = {
       await Promise.all(Array.from({length:6}, worker));
       parts.forEach(p => { rows = rows.concat(p); });
       let mx = since ? this.sync : ''; rows.forEach(r => { if (r.updated_at && r.updated_at > mx) mx = r.updated_at; });
-      if (since){ if (rows.length){ DV++; rows.forEach(r => { if (r.col === 'users'){ ALLU.set(r.id, {...r.data, id:r.id}); if (hasOut(r.data)) D.users.set(r.id, {...r.data, id:r.id}); else D.users.delete(r.id); } else if (D[r.col]) D[r.col].set(r.id, {...r.data, id:r.id}); }); } }
+      if (since){ if (rows.length){ DV++; rows.forEach(r => { if (r.col === 'users'){ ALLU.set(r.id, {...r.data, id:r.id}); if (hasOut(r.data)) D.users.set(r.id, {...r.data, id:r.id}); else D.users.delete(r.id); } else if (DRM(r.col)) DRM(r.col).set(r.id, {...r.data, id:r.id}); }); } }
       else applyRows(rows);
       this.sync = mx || this.sync; if (!since) this.syncAt = Date.now();
       if (D.users.get(S.me)?.role === 'Admin') await this.loadSecrets();
       schedule();
-      if (!since || rows.length){ const all = []; COLS_DB.forEach(c => { if (c === 'users') ALLU.forEach((v, id) => { const {id:_, ...d} = v; all.push({col:c, id, data:d}); }); else (D[c] || new Map()).forEach((v, id) => { const {id:_, ...d} = v; all.push({col:c, id, data:d}); }); });
+      if (!since || rows.length){ const all = []; COLS_DB.forEach(c => { if (c === 'users') ALLU.forEach((v, id) => { const {id:_, ...d} = v; all.push({col:c, id, data:d}); }); else (DRM(c) || new Map()).forEach((v, id) => { const {id:_, ...d} = v; all.push({col:c, id, data:d}); }); });
         IDB.put('docs:' + S.me, {at:this.syncAt || Date.now(), rows:all, sync:this.sync}); }
     };
     await loadAll();
@@ -509,8 +525,8 @@ const Store = {
     if (this.ch) sb.removeChannel(this.ch);
     let first = true;
     this.ch = sb.channel('docs-live').on('postgres_changes', {event:'*', schema:'public', table:'docs'}, p => {
-      if (p.eventType === 'DELETE'){ const o = p.old || {}; if (o.col === 'users') ALLU.delete(o.id); if (o.col && D[o.col]){ D[o.col].delete(o.id); schedule(); } }
-      else { const n = p.new; if (n && n.col === 'users'){ ALLU.set(n.id, {...n.data, id:n.id}); if (!hasOut(n.data) && D.users.has(n.id)){ D.users.delete(n.id); schedule(); } } if (n && D[n.col] && (n.col !== 'users' || hasOut(n.data))){ D[n.col].set(n.id, {...n.data, id:n.id}); schedule(); } }
+      if (p.eventType === 'DELETE'){ const o = p.old || {}; if (o.col === 'users') ALLU.delete(o.id); if (o.col && DRM(o.col)){ DRM(o.col).delete(o.id); if (o.col === 'cbe_cust') BRCN++; schedule(); } }
+      else { const n = p.new; if (n && n.col === 'users'){ ALLU.set(n.id, {...n.data, id:n.id}); if (!hasOut(n.data) && D.users.has(n.id)){ D.users.delete(n.id); schedule(); } } if (n && DRM(n.col) && (n.col !== 'users' || hasOut(n.data))){ DRM(n.col).set(n.id, {...n.data, id:n.id}); if (n.col === 'cbe_cust') BRCN++; schedule(); } }
     }).subscribe(st => { if (st === 'SUBSCRIBED'){ if (first) first = false; else loadAll().catch(() => {}); } });
   },
   async loadSecrets(){ const {data} = await this.sb.from('user_secrets').select('user_id,pw'); Object.keys(SECRETS).forEach(k => delete SECRETS[k]); (data || []).forEach(r => SECRETS[r.user_id] = r.pw); },
@@ -549,13 +565,13 @@ const Store = {
   // many docs of one collection in batches (imports)
   async setMany(col, list, prog){
     list = [...new Map(list.map(o => [o.id, o])).values()];   // one row per id (the database refuses the same id twice in one batch)
-    list.forEach(o => D[col].set(o.id, o)); schedule();
+    col = brCol(col); list.forEach(o => DRM(col).set(o.id, o)); if (col === 'cbe_cust') BRCN++; schedule();
     if (this.sb){ for (let i = 0; i < list.length; i += 200){ const {error} = await this.sb.from('docs').upsert(list.slice(i, i + 200).map(o => ({col, id:o.id, data:o}))); if (error) throw new Error(error.message); prog && prog(Math.min(i + 200, list.length), list.length); } return; }
     prog && prog(list.length, list.length);
     if (!this.sb){ (this.L[col] = this.L[col] || {}); list.forEach(o => this.L[col][o.id] = o); try { localStorage.setItem('cof_local_v1', JSON.stringify(this.L)); } catch(e){} }
   },
   async set(col, id, obj){
-    obj = {...obj, id}; D[col].set(id, obj); schedule();
+    col = brCol(col); obj = {...obj, id}; DRM(col).set(id, obj); if (col === 'cbe_cust') BRCN++; schedule();
     if (this.sb){ const {error} = await this.sb.from('docs').upsert({col, id, data:obj}); if (error){ console.error(error); toast('Could not save: ' + error.message); this.sb.from('docs').select('col,id,data').eq('col', col).then(({data}) => { if (data){ D[col] = new Map(data.map(r => [r.id, {...r.data, id:r.id}])); schedule(); } }); return false; } return; }
     if (this.db) await this.db.collection(col).doc(id).set(obj);
     else if (!this.sb){ (this.L[col] = this.L[col] || {})[id] = obj; try { localStorage.setItem('cof_local_v1', JSON.stringify(this.L)); } catch(e){} }
@@ -567,7 +583,7 @@ const Store = {
     delete this.L[col]; try { localStorage.setItem('cof_local_v1', JSON.stringify(this.L)); } catch(e){} return true;
   },
   async del(col, id){
-    D[col].delete(id); schedule();
+    col = brCol(col); DRM(col).delete(id); if (col === 'cbe_cust') BRCN++; schedule();
     if (this.sb){ const {error} = await this.sb.from('docs').delete().eq('col', col).eq('id', id); if (error) toast('Could not delete: ' + error.message); return; }
     if (this.db) await this.db.collection(col).doc(id).delete();
     else { if (this.L[col]) delete this.L[col][id]; try { localStorage.setItem('cof_local_v1', JSON.stringify(this.L)); } catch(e){} }
@@ -619,7 +635,7 @@ const me = () => D.users.get(ACL_AS || S.me);
 const role = () => me()?.role;
 const isAdm = () => role() === 'Admin';
 // stock items and their lists (brand, category, sub category, unit, GST): Admin and Abinaya change them, everyone else only sees them
-const canMEdit = () => isAdm() || /^abinaya$/i.test(String(me()?.name || '').trim());
+const canMEdit = () => isAdm() || (BRM && canCbe()) || /^abinaya$/i.test(String(me()?.name || '').trim());
 const canInv = () => isAdm() || (role() === 'Sub Admin' && !!me()?.canStatus);
 const isTop = () => role() === 'Admin' || role() === 'Sub Admin';
 const isMgrUp = () => role() !== 'Executive';
@@ -716,7 +732,10 @@ function viewWA(){
 }
 
 /* ---------- Payment mail (Gmail, finance@) : first mail, then Reminder 1, 2, 3… in the same thread ---------- */
-const canStock = () => isAdm() || (me() && me().canInv === true);
+const canStock = () => isAdm() || (me() && me().canInv === true) || (BRM && canCbe());
+// Coimbatore branch pages: Admin, Sub Admins, Shankar and the executives who report to Shankar
+const canCbe = () => { const u = me(); return !!u && u.active !== false && (isTop() || S.me === CBE_MGR || (u.role === 'Executive' && u.managerId === CBE_MGR)); };
+const SV = () => String(S.view || '').replace(/^cb_/, '');
 // Hariharan (PO desk) has the Admin's purchase access (view, create, edit); deleting stays with the Admin
 const canPur = () => canStock() || S.me === '964ec079-0dc3-4bb5-b24b-2988749362e0';
 /* Purchase department executives / managers (Santhosh, 04-12-2026): they see the Purchase pages – purchase orders and purchase
@@ -991,6 +1010,8 @@ const INVM = {
   gst:{col:'inv_gst', title:'GST Percentage', one:'GST percentage', fields:[['rate','GST % (e.g. 18)','number']]}
 };
 const byName = (a, b) => String(a.name || a.rate || '').localeCompare(String(b.name || b.rate || ''), undefined, {numeric:true});
+// "+ Create stock item" on Stock List and Closing Stock (opens Create Stock Item of the same side: main or Coimbatore)
+const NEWITEM = () => ` <button class="btn" data-act="nav" data-k="inv_item">+ Create stock item</button>`;
 const invList = col => [...D[col].values()].sort(byName);
 const mLabel = (k, x) => k === 'unit' ? `${x.name} (${x.unit})` : k === 'gst' ? `${x.rate}%` : k === 'sub' ? `${x.name}` : x.name;
 function viewMaster(k){
@@ -1092,7 +1113,7 @@ const isInter = g => /^\d{2}[A-Z]/.test(String(g || '').toUpperCase()) && String
 const itemLbl = id => { const x = D.inv_items.get(id); return x ? `${x.part} · ${x.name}` : ''; };
 const normName = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const mapKey = s => 'm_' + normName(s).replace(/ /g, '_').slice(0, 80);
-const matParties = () => { const p = custParties(); [...D.contacts.values()].forEach(c => { if (c.party && !p.includes(c.party)) p.push(c.party); }); D.mat_dc.forEach(d => { if (d.party && !p.includes(d.party)) p.push(d.party); }); D.cust_addr.forEach(c => { if (c.party && !p.includes(c.party)) p.push(c.party); }); return p.sort((a, b) => a.localeCompare(b)); };
+const matParties = () => { if (BRM){ const p = custRowsBr().map(r => r.party); D.mat_dc.forEach(d => { if (d.party && !p.includes(d.party)) p.push(d.party); }); return p.sort((a, b) => a.localeCompare(b)); } const p = custParties(); [...D.contacts.values()].forEach(c => { if (c.party && !p.includes(c.party)) p.push(c.party); }); D.mat_dc.forEach(d => { if (d.party && !p.includes(d.party)) p.push(d.party); }); D.cust_addr.forEach(c => { if (c.party && !p.includes(c.party)) p.push(c.party); }); return p.sort((a, b) => a.localeCompare(b)); };
 let SUPL = null;   // suppliers from Purchase → Create Supplier (read once; empty if this account cannot read them)
 // every supplier: Supabase gives at most 1000 rows per call, the list has more (Santhosh, 03-12-2026)
 async function supAll(cols = 'id,name,gstin,addr1,addr2,addr3,state,pincode,mobile,email,exec_id,exec_name,mgr_id,mgr_name,team'){ const all = []; for (let off = 0; ; off += 1000){ const q = await Store.sb.from('pr_suppliers').select(cols).order('id').range(off, off + 999); if (q.error) return {data:all.length ? all : null, error:all.length ? null : q.error}; all.push(...(q.data || [])); if (!q.data || q.data.length < 1000) break; } return {data:all, error:null}; }
@@ -1125,7 +1146,7 @@ function dcBack(dcId, skip){ const b = {}; D.mat_rn.forEach(r => { if (r.dc !== 
 function dcPending(d, skip){ const b = dcBack(d.id, skip); return (d.lines || []).map(l => ({...l, back: b[l.item] || 0, left: r2((+l.qty || 0) - (b[l.item] || 0))})); }
 const fyOf = dt => { const d = new Date(dt || TODAY), y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; return String(y % 100).padStart(2, '0') + String((y + 1) % 100).padStart(2, '0'); };
 // voucher numbers: GRN/001/2627, DC/001/2627, RDC/001/2627, RN/001/2627 (counting again from 001 each financial year)
-const vno = (col, pre, f = 'no', dt, co) => { const fy = fyOf(dt), re = new RegExp('^' + pre + '/(\\d+)/' + fy + '$'); let m = 0; co = FIXED_CO[col] || co || curCo(); D[col].forEach(d => { if (coOf(d, col) !== co) return; const k = String(d[f] || '').match(re); if (k) m = Math.max(m, +k[1]); }); return `${pre}/${String(m + 1).padStart(3, '0')}/${fy}`; };
+const vno = (col, pre, f = 'no', dt, co) => { if (BRM) pre = 'CBE/' + pre; const fy = fyOf(dt), re = new RegExp('^' + pre + '/(\\d+)/' + fy + '$'); let m = 0; co = FIXED_CO[col] || co || curCo(); D[col].forEach(d => { if (coOf(d, col) !== co) return; const k = String(d[f] || '').match(re); if (k) m = Math.max(m, +k[1]); }); return `${pre}/${String(m + 1).padStart(3, '0')}/${fy}`; };
 const isAutoNo = v => /^[A-Z]+\/\d{3,}\/\d{4}$/.test(String(v || ''));
 function miTotals(d){
   const by = {}; let tx = 0;
@@ -2268,7 +2289,7 @@ function viewMatOut(m, mode){
   }
   if (m === 'dc'){ const ty = F.dcty || 'all', nD = [...D.mat_dc.values()].filter(d => dcKind(d) === 'dc').length, nR = D.mat_dc.size - nD;
     const tabs = `<div class="mtabs" role="tablist">${[['all', 'All'], ['dc', 'Delivery DC'], ['rdc', 'Returnable DC']].map(([k, l]) => `<button role="tab" aria-selected="${ty === k}" class="${ty === k ? 'on' : ''}" data-act="dcTy" data-t="${k}">${l}</button>`).join('')}</div>`;
-    return regHTML('dc', S.view === 'mat_rdc' ? 'Returnable DC Register' : 'Delivery Challan Register', `${nD} delivery · ${nR} returnable`, '<button class="btn pri" data-act="go" data-k="dc_new">+ Create Delivery Challan</button><button class="btn pri" data-act="go" data-k="rdc_new">+ Create Returnable DC</button>',
+    return regHTML('dc', SV() === 'mat_rdc' ? 'Returnable DC Register' : 'Delivery Challan Register', `${nD} delivery · ${nR} returnable`, '<button class="btn pri" data-act="go" data-k="dc_new">+ Create Delivery Challan</button><button class="btn pri" data-act="go" data-k="rdc_new">+ Create Returnable DC</button>',
       {tabs, filter:d => ty === 'all' || dcKind(d) === ty, extra:[{h:'Type', v:d => dcKind(d) === 'dc' ? 'Delivery' : 'Returnable'}]}); }
   return regHTML('rn', 'Receipt Note Register', `${D.mat_rn.size} receipt note${D.mat_rn.size === 1 ? '' : 's'}`, '<button class="btn pri" data-act="go" data-k="rn_new">+ Create Receipt Note</button>');
 }
@@ -2596,7 +2617,7 @@ function viewClosing(){
   const tq = list.reduce((a, r) => a + r.s.q, 0), tv = list.reduce((a, r) => a + r.s.v, 0), unit = x => D.inv_units.get(x.unit)?.unit || '';
   const P = pg(list, 'cls', 20); // 20 items a page (Santhosh, 02-12-2026)
   const body = P.items.map(({x, s}) => `<tr class="clk${F.csLast === x.id ? ' sel' : ''}" data-act="csOpen" data-id="${esc(x.id)}" tabindex="0" title="Show month-wise in / out" ${s.q ? '' : 'style="opacity:.55"'}><td class="mono">${esc(x.part)}</td><td class="wrap">${esc(x.name)}</td><td>${esc(nm('inv_cats', x.cat))}</td><td>${esc(nm('inv_subs', x.sub))}</td><td>${esc(nm('inv_brands', x.brand))}</td><td>${esc(compOf(x.comp) || '—')}</td><td class="r num">${qtyF(s.q)} ${esc(unit(x))}</td><td class="r num cv">${inr(s.q > 0 ? s.v / s.q : s.rate)}</td><td class="r num cv">${inr(s.v)}</td></tr>`).join('');
-  return `<div class="head"><div><h1>Closing Stock Details</h1><p class="sub">${asOf ? `Stock as on <b>${fmtD(asOf)}</b>` : 'Stock we hold now'} · Physical Stock + GRN − Delivery Challan + Receipt Note</p></div>${XB('xClosing')}</div>
+  return `<div class="head"><div><h1>Closing Stock Details</h1><p class="sub">${asOf ? `Stock as on <b>${fmtD(asOf)}</b>` : 'Stock we hold now'} · ${BRM ? 'Physical Stock − Delivery Challan + Receipt Note' : 'Physical Stock + GRN − Delivery Challan + Receipt Note'}</p></div>${XB('xClosing')}${canStock() ? NEWITEM() : ''}</div>
   <div class="bar sfb"><label class="sf"><span>As on date</span><input data-f="csAsOf" type="date" aria-label="Closing stock as on date" value="${esc(asOf)}" max="${TODAY}"></label>${asOf ? `<button class="btn sm" data-act="monAll" data-fk="csAsOf" data-tk="csAsOfX" style="align-self:flex-end">Today</button>` : ''}<label class="sf"><span>Search</span><input id="csq" data-f="csq" type="search" placeholder="Part no, stock, category, brand, team" value="${esc(F.csq || '')}" autocomplete="off"></label><label class="sf"><span>Category</span><select data-f="cscat"><option value="">All</option>${invList('inv_cats').map(c => `<option value="${esc(c.id)}" ${F.cscat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><label class="sf"><span>Brand</span><select data-f="csbr"><option value="">All</option>${invList('inv_brands').map(c => `<option value="${esc(c.id)}" ${F.csbr === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><label class="sf"><span>Team</span><select data-f="cscomp"><option value="">All</option>${COMPS.map(c => `<option ${F.cscomp === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label><button class="btn sm" style="align-self:end;margin-bottom:6px" data-act="csAll" aria-pressed="${!!F.csall}">${F.csall ? 'Hide items with no stock' : 'Show items with no stock'}</button></div>
   ${teamCards(TEAMS.map(t => { const L = list.filter(r => compOf(r.x.comp) === t && r.s.q > 0); return [t, L.length + ' item' + (L.length === 1 ? '' : 's') + ' · ' + qtyF(L.reduce((a, r) => a + r.s.q, 0)) + ' qty', showCost() ? inr(L.reduce((a, r) => a + r.s.v, 0)) : qtyF(L.reduce((a, r) => a + r.s.q, 0)) + ' qty']; }), list.some(r => !compOf(r.x.comp) && r.s.q > 0) ? 'Items with no team yet: open Create Stock Item, press Edit and pick the team.' : '')}
   <h2 style="margin:12px 0 6px">Closing Stock${asOf ? ' as on ' + fmtD(asOf) : ''}</h2>
@@ -2627,7 +2648,7 @@ function regHTML0(m, title, sub, newBtns, opts = {}){
   const qbar = canQ ? `<div class="nibox" style="margin:0 0 10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;${QS.size ? 'background:#eff6ff;border-color:#93c5fd' : ''}">${QS.size ? `<b>${QS.size} ${m === 'mi' ? 'GRN' : 'Physical Stock'}${QS.size > 1 ? 's' : ''} selected · ${qrCount(m, [...QS])} labels</b><button class="btn sm pri" data-act="qrSel" data-m="${m}">Print QR labels together</button><button class="btn sm" data-act="qrSelClr" data-m="${m}">Clear selection</button>` : `<span class="mut">Tick 2 or more ${m === 'mi' ? 'GRNs' : 'entries'} to print all their QR labels together, so no label on the row is wasted.</span>`}</div>` : '';
   const body = P.items.map(d => `<tr class="${F.justSaved === d.id ? 'pon' : ''}">${canQ ? `<td><input type="checkbox" class="qsel" data-m="${m}" value="${esc(d.id)}" ${QS.has(d.id) ? 'checked' : ''} aria-label="Select ${esc(no(d))} for QR labels"></td>` : ''}<td>${esc(fmtD(dt(d)))}</td><td class="mono">${esc(no(d))}</td>${ex.map(e => `<td>${e.v(d)}</td>`).join('')}<td class="wrap">${esc(party(d) || '')}</td><td class="r num">${inr(val(d))}</td><td class="nowrap">${m === 'ps' || m === 'sj' ? '' : `<button class="btn sm" data-act="matPrint" data-m="${m}" data-id="${esc(d.id)}">Print</button> `}${m === 'mi' || m === 'ps' ? `<button class="btn sm" data-act="qrOpen" data-m="${m}" data-id="${esc(d.id)}">QR labels</button> ` : ''}${m === 'mi' ? (b => b ? `<button class="btn sm" data-act="pbView" data-id="${esc(b.id)}" title="The supplier's bill uploaded in Purchase Bills Upload">📄 Supplier bill</button> <button class="btn sm" data-act="pbView" data-dl="1" data-id="${esc(b.id)}" title="Download the supplier's bill">⬇</button> ` : '')(pbOfGrn(d)) : ''}<button class="btn sm" data-act="matEdit" data-m="${m}" data-id="${esc(d.id)}">Edit</button> ${isAdm() ? `<button class="btn sm dng" data-act="matDel" data-m="${m}" data-id="${esc(d.id)}">Delete</button>` : ''}</td></tr>`).join('');
   return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${sub}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${newBtns}<button class="btn" data-act="xReg" data-m="${m}">Export Excel</button></div></div>
-  ${matXmlNote(m === 'dc' ? (S.view === 'mat_rdc' ? 'rdc' : 'dc') : m)}${savedBar(m)}${opts.tabs || ''}${qbar}
+  ${matXmlNote(m === 'dc' ? (SV() === 'mat_rdc' ? 'rdc' : 'dc') : m)}${savedBar(m)}${opts.tabs || ''}${qbar}
   ${monHTML('rg' + m, allDocs, dt, val, 'rf_' + m, 'rt_' + m)}<!--monlist-->
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="rq_${m}" data-f="rq_${m}" type="search" placeholder="Number, ${m === 'mi' ? 'supplier' : m === 'ps' ? 'remarks' : m === 'sj' ? 'narration' : 'customer'}, item" value="${esc(F['rq_' + m] || '')}" autocomplete="off"></label>
    <label class="sf"><span>From date</span><input id="rf_${m}" data-f="rf_${m}" type="date" value="${esc(fFrom)}"></label><label class="sf"><span>To date</span><input id="rt_${m}" data-f="rt_${m}" type="date" value="${esc(fTo)}"></label>
@@ -2710,7 +2731,13 @@ function partyTeam(party){
   return {area, exec:ex || '', mgr:c.mgr || (u && u.managerId) || '', label:c.execLabel || '', plabel:c.pexLabel || '', auto:!!c.costAsSale};
 }
 let CR_MEMO = null;
-function custRows(){ const v = DV + '|' + D.cust_addr.size + '|' + D.billing.size + '|' + D.entries.size + '|' + D.contacts.size + '|' + D.mat_so.size + '|' + D.mat_si.size; if (CR_MEMO && CR_MEMO.v === v) return CR_MEMO.rows; const rows = custRows0(); CR_MEMO = {v, rows}; return rows; }
+let CRB = null;
+function custRowsBr(){ const v = 'B|' + DV + '|' + D.cbe_cust.size + '|' + BRCN; if (CRB && CRB.v === v) return CRB.rows;
+  let main; BRM = false; try { main = custRows(); } finally { BRM = true; }
+  const own = new Map(); D.cbe_cust.forEach(c => { if (c.party) own.set(normName(c.party), c); });
+  const rows = main.filter(r => (r.area === CBE_AREA || (r.c && r.c.area === CBE_AREA)) && !own.has(normName(r.party))).concat([...own.values()].map(c => ({party:c.party, c, addr:[c.addr1, c.addr2, c.addr3].filter(Boolean).join(', '), gstin:c.gstin || '', email:c.email || '', mobile:c.mobile || '', area:c.area || CBE_AREA, exec:c.exec || '', mgr:c.mgr || '', label:''}))).sort((a, b) => a.party.localeCompare(b.party));
+  CRB = {v, rows}; return rows; }
+function custRows(){ if (BRM) return custRowsBr(); const v = DV + '|' + D.cust_addr.size + '|' + D.billing.size + '|' + D.entries.size + '|' + D.contacts.size + '|' + D.mat_so.size + '|' + D.mat_si.size; if (CR_MEMO && CR_MEMO.v === v) return CR_MEMO.rows; const rows = custRows0(); CR_MEMO = {v, rows}; return rows; }
 function custRows0(){
   const M = new Map(), add = n => { n = String(n || '').trim(); const k = normName(n); if (k && !M.has(k)) M.set(k, n); };
   D.cust_addr.forEach(c => add(c.party)); D.billing.forEach(b => add(b.party)); D.entries.forEach(e => add(e.party)); D.contacts.forEach(c => add(c.party));
@@ -3000,7 +3027,7 @@ const qvC = (q, v, u) => `<td class="r num gl"${q < 0 ? ' style="color:#b91c1c"'
 const MV_SUB = '<tr><th class="r gl">Quantity</th><th class="r">Value</th><th class="r gl">Quantity</th><th class="r">Value</th><th class="r gl">Quantity</th><th class="r">Value</th></tr>';
 const MV_HEAD = first => `<thead><tr><th rowspan="2">${first}</th><th colspan="2" class="c gl">Inwards</th><th colspan="2" class="c gl">Outwards</th><th colspan="2" class="c gl">Closing balance</th></tr>${MV_SUB}</thead>`;
 function viewStockItem(id){
-  const cs = S.view === 'cls_stock', x = D.inv_items.get(id); if (!x) { if (cs){ F.csI = ''; return viewClosing(); } F.stkI = ''; return viewStock(); }
+  const cs = SV() === 'cls_stock', x = D.inv_items.get(id); if (!x) { if (cs){ F.csI = ''; return viewClosing(); } F.stkI = ''; return viewStock(); }
   const u = D.inv_units.get(x.unit)?.unit || '', y = F.stkY || fyStartY(), fs = `${y}-04-01`, fe = `${y + 1}-03-31`, all = itemMoves(id);
   const op = sumMv(all.filter(r => r.date < fs)); let cq = op.inQ - op.outQ, cv = op.inV - op.outV;
   const back = `<button class="btn sm" data-act="stkBack">← ${cs ? 'Closing Stock' : 'Stock List'}</button>${canMEdit() ? ` <button class="btn sm" data-act="stkEdit" data-id="${esc(id)}">Edit item / team</button>` : ''}`, title = `<h1 style="margin:6px 0 2px">${esc(x.name)}</h1><p class="sub">Part no ${esc(x.part)}${compOf(x.comp) ? ' · Team ' + esc(compOf(x.comp)) : ''}</p>`;
@@ -3036,7 +3063,7 @@ function viewStock(){
   const used = stockMap(), list = [...D.inv_items.values()].filter(x => used.has(x.id)).filter(x => cfOk('stk', stkCells(x))).filter(x => !q || [x.name, x.part, x.code, nm('inv_brands', x.brand), nm('inv_cats', x.cat), nm('inv_subs', x.sub)].join(' ').toLowerCase().includes(q)).sort((a, b) => String(a.part).localeCompare(String(b.part)));
   const P = pg(list, 'stklist', 50);
   const body = P.items.map(x => `<tr class="clk${F.stkLast === x.id ? ' sel' : ''}" data-act="stkOpen" data-id="${esc(x.id)}" tabindex="0" title="Show in / out details"><td class="mono">${esc(x.part)}</td><td class="wrap"><b>${esc(x.name)}</b></td><td>${esc(nm('inv_brands', x.brand))}</td><td>${esc(nm('inv_cats', x.cat))}</td><td>${esc(nm('inv_subs', x.sub))}</td><td>${compOf(x.comp) ? esc(compOf(x.comp)) : '<span class="mut">—</span>'}</td><td class="nowrap">${canMEdit() ? `<button class="btn sm" data-act="stkEdit" data-id="${esc(x.id)}">Edit</button>` : ''}${isAdm() ? ` <button class="btn sm dng" data-act="invDel" data-id="${esc(x.id)}">Delete</button>` : ''}</td></tr>`).join('');
-  return `<div class="head"><div><h1>Stock List</h1><p class="sub">${list.length} stock items · click one to see month-wise in, out and closing stock</p></div>${XB('xStock')}</div>
+  return `<div class="head"><div><h1>Stock List</h1><p class="sub">${list.length} stock items · click one to see month-wise in, out and closing stock</p></div>${XB('xStock')}${canStock() ? NEWITEM() : ''}</div>
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="stq" data-f="stq" type="search" placeholder="Product, part no, brand, category" value="${esc(F.stq || '')}" autocomplete="off"></label></div>
   <div class="tw"><table class="stkl"><thead><tr><th>Part no</th><th>Product</th><th>Brand</th><th>Category</th><th>Sub category</th><th>Team</th><th></th></tr>${cfRow('stk', 6, 1)}</thead><tbody>${body || `<tr><td colspan="7" class="empty">${cfAny('stk') || q ? 'No stock item matches these filters.' : 'No stock items yet. Create them in Create Stock Item or from a GRN.'}</td></tr>`}</tbody></table></div>${P.html}`;
 }
@@ -4305,10 +4332,10 @@ const MATACT = {
   matPrint:t => printDoc(t.dataset.m, t.dataset.id),
   stkOpen:t => { F.stkI = F.stkLast = t.dataset.id; F.stkM = F.stkLastM = null; F.stkLastD = ''; F.stkY = fyStartY(); forceRender = true; render(); stkFocus(); },
   csOpen:t => { F.csI = F.csLast = t.dataset.id; F.stkM = F.stkLastM = null; F.stkLastD = ''; F.stkY = fyStartY(); forceRender = true; render(); stkFocus(); },
-  stkBack:() => { if (S.view === 'cls_stock') F.csI = ''; else F.stkI = ''; F.stkM = null; forceRender = true; render(); stkFocus(); },
+  stkBack:() => { if (SV() === 'cls_stock') F.csI = ''; else F.stkI = ''; F.stkM = null; forceRender = true; render(); stkFocus(); },
   stkY:t => { F.stkY = (F.stkY || fyStartY()) + (+t.dataset.d); F.stkM = F.stkLastM = null; forceRender = true; render(); stkFocus(); },
   stkMon:t => { if (t.dataset.i !== ''){ F.stkLastM = +t.dataset.i; F.stkLastD = ''; } F.stkM = t.dataset.i === '' ? null : +t.dataset.i; forceRender = true; render(); stkFocus(); },
-  stkDoc:t => { F.stkLastD = t.dataset.id; F.stkRet = {i:S.view === 'cls_stock' ? F.csI : F.stkI, m:F.stkM, y:F.stkY, v:S.view}; ACT.matEdit(t); },
+  stkDoc:t => { F.stkLastD = t.dataset.id; F.stkRet = {i:SV() === 'cls_stock' ? F.csI : F.stkI, m:F.stkM, y:F.stkY, v:S.view}; ACT.matEdit(t); },
   stkRet:() => { const r = F.stkRet; F.stkRet = null; if (!r) return; if (r.v === 'cls_stock') F.csI = r.i; else F.stkI = r.i; F.stkM = r.m; F.stkY = r.y; ['mi','dc','rn','ps','sj'].forEach(k => { if (F[k] && F[k].id) F[k] = null; }); ACT.nav({dataset:{k:r.v === 'cls_stock' ? 'cls_stock' : 'inv_stock', keep:'1'}}); stkFocus(); },
   matCancel:t => { const m = t.dataset.m, rd = m === 'dc' && F.dc && dcKind(F.dc) === 'rdc'; F[m] = null; ACT.nav({dataset:{k:m === 'mi' ? 'mat_in' : m === 'dc' ? (rd ? 'mat_rdc' : 'mat_dc') : m === 'ps' ? 'mat_ps' : 'mat_rn'}}); },
   matEdit:t => { if (t.dataset.m === 'sj') return SJACT.sjEdit(t); const m = t.dataset.m, d = D[MATCOL[m]].get(t.dataset.id); if (!d) return; F[m] = JSON.parse(JSON.stringify(d)); F[m].co = coOf(d, MATCOL[m]); (F[m].lines || []).forEach(l => { l.rateTyped = 1; l.gstTouched = 1; }); F.justSaved = ''; ACT.nav({dataset:{k:m === 'mi' ? 'mat_in_new' : m === 'rn' ? 'rn_new' : m === 'ps' ? 'ps_new' : (dcKind(d) === 'dc' ? 'dc_new' : 'rdc_new')}}); },
@@ -5417,6 +5444,10 @@ const NAV = [
   ['dlv_so','Pending SO',viewDlvSO,()=>dlvCanRaise()],['dlv_new','Delivery Request',viewDlvNew,()=>dlvCanRaise()],
   ['por_new','Raise PO Request',viewPorNew,()=>porCan()],['por_mine','Pending PO Request',viewPorMine,()=>!isTop() && !isPoDesk() && (role() === 'Executive' || role() === 'Manager')],['por_recv','Request Received',viewPorRecv,()=>porDesk()],
   ['dlv_my','Delivery Request',viewDlvMy,()=>dlvMenu() && !isDlvTeam() && role() === 'Executive'],['dlv_all','Delivery Request',viewDlvAll,()=>isDlvTeam() || isTop() || role() === 'Manager'],['dlv_done','Delivered',viewDlvDone,()=>dlvMenu()],['dlv_inv','Invoice Requests',viewDlvInv,()=>finDesk()],['dlv_trip','Trip sheet',viewTrip,()=>tripCan()],['dlv_trips','Trip sheets',viewTrips,()=>tripCan() || isTop()],['pb_pend','Pending Supplier Bills',viewPbPend,()=>!!me() && me().prDept !== 'Sales'],['pb_up','Upload Purchase Bill',viewPbUp,()=>!!me() && me().prDept !== 'Sales'],['pb_book','Invoice Booked',viewPbBook,()=>!!me() && me().prDept !== 'Sales'],['cpo_up','Upload Customer PO',viewCpoUp,()=>!!me() && cpoCan()],
+  ['cb_inv_item','Create Stock Item',()=>brv(viewInvItems),canCbe],['cb_inv_stock','Stock List',()=>brv(viewStock),canCbe],['cb_cls_stock','Closing Stock',()=>brv(viewClosing),canCbe],
+  ['cb_dc_new','Create Delivery Challan',()=>brv(()=>viewMatOut('dc','dc')),canCbe],['cb_rdc_new','Create Returnable DC',()=>brv(()=>viewMatOut('dc','rdc')),canCbe],['cb_mat_dc','Delivery Challan Register',()=>brv(()=>viewMatOut('dc')),canCbe],['cb_mat_rdc','Returnable DC Register',()=>brv(()=>viewMatOut('dc')),canCbe],
+  ['cb_rn_new','Create Receipt Note',()=>brv(()=>viewMatOut('rn','new')),canCbe],['cb_mat_rn','Receipt Note Register',()=>brv(()=>viewMatOut('rn')),canCbe],
+  ['cb_ps_new','Create Physical Stock',()=>brv(()=>viewPS('new')),canCbe],['cb_mat_ps','Physical Stock Register',()=>brv(()=>viewPS('list')),canCbe],['cb_cust_list','Customer List',()=>brv(viewCustList),canCbe],
   ['edits','Edit History',viewEdits,()=>true],
   ['activity','Activity log',viewActivity,()=>true]
 ];
@@ -5426,6 +5457,8 @@ const NAV = [
    ticked for the person's column. Admin, Sub Admins (and PR Sub Admins) are not limited. Managers use the "Managers" column, except
    Jayaraj and Velkumaran, who use their own department's column. Excoso counts as Purchase. Pages that are not in the matrix
    (Create, Backup) keep their old rule. Inside a page the old rules (whose data, edit, delete) do not change. */
+const BRNAV = new Set(NAV.map(n => n[0]).filter(k => /^cb_/.test(k)));
+const brv = fn => `<div class="brtag" role="note">📍 Coimbatore branch · its own stock, numbers and customers</div>` + fn();
 const ACL_OWN_DEPT = ['74d4815e-c232-48cd-9cea-dfaa56a21e48', 'b3c64770-a3dd-4fb9-baac-5b957db9e704'];
 const ACL_DEPTS = ['Sales', 'Purchase', 'Delivery', 'Branding', 'HR', 'Accounts', 'CRM'];
 function aclCol(u, id){
@@ -5473,13 +5506,17 @@ function render(){
   if (!forceRender && S.view === 'mail' && document.activeElement && document.activeElement.matches && document.activeElement.matches('#agtime,#defcc,#mto,#mcc')) return;
   // typing in the Delivery Request form: a background update (someone else saving) must not redraw the form under the cursor
   if (!forceRender && /^dlv_/.test(S.view) && document.activeElement && document.activeElement.matches && document.activeElement.matches('#main input:not([type=checkbox]):not([type=file]), #main textarea, #main select')) return;
-  if (!forceRender && /^inv_/.test(S.view) && document.activeElement && document.activeElement.matches && document.activeElement.matches('#main .card input, #main .card select')) return;
+  if (!forceRender && /^inv_/.test(SV()) && document.activeElement && document.activeElement.matches && document.activeElement.matches('#main .card input, #main .card select')) return;
   if (!forceRender && S.view === 'contacts' && document.activeElement && document.activeElement.matches && document.activeElement.matches('.ctto,.ctcc,.ctpn,.ctpto,.ctpcc')) return;
   if (S.view !== 'chat'){ S.chatWith = null; S.chatTab = 'all'; S.chatImg = null; }
   if (!forceRender && S.view === 'chat' && document.getElementById('chatpane')){ updateChat(); return; }
   forceRender = false;
+  const brWas = BRM; BRM = false;
   const nav = NAV.filter(n => n[3]());
   if (!nav.find(n => n[0] === S.view)) S.view = nav.find(n => n[0] === 'dashboard') ? 'dashboard' : (nav.find(n => n[0] === 'mat_in_new') || nav.find(n => n[0] === 'inv_stock') || nav.find(n => n[0] === 'smp_pend') || nav[0])[0];
+  BRM = /^cb_/.test(S.view);
+  // switching between the main pages and the Coimbatore branch: forms and page state of the other side are dropped
+  if (BRM !== brWas) ['dc', 'rn', 'ps', 'mi', 'stkI', 'csI', 'stkM', 'stkRet', 'cled', 'clform', 'invEdit', 'invCat', 'justSaved', 'dcty', 'climp'].forEach(x => { F[x] = x === 'dcty' ? (SV() === 'mat_rdc' ? 'rdc' : 'dc') : null; });
   const cur = nav.find(n => n[0] === S.view);
   const missedN = isTop() ? scoped().filter(missed).length : 0;
   app.innerHTML = `<div class="shell ${S.sideHidden ? 'nosd' : ''}"><aside class="side"><div class="brand"><div class="lgo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12M6 9h12M9 4c5 0 7 2 7 5s-2 5-7 5l7 6"/></svg></div><div><b>Customer Outstanding</b><small>Follow-up tracker</small></div></div>
@@ -6092,7 +6129,9 @@ async function exportX(){
 
 /* ---------- events ---------- */
 const ACT = {
-  nav:t => { S.editRow = null; F.avCnIn = ''; if (/^dlv_/.test(t.dataset.k) && !t.dataset.keep){ F.dlvI = null; F.dlvX = null; } if (/^(pay|rcpt|jv)_new$/.test(t.dataset.k) && !F.acvKeep && !t.dataset.keep) F.acv = null; F.acvKeep = false; if (/^mat_(pay|rcpt|jv)$/.test(t.dataset.k) && !t.dataset.keep && F.acView){ F.acView[t.dataset.k.slice(4)] = ''; } if (!/^mat_(pay|rcpt|jv)$/.test(t.dataset.k)){ ['pay', 'rcpt', 'jv'].forEach(x => { F['acRes_' + x] = null; }); } if (t.dataset.k === 'ledgers' && !t.dataset.keep){ F.ledI = null; F.ledRes = null; } if (t.dataset.k === 'mat_dc' && !t.dataset.keep) F.dcty = 'dc'; if (t.dataset.k === 'mat_rdc' && !t.dataset.keep) F.dcty = 'rdc'; if (t.dataset.k === 'inv_stock' && !t.dataset.keep){ F.stkI = ''; F.stkM = null; } if (t.dataset.k === 'cls_stock' && !t.dataset.keep){ F.csI = ''; F.stkM = null; } if (t.dataset.k === 'mat_po' && !t.dataset.keep) F.poView = ''; if (t.dataset.k !== 'mat_po') F.poXmlRes = null; if (F.matXmlRes && !F.matXmlRes.busy && !t.dataset.keep && t.dataset.k !== MX_REG[F.matXmlRes.pg]) F.matXmlRes = null; ['pi', 'so', 'si', 'cn', 'dn'].forEach(m => { if (t.dataset.k !== AVK[m].regK) F['avRes_' + m] = null; if (t.dataset.k === AVK[m].regK && !t.dataset.keep && F.avView) F.avView[m] = ''; }); if (!t.dataset.keep && !/_new$/.test(t.dataset.k)) F.stkRet = null; S.view = t.dataset.k; if (t.dataset.role){ F.cr = t.dataset.role; createMsg = ''; S.createOpen = true; } closeDrawer(); forceRender = true; render(); },
+  nav:t => { const d0 = t.dataset || {}, k0 = String(d0.k || ''), cb = /^cb_/.test(k0) || (!d0.portal && BRM && BRNAV.has('cb_' + k0)), kb = k0.replace(/^cb_/, '');
+    return ACT.navBase({dataset:{...d0, k:kb, brk:cb && BRNAV.has('cb_' + kb) ? 'cb_' + kb : ''}}); },
+  navBase:t => { S.editRow = null; F.avCnIn = ''; if (/^dlv_/.test(t.dataset.k) && !t.dataset.keep){ F.dlvI = null; F.dlvX = null; } if (/^(pay|rcpt|jv)_new$/.test(t.dataset.k) && !F.acvKeep && !t.dataset.keep) F.acv = null; F.acvKeep = false; if (/^mat_(pay|rcpt|jv)$/.test(t.dataset.k) && !t.dataset.keep && F.acView){ F.acView[t.dataset.k.slice(4)] = ''; } if (!/^mat_(pay|rcpt|jv)$/.test(t.dataset.k)){ ['pay', 'rcpt', 'jv'].forEach(x => { F['acRes_' + x] = null; }); } if (t.dataset.k === 'ledgers' && !t.dataset.keep){ F.ledI = null; F.ledRes = null; } if (t.dataset.k === 'mat_dc' && !t.dataset.keep) F.dcty = 'dc'; if (t.dataset.k === 'mat_rdc' && !t.dataset.keep) F.dcty = 'rdc'; if (t.dataset.k === 'inv_stock' && !t.dataset.keep){ F.stkI = ''; F.stkM = null; } if (t.dataset.k === 'cls_stock' && !t.dataset.keep){ F.csI = ''; F.stkM = null; } if (t.dataset.k === 'mat_po' && !t.dataset.keep) F.poView = ''; if (t.dataset.k !== 'mat_po') F.poXmlRes = null; if (F.matXmlRes && !F.matXmlRes.busy && !t.dataset.keep && t.dataset.k !== MX_REG[F.matXmlRes.pg]) F.matXmlRes = null; ['pi', 'so', 'si', 'cn', 'dn'].forEach(m => { if (t.dataset.k !== AVK[m].regK) F['avRes_' + m] = null; if (t.dataset.k === AVK[m].regK && !t.dataset.keep && F.avView) F.avView[m] = ''; }); if (!t.dataset.keep && !/_new$/.test(t.dataset.k)) F.stkRet = null; if (t.dataset.brk) t.dataset.k = t.dataset.brk; S.view = t.dataset.k; if (t.dataset.role){ F.cr = t.dataset.role; createMsg = ''; S.createOpen = true; } closeDrawer(); forceRender = true; render(); },
   billDelAll:() => { if (!isAdm()) return; openModal(`<h2>Delete all bill details?</h2><p>This permanently deletes all <b>${D.billing.size}</b> billing rows for every area. You can import them again from Excel afterwards. This cannot be undone.</p><div class="acts"><button class="btn" data-act="closeModal">No</button><button class="btn dng" data-act="billDelAllYes">Yes, delete all</button></div>`); },
   billDelAllYes:async t => { if (!isAdm()) return; t.disabled = true; const n = D.billing.size; const ok = await Store.delAll('billing'); if (ok) await logAct('Billing delete all', n + ' billing rows deleted'); closeModal(); forceRender = true; render(); },
   addBill:() => { if (canBill()) billModal(); },
@@ -7301,7 +7340,8 @@ render(); Store.init();
   let last = '';
   function items(){
     const missedN = isTop() ? scoped().filter(missed).length : 0;
-    return NAV.filter(n => n[3]()).map(n => {
+    const bw = BRM; BRM = false; let NV; try { NV = NAV.filter(n => n[3]()); } finally { BRM = bw; }
+    return NV.map(n => {
       const it = {k:n[0], label:n[1]};
       if (n[0] === 'create') it.children = (isAdm() ? ['Area','Sub Admin','Manager','Executive'] : ['Area','Manager','Executive']).map(r => ({k:'create', role:r, label:r}));
       if (n[0] === 'chat') it.badge = chatUnread();
@@ -7335,7 +7375,7 @@ render(); Store.init();
     if (ev.origin !== location.origin || ev.source !== parent) return;
     const d = ev.data; if (!d || d.type !== 'portal-go') return;
     const k = String(d.k || ''); if (!NAV.filter(n => n[3]()).some(n => n[0] === k)) return;
-    const t = {dataset:{k}}; if (k === 'create' && d.role) t.dataset.role = String(d.role);
+    const t = {dataset:{k, portal:'1'}}; if (k === 'create' && d.role) t.dataset.role = String(d.role);
     ACT.nav(t);
   });
   emit();

@@ -70,6 +70,7 @@ input:focus,select:focus{outline:2px solid #12a59455;border-color:#12a594}
 #nav .gh[data-g=purchase],#nav .gh[data-g=purchase]+.sub-l{--fg:#c2410c;--bg:#fff1e7}
 #nav .gh[data-g=delivery],#nav .gh[data-g=delivery]+.sub-l{--fg:#1d4ed8;--bg:#e8f0fe}
 #nav .gh[data-g=expenses],#nav .gh[data-g=expenses]+.sub-l{--fg:#9333ea;--bg:#f5ecff}
+#nav .gh[data-g=cbe],#nav .gh[data-g=cbe]+.sub-l{--fg:#1d6b3c;--bg:#e8f3ec}
 #nav .gh[data-g=inventory],#nav .gh[data-g=inventory]+.sub-l{--fg:#b45309;--bg:#fff7e0}
 #nav .gh[data-g=accounts],#nav .gh[data-g=accounts]+.sub-l{--fg:#be185d;--bg:#fdeaf3}
 #nav .gh[data-g=admin],#nav .gh[data-g=admin]+.sub-l{--fg:#475569;--bg:#eef1f5}
@@ -288,7 +289,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261210054629';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261210062026';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -380,6 +381,7 @@ const defaultView = () => allowedViews()[0];
 const CHEV = '<svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>';
 const GICON = {
   alert:'<svg class="gi" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg>',
+  cbe:'<svg class="gi" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
   inventory:'<svg class="gi" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>',
   mail:'<svg class="gi" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>',
   contacts:'<svg class="gi" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 17c.8-2 2.5-3 4.5-3s3.7 1 4.5 3"/></svg>',
@@ -496,6 +498,9 @@ function buildNav(){
   // 6 Inventory: create stock item, stock list, closing stock, physical stock, then the masters
   const inv = [get('inv_item'), get('inv_stock'), get('cls_stock'), vch('mat_ps', 'ps_new'), vch('mat_sj', 'sj_new'), ...['inv_brand', 'inv_cat', 'inv_sub', 'inv_unit', 'inv_gst'].map(get)].filter(Boolean);
   if (inv.length) h += groupHTML('inventory', 'Inventory', sub(inv), anyOn(inv));
+  // 6b Coimbatore branch (10-12-2026): its own stock, DC / RDC / RN / physical stock and customers, separate from everything else
+  const cbe = [get('cb_inv_item'), get('cb_inv_stock'), get('cb_cls_stock'), vch('cb_mat_rdc', 'cb_rdc_new'), vch('cb_mat_dc', 'cb_dc_new'), vch('cb_mat_rn', 'cb_rn_new'), vch('cb_mat_ps', 'cb_ps_new'), get('cb_cust_list')].filter(Boolean);
+  if (cbe.length) h += groupHTML('cbe', 'Coimbatore', sub(cbe), anyOn(cbe) || (current === 'outstanding' && /^cb_/.test(view)));
   // 7 Accounts: customer outstanding, collection, billing, receipt, payment, journal, ledgers
   const acc = [get('ledgers'), get('outstanding'), get('cus_out'), get('collection'), vch('mat_rcpt', 'rcpt_new'), vch('mat_pay', 'pay_new'), vch('mat_jv', 'jv_new')].filter(Boolean);
   if (acc.length) h += groupHTML('accounts', 'Accounts', sub(acc), anyOn(acc));

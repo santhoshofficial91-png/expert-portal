@@ -1,0 +1,2 @@
+-- Coimbatore branch: cbe_* docs readable/writable only by Admin, Sub Admins, Shankar and his executives (restrictive policies)
+-- function public.is_cbe_user(); policies cbe_sel / cbe_ins / cbe_upd on public.docs (applied 10-12-2026)
