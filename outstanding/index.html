@@ -402,7 +402,11 @@ select.mdi.dlvy{background:#fde047;color:#713f12;font-weight:700;border-color:#e
 .trk-done .trki{background:#15803d}.trk-bad .trki{background:#b45309}
 .trkx{font-size:14px;line-height:1.5;color:#374151;padding-top:1px}.trks{font-weight:500;color:#111827}.trkp{white-space:pre-wrap}
 @media (max-width:640px){.trkl li{grid-template-columns:88px 32px 1fr;gap:0 8px}.trkl li::before{left:calc(88px + 8px + 15px)}.trki{width:32px;height:32px}.trkd{font-size:12px}.trkx{font-size:13px}}
-th.tsh{cursor:pointer;user-select:none;white-space:nowrap}th.tsh:hover{text-decoration:underline}th.tsh::after{content:attr(data-tsd);margin-left:4px;font-size:10px}th.tsh:focus-visible{outline:2px solid #4f46e5;outline-offset:-2px}</style>
+th.tsh{cursor:pointer;user-select:none;white-space:nowrap}th.tsh:hover{text-decoration:underline}th.tsh::after{content:attr(data-tsd);margin-left:4px;font-size:10px}th.tsh:focus-visible{outline:2px solid #4f46e5;outline-offset:-2px}/* Every list / register / report (Santhosh 10-12-2026, for everyone): the row under the mouse, or the row moved to with ↑ ↓, is yellow end to end.
+   Entry rows (with typing boxes), filter rows and total rows stay as they are. */
+@media (hover:hover){#main tbody tr:not(.cfr):not(.frow):not(.ttop):not(:has(input:not([type=checkbox]),textarea)):hover > td{background:#fcd34d!important;color:#111!important}}
+#main tbody tr.kbsel > td{background:#fcd34d!important;color:#111!important}
+</style>
 </head>
 <body>
 <div id="app"></div>
@@ -7469,6 +7473,24 @@ render(); Store.init();
   document.addEventListener('keydown', function(e){ var th = e.target.closest && e.target.closest('th.tsh'); if (th && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); hit(th); } });
 })();
 
+</script>
+<script>
+/* ↑ ↓ on any list: moves a yellow bar through the rows of the list last pointed at or clicked (or the first list on the page); Enter opens
+   the row when the row itself opens something. Not while typing in a box. (Santhosh 10-12-2026) */
+(function(){var ROOT='#main',lastT=null;
+ function rowsOf(t){return [].filter.call(t.tBodies[0]?t.tBodies[0].rows:[],function(r){return r.offsetParent&&!r.classList.contains('cfr')&&!r.classList.contains('frow')&&!r.classList.contains('ttop')&&!r.querySelector('td[colspan]:only-child')&&!r.querySelector('input:not([type=checkbox]),textarea')})}
+ function root(){return document.querySelector(ROOT)}
+ document.addEventListener('mouseover',function(e){var r=e.target.closest&&e.target.closest(ROOT+' tbody tr');if(r){lastT=r.closest('table');var o=document.querySelector(ROOT+' tr.kbsel');if(o&&o!==r)o.classList.remove('kbsel')}},true);
+ document.addEventListener('click',function(e){var r=e.target.closest&&e.target.closest(ROOT+' tbody tr');if(r)lastT=r.closest('table')},true);
+ document.addEventListener('keydown',function(e){if(e.key!=='ArrowDown'&&e.key!=='ArrowUp'&&e.key!=='Enter')return;if(e.altKey||e.ctrlKey||e.metaKey)return;
+  var a=document.activeElement;if(a&&(/^(INPUT|SELECT|TEXTAREA|BUTTON|A)$/.test(a.tagName)||a.isContentEditable||(a.tagName==='TR'&&a.classList.contains('clk'))))return;
+  if(document.querySelector('.modal-open,#ov:not(.hide) .card,[role=dialog]:not([hidden])'))return;
+  var R=root();if(!R)return;var cur=R.querySelector('tr.kbsel');
+  if(e.key==='Enter'){if(cur&&cur.dataset.act){e.preventDefault();cur.click()}return}
+  var t=(cur&&cur.closest('table'))||(lastT&&R.contains(lastT)&&lastT.offsetParent?lastT:null)||[].find.call(R.querySelectorAll('table'),function(x){return x.offsetParent&&rowsOf(x).length});if(!t)return;
+  var L=rowsOf(t);if(!L.length)return;var i=L.indexOf(cur),n=e.key==='ArrowDown'?(i<0?0:Math.min(L.length-1,i+1)):(i<0?0:Math.max(0,i-1));
+  e.preventDefault();if(cur)cur.classList.remove('kbsel');L[n].classList.add('kbsel');L[n].scrollIntoView({block:'nearest'})});
+})();
 </script>
 </body>
 </html>
