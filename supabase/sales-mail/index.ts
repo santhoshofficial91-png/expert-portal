@@ -4,10 +4,10 @@ import { ImapFlow } from 'npm:imapflow@1.0.164';
 import { simpleParser } from 'npm:mailparser@3.7.1';
 import * as XLSX from 'npm:xlsx@0.18.5';
 
-// Salesman outstanding mails (Santhosh, 11-12-2026). Customer Outstanding page → tick the areas → two buttons:
-//  - "Send mail" (mode 'out'): the open invoices of the ticked areas to the area's sales person (To) and their manager (CC).
+// Salesman outstanding mails (Santhosh, 11-12-2026). Customer Outstanding page → tick the invoices → two buttons:
+//  - "Send mail" (mode 'out'): the ticked invoices to the area's sales person (To) and their manager (CC).
 //    Body: one line per customer (invoices, pending, overdue); Excel: invoice-wise. No reminders.
-//  - "Send mail – Salesman" (mode 'sales'): two lists – invoices already due, and invoices falling due within the next 3 days.
+//  - "Send mail – Salesman" (mode 'sales'): of the ticked invoices, two lists – already due, and falling due within the next 3 days (others are left out).
 //    Body: one line per customer with the total of its invoices, under two headings; Excel: one file, two sheets, invoice-wise.
 //    The sales person must reply to the mail (acknowledgement). Until a reply comes from the sales person (a To address), a reminder
 //    goes in the same Gmail thread every day (Mon–Sat, from 10:00 IST) with the lists as on that day.
@@ -43,15 +43,19 @@ async function people() {
   const U = (await all('users')).map((r) => ({ ...r.data, id: r.id })).filter((u) => u.active !== false && (!Array.isArray(u.mods) || u.mods.includes('out')));
   return { U, byId: new Map(U.map((u) => [u.id, u])) };
 }
-async function openRows(areas: string[]) {
-  const set = new Set(areas);
-  return (await all('entries')).map((r) => ({ ...r.data, id: r.id })).filter((e) => set.has(e.sub) && e.status !== 'Paid' && (+e.amount || 0) > 0);
+// 11-12-2026 (Santhosh): the invoices ticked one by one on Customer Outstanding (not whole areas)
+async function openRows(ids: string[]) {
+  const out: any[] = [];
+  for (let i = 0; i < ids.length; i += 200) { const { data, error } = await admin.from('docs').select('id,data').eq('col', 'entries').in('id', ids.slice(i, i + 200)); if (error) throw new Error(error.message); out.push(...(data || [])); }
+  return out.map((r) => ({ ...r.data, id: r.id })).filter((e) => e.status !== 'Paid' && (+e.amount || 0) > 0);
 }
-// groups: one mail per set of sales persons (a person with several ticked areas gets one mail)
-async function plan(areas: string[], mode: string) {
+// groups: one mail per set of sales persons (a person with invoices of several areas gets one mail)
+async function plan(ids: string[], mode: string) {
   const { U, byId } = await people();
-  const rows = await openRows(areas), today = TODAY(), till = addD(today, 3);
+  const rows = await openRows(ids), today = TODAY(), till = addD(today, 3);
+  const areas = [...new Set(rows.map((e) => String(e.sub || '')))];
   const G = new Map<string, any>(), skipped: string[] = [];
+  if (rows.length < ids.length) skipped.push(`${ids.length - rows.length} ticked invoice(s) are already Paid or not found`);
   for (const a of areas) {
     const ex = U.filter((u) => u.role === 'Executive' && (u.subs || []).includes(a));
     if (!ex.length) { skipped.push(`${a}: no sales person has this area`); continue; }
@@ -65,7 +69,9 @@ async function plan(areas: string[], mode: string) {
   for (const g of G.values()) {
     const R = rows.filter((e) => g.areas.includes(e.sub));
     const due = R.filter((e) => e.due && e.due <= today), up = R.filter((e) => e.due && e.due > today && e.due <= till);
-    if (mode === 'sales' && !due.length && !up.length) { skipped.push(`${g.areas.join(', ')}: nothing due and nothing due in the next 3 days`); continue; }
+    const later = R.length - due.length - up.length;
+    if (mode === 'sales' && later > 0) skipped.push(`${g.areas.join(', ')}: ${later} ticked invoice(s) are not due within 3 days – left out of the salesman mail`);
+    if (mode === 'sales' && !due.length && !up.length) { skipped.push(`${g.areas.join(', ')}: none of the ticked invoices is due or due in the next 3 days`); continue; }
     if (mode === 'out' && !R.length) { skipped.push(`${g.areas.join(', ')}: no open invoices`); continue; }
     const to = uniq(g.execs.map((u: any) => u.email));
     const mgr = [...new Set(g.execs.map((u: any) => u.managerId).filter(Boolean))].map((id) => byId.get(id as string)).filter((u: any) => u && okMail(u.email));
@@ -199,8 +205,8 @@ async function runCron() {
       const t = await getDoc(id);
       if (!t || t.closedAt || t.ackAt || t.lastDay === today) continue;
       try {
-        const { mails } = await plan(t.areas || [], 'sales');
-        const m = mails.find((x) => x.areas.some((a: string) => (t.areas || []).includes(a)));
+        const { mails } = await plan(t.ids || [], 'sales');
+        const m = mails[0];
         if (!m) { await putDoc(id, { ...t, closedAt: new Date().toISOString(), closedWhy: 'Nothing due any more', lastDay: today }); continue; }
         const remN = (t.remCount || 0) + 1, to = t.to || m.to, cc = t.cc || m.cc;
         const r = await send({ t, id, to, cc, subject: t.subject, html: mailHtml({ ...m, names: t.names || m.names }, 'sales', today, remN), file: excel(m, 'sales', today) });
@@ -241,9 +247,9 @@ Deno.serve(async (req) => {
     }
 
     const mode = body.mode === 'sales' ? 'sales' : 'out';
-    const areas = (Array.isArray(body.areas) ? body.areas : []).map((x: unknown) => String(x)).filter(Boolean).slice(0, 60);
-    if (!areas.length) return json({ error: 'Tick the areas first' }, 400);
-    const { mails, skipped, today } = await plan(areas, mode);
+    const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map((x: unknown) => String(x)).filter(Boolean))].slice(0, 1000) as string[];
+    if (!ids.length) return json({ error: 'Tick the invoices first' }, 400);
+    const { mails, skipped, today } = await plan(ids, mode);
     const subj = (m: any) => (mode === 'sales' ? 'Payment Due & Upcoming Due (3 days) - ' : 'Customer Outstanding - ') + m.areas.join(', ') + ' - ' + fd(today);
 
     if (body.action === 'preview') return json({ ok: true, ready: !!MAIL_PASS, from: MAIL_USER, skipped, mails: mails.map((m) => ({ names: m.names, mgrNames: m.mgrNames, areas: m.areas, to: m.to, cc: m.cc, subject: subj(m), html: mailHtml(m, mode, today), due: summary(m.due), up: summary(m.up), all: summary(m.rows) })) });
@@ -256,12 +262,12 @@ Deno.serve(async (req) => {
       try {
         const id = 'sm_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), subject = subj(m);
         const r = await send({ t: null, id, to: m.to, cc: m.cc, subject, html: mailHtml(m, mode, today), file: excel(m, mode, today) });
-        await putDoc(id, { kind: mode, execIds: m.execIds, names: m.names, mgrNames: m.mgrNames, areas: m.areas, to: m.to, cc: m.cc, subject, count: 1, remCount: 0, refs: [r.msgId], lastId: r.msgId,
+        await putDoc(id, { kind: mode, ids: (mode === 'sales' ? [...m.due, ...m.up] : m.rows).map((e: any) => e.id), execIds: m.execIds, names: m.names, mgrNames: m.mgrNames, areas: m.areas, to: m.to, cc: m.cc, subject, count: 1, remCount: 0, refs: [r.msgId], lastId: r.msgId,
           lastAt: r.now.toISOString(), startedAt: r.now.toISOString(), lastHtml: r.full.length > 300000 ? '' : r.full, lastDay: today, by: user.id, byName: me.name || '', from: MAIL_USER,
           ...(mode === 'out' ? { closedAt: r.now.toISOString(), closedWhy: 'No reply needed (outstanding mail)' } : {}),
           log: [{ at: r.now.toISOString(), by: user.id, byName: me.name || '', auto: false, due: summary(m.due), up: summary(m.up), all: summary(m.rows) }] });
         // an older unanswered salesman mail to the same person stops: the new mail carries the lists of today
-        for (const o of open.filter(({ t }) => (t.execIds || []).join('+') === m.execIds.join('+') || (t.areas || []).some((a: string) => m.areas.includes(a))))
+        for (const o of open.filter(({ t }) => [...(t.execIds || [])].sort().join('+') === [...m.execIds].sort().join('+')))
           await putDoc(o.id, { ...o.t, closedAt: r.now.toISOString(), closedWhy: 'A new salesman mail was sent' });
         done.push({ names: m.names, areas: m.areas, to: m.to });
       } catch (e) { errs.push(m.names.join(', ') + ': ' + (e as Error).message); }

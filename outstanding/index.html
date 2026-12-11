@@ -184,7 +184,6 @@ tbody tr[data-act]:hover{background:var(--info-bg)}
 .atile small{color:var(--ink3);font-size:12px}
 .atile.on{background:var(--h);border-color:var(--h);box-shadow:0 10px 24px color-mix(in srgb,var(--h) 40%,transparent)}
 .atile.on b,.atile.on .am,.atile.on small{color:#fff}.atile.on::before{background:rgba(255,255,255,.55)}
-.atw{position:relative;display:flex;min-width:0}.atw>.atile{flex:1;min-width:0}.atw.all{grid-column:span 2}.atile.tkp{padding-left:40px}.atw>.arsel{position:absolute;left:16px;top:14px;width:17px;height:17px;z-index:2;margin:0;cursor:pointer}
 .atile.all{grid-column:span 2;background:linear-gradient(120deg,#3b27c9,#8b3ae6 60%,#d3217a);border:0}
 .atile.all b,.atile.all .am,.atile.all small{color:#fff}.atile.all::before{display:none}.atile.all .am{font-size:22px}
 .atile.all.on{outline:3px solid #ffb454;outline-offset:2px}
@@ -4505,6 +4504,7 @@ let loginErr = '', setupErr = '', pendingImport = null;
 
 /* ---------- table ---------- */
 const COLS = {
+  tk:{h:'<input type="checkbox" class="iselall" aria-label="Tick all invoices on this page" title="Tick all on this page">', s:e=>(F.invSel && F.invSel.has(e.id)) ? 0 : 1, c:e=>`<input type="checkbox" class="isel" data-id="${esc(e.id)}" ${F.invSel && F.invSel.has(e.id) ? 'checked' : ''} aria-label="Tick ${esc(e.ref || e.party)} for mail">`},
   sub:{h:'Area', s:e=>e.sub, c:e=>S.editRow === e.id && isTop() ? `<select class="ie" data-ie="sub" aria-label="Area">${allSubs().map(s => `<option ${e.sub === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>` : esc(e.sub)},
   date:{h:'Date', s:e=>e.date||'', c:e=>S.editRow === e.id && isTop() ? `<input class="ie" type="date" data-ie="date" value="${e.date || ''}" aria-label="Date">` : fmtD(e.date)},
   ref:{h:'Ref No', s:e=>e.ref||'', c:e=>S.editRow === e.id && isTop() ? `<input class="ie" data-ie="ref" value="${esc(e.ref || '')}" aria-label="Ref No" style="width:130px">` : e.ref ? `<span class="mono">${esc(e.ref)}</span>` : '<span class="mut">—</span>'},
@@ -4550,7 +4550,7 @@ function table(rows, keys, opts = {}){
   const foot = opts.foot === false ? '' : `<tfoot><tr>${keys.map((k,i) => k === (keys.includes('party') ? 'party' : keys[0]) ? `<td>${rows.length} invoice${rows.length === 1 ? '' : 's'}</td>` : (k === 'amount' ? `<td class="r num">${money(total)}</td>` : '<td></td>')).join('')}</tr></tfoot>`;
   if (!rows.length) return `<div class="tw"><div class="empty">${opts.empty || 'No invoices match.'}</div></div>`;
   const ttop = ai >= 0 && opts.foot !== false ? `<tr class="ttop">${keys.map((k,i) => k === 'amount' ? `<td class="r num">${money(total)}</td>` : (i === ai - 1 ? `<td class="r">Total (${rows.length})</td>` : '<td></td>')).join('')}</tr>` : '';
-  return `<div class="tw"><table><thead>${ttop}<tr>${keys.map(k => `<th class="${COLS[k].r ? 'r' : ''}" ${k === 'act' ? '' : `data-act="sort" data-k="${k}"`}>${COLS[k].h}${F.sort === k ? (F.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>${body}</tbody>${ai >= 0 ? foot : ''}</table></div>${opts.page ? pager(F.page, pages, sorted.length, PG) : (sorted.length > cap ? `<p class="mut">Showing first ${cap} of ${sorted.length}. Narrow the filters to see the rest.</p>` : '')}`;
+  return `<div class="tw"><table><thead>${ttop}<tr>${keys.map(k => `<th class="${COLS[k].r ? 'r' : ''}" ${k === 'act' || k === 'tk' ? '' : `data-act="sort" data-k="${k}"`}>${k === 'tk' && shown.length && shown.every(e => F.invSel && F.invSel.has(e.id)) ? COLS[k].h.replace('<input ', '<input checked ') : COLS[k].h}${F.sort === k ? (F.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>${body}</tbody>${ai >= 0 ? foot : ''}</table></div>${opts.page ? pager(F.page, pages, sorted.length, PG) : (sorted.length > cap ? `<p class="mut">Showing first ${cap} of ${sorted.length}. Narrow the filters to see the rest.</p>` : '')}`;
 }
 
 /* ---------- views ---------- */
@@ -4732,17 +4732,15 @@ function viewOutstanding(){
   const subs = mySubs().filter(s => F.sub === s || active(scoped()).some(e => e.sub === s));
   const HUES = ['#5b3df5','#e11d74','#0ea5e9','#12a594','#e08a00','#7c3aed','#e5484d','#0891b2','#4d9a1f','#c026d3'];
   const lab = s => { const n = execs().filter(u => (u.subs || []).includes(s)).map(u => u.name); return n.length ? s + ' / ' + n.join(', ') : s; };
-  // Admin / Sub Admin: a tick box before each area → Send mail / Send mail – Salesman (Santhosh, 11-12-2026)
-  const tk = isTop(), AS = F.arSel || (F.arSel = new Set()), allT = subs.length > 0 && subs.every(s => AS.has(s));
-  const tabs = ['All', ...subs].map((s, i) => { const r = s === 'All' ? base : base.filter(e => e.sub === s); const b = `<button class="atile ${s === 'All' ? 'all' : ''} ${F.sub === s ? 'on' : ''}${tk ? ' tkp' : ''}" style="--h:${HUES[(i - 1 + HUES.length) % HUES.length]}" data-act="tab" data-k="${esc(s)}" aria-pressed="${F.sub === s}"><b title="${esc(lab(s))}">${s === 'All' ? 'All areas' : esc(lab(s))}</b><span class="am">${compact(sum(r))}</span><small>${r.length} inv.</small></button>`;
-    return tk ? `<div class="atw${s === 'All' ? ' all' : ''}"><input type="checkbox" class="arsel" data-k="${esc(s)}" ${s === 'All' ? (allT ? 'checked' : '') : (AS.has(s) ? 'checked' : '')} aria-label="${s === 'All' ? 'Tick all areas' : 'Tick ' + esc(s) + ' for mail'}" title="${s === 'All' ? 'Tick all areas' : 'Tick for mail'}">${b}</div>` : b; }).join('');
-  const nAr = subs.filter(s => AS.has(s)).length;
+  const tabs = ['All', ...subs].map((s, i) => { const r = s === 'All' ? base : base.filter(e => e.sub === s); return `<button class="atile ${s === 'All' ? 'all' : ''} ${F.sub === s ? 'on' : ''}" style="--h:${HUES[(i - 1 + HUES.length) % HUES.length]}" data-act="tab" data-k="${esc(s)}" aria-pressed="${F.sub === s}"><b title="${esc(lab(s))}">${s === 'All' ? 'All areas' : esc(lab(s))}</b><span class="am">${compact(sum(r))}</span><small>${r.length} inv.</small></button>`; }).join('');
+  // Admin / Sub Admin: tick the invoices (first column) → Send mail / Send mail – Salesman (Santhosh, 11-12-2026)
+  const tk = isTop(), IS = F.invSel || (F.invSel = new Set()); [...IS].forEach(id => { const e = D.entries.get(id); if (!e || e.status === 'Paid') IS.delete(id); }); const nAr = IS.size;
   const rows = filtered();
   const ex = isMgrUp() ? `<select data-f="exec" aria-label="Assigned to"><option value="">All executives</option><option value="_none" ${F.exec === '_none' ? 'selected' : ''}>Unassigned</option>${execs().map(u => `<option value="${u.id}" ${F.exec === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>` : '';
   const dq = scoped().filter(e => e.status !== 'Paid' && issuesOf(e).length).length;
   return `<div class="head"><div><h1>Outstanding</h1><p class="sub">All areas on one screen. Pick an area to filter the list.</p></div>
     <div class="bar" style="margin:0">${XB('exportOut')}<button class="btn" data-act="toggleAreas" aria-expanded="${!S.hideAreas}">${S.hideAreas ? 'Show areas' : 'Hide areas'}</button>${canInv() ? '<button class="btn pri" data-act="addEntry">+ Add invoice</button>' : ''}</div></div>
-    ${tk && !S.hideAreas ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px"><button class="btn pri" data-act="smGo" data-k="out" ${nAr ? '' : 'disabled'}>✉ Send mail${nAr ? ' (' + nAr + ')' : ''}</button><button class="btn pri" data-act="smGo" data-k="sales" ${nAr ? '' : 'disabled'}>✉ Send mail – Salesman${nAr ? ' (' + nAr + ')' : ''}</button><span class="mut" style="font-size:12.5px">Tick the areas. Send mail: the open invoices to the area's sales person and their manager. Salesman: invoices due + due within 3 days; reminders every day until the sales person replies.</span></div>` : ''}
+    ${tk ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px"><button class="btn pri" data-act="smGo" data-k="out" ${nAr ? '' : 'disabled'}>✉ Send mail${nAr ? ' (' + nAr + ')' : ''}</button><button class="btn pri" data-act="smGo" data-k="sales" ${nAr ? '' : 'disabled'}>✉ Send mail – Salesman${nAr ? ' (' + nAr + ')' : ''}</button>${nAr ? '<button class="btn sm" data-act="smClr">Clear ticks</button>' : ''}<span class="mut" style="font-size:12.5px">Tick the invoices (first column). Send mail: the ticked invoices to the area's sales person and their manager. Salesman: the ticked invoices that are due or due within 3 days; a reminder every day until the sales person replies.</span></div>` : ''}
     ${isTop() && F.sub === 'All' && !F.c_sub && [...scoped()].some(missed) ? `<div class="note bad" style="margin-bottom:10px" role="alert">${scoped().filter(missed).length} invoice(s) missed their Expected Date. They are highlighted in red.</div>` : ''}
     ${scoped().some(rcShort) ? `<div class="note" style="margin-bottom:10px;background:#fff4d6;border-color:#f59e0b" role="status">${scoped().filter(rcShort).length} invoice(s) got a payment more than 2% short of the pending amount. They are highlighted in orange; check them and set the status yourself.</div>` : ''}
     ${S.hideAreas ? '' : `<div class="areas">${tabs}</div>`}
@@ -4750,7 +4748,7 @@ function viewOutstanding(){
       ${S.hideAreas ? `<label class="sf"><span>Area list</span><select data-f="sub" aria-label="Area"><option value="All">All areas</option>${subs.map(s => `<option ${F.sub === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>` : ''}
       </div>
     ${anyFilter() ? `<div class="sfon" role="status">🔎 Search is ON — showing only matching invoices: <span>${[...SF.filter(([k]) => !DRS[k] && (F['c_' + k] || '').trim()).map(([k, h]) => h + ' = "' + esc(F['c_' + k].trim()) + '"'), ...DRK.filter(k => F[DRS[k][1]] || F[DRS[k][2]]).map(k => (k === 'exp' && F.fromWeek ? 'Expected this week' : DRS[k][0]) + ' = ' + drTxt(F[DRS[k][1]], F[DRS[k][2]]))].join(' · ')}</span><button class="btn sm" data-act="clearF">Clear search</button></div>` : ''}
-    ${table(rows, F.sub === 'All' ? [...['sub','date','ref','party','amount','due','od','status','exp','rem'], ...(isAdm() ? ['del'] : [])] : [...['sub','date','ref','party','amount','due','od','status', 'act', 'exp', 'rem'], ...(isAdm() ? ['del'] : [])], {page:true})}`;
+    ${table(rows, [...(tk ? ['tk'] : []), ...(F.sub === 'All' ? [...['sub','date','ref','party','amount','due','od','status','exp','rem'], ...(isAdm() ? ['del'] : [])] : [...['sub','date','ref','party','amount','due','od','status', 'act', 'exp', 'rem'], ...(isAdm() ? ['del'] : [])])], {page:true})}`;
 }
 function viewParties(){
   const rows = active(scoped()); const m = {};
@@ -7256,24 +7254,25 @@ function smPreview(mode, P){ return new Promise(res => {
   const done = v => { o.remove(); document.removeEventListener('keydown', kd); res(v); }, kd = e => { if (e.key === 'Escape') done(false); };
   document.body.appendChild(o); o.querySelector('#sm_no').onclick = () => done(false); const ok = o.querySelector('#sm_ok'); if (ok) ok.onclick = () => done(true);
   o.addEventListener('click', e => { if (e.target === o) done(false); }); document.addEventListener('keydown', kd); (ok || o.querySelector('#sm_no')).focus(); }); }
-document.addEventListener('change', ev => { const t = ev.target; if (!t.classList || !t.classList.contains('arsel')) return;
-  const AS = F.arSel || (F.arSel = new Set()), k = t.dataset.k;
-  if (k === 'All') document.querySelectorAll('#main .arsel').forEach(x => { if (x.dataset.k !== 'All'){ if (t.checked) AS.add(x.dataset.k); else AS.delete(x.dataset.k); } });
-  else if (t.checked) AS.add(k); else AS.delete(k);
+document.addEventListener('change', ev => { const t = ev.target; if (!t.classList || !(t.classList.contains('isel') || t.classList.contains('iselall'))) return;
+  const IS = F.invSel || (F.invSel = new Set());
+  if (t.classList.contains('iselall')) document.querySelectorAll('#main .isel').forEach(x => { if (t.checked) IS.add(x.dataset.id); else IS.delete(x.dataset.id); });
+  else if (t.checked) IS.add(t.dataset.id); else IS.delete(t.dataset.id);
   forceRender = true; render(); });
 const SMACT = {
   smGo:async t => { if (!isTop()) return; const mode = t.dataset.k === 'sales' ? 'sales' : 'out';
-    const areas = [...(F.arSel || [])].filter(a => mySubs().includes(a)); if (!areas.length){ toast('Tick the areas first.'); return; }
-    toast('Preparing the mails…'); const P = await smCall({action:'preview', mode, areas});
+    const ids = [...(F.invSel || [])].filter(id => D.entries.has(id)); if (!ids.length){ toast('Tick the invoices first.'); return; }
+    toast('Preparing the mails…'); const P = await smCall({action:'preview', mode, ids});
     if (P.error){ toast('Could not prepare the mails: ' + P.error); return; }
     if (!P.ready){ toast('Mail is not set up for ' + (P.from || 'finance@') + '.'); return; }
     if (!await smPreview(mode, P)) return;
     const n = P.mails.length;
     if (!await dlvAsk('Are you sure?', `${n} mail${n === 1 ? '' : 's'} will go now to ${P.mails.map(m => m.names.join(', ')).join('; ')} and cannot be called back. Send?`, 'Yes, send', 'Cancel', true)) return;
-    toast('Sending…'); const r = await smCall({action:'send', mode, areas});
+    toast('Sending…'); const r = await smCall({action:'send', mode, ids});
     if (r.error){ toast('Mail not sent: ' + r.error); return; }
     if (r.errs && r.errs.length) toast(`Sent ${r.sent}; failed: ${r.errs.join('; ')}`); else toastOk(`Mail sent to ${r.sent} sales person${r.sent === 1 ? '' : 's'}.`);
-    F.arSel = new Set(); smReload(); forceRender = true; render(); },
+    F.invSel = new Set(); smReload(); forceRender = true; render(); },
+  smClr:() => { F.invSel = new Set(); forceRender = true; render(); },
   mTab:t => { F.mtab = t.dataset.k; F.mparty = ''; forceRender = true; render(); },
   smCheck:async () => { toast('Checking replies…'); const r = await smCall({action:'check'}); if (r.error){ toast(r.error); return; } toastOk(r.replied ? r.replied + ' new repl' + (r.replied === 1 ? 'y' : 'ies') + ' found.' : 'No new replies.'); smReload(); },
   smStop:async t => { const d = D.salesmail.get(t.dataset.id); if (!d) return; if (!await dlvAsk('Stop the reminders?', `No more reminders will go to ${(d.names || []).join(', ')} for this mail. The mail stays in the list.`, 'Stop reminders', 'Cancel', true)) return;
