@@ -1259,7 +1259,8 @@ window.advRun=async function(files,log,kind){var ex=kind==='exp',out=[];var item
  if(out.some(function(o){return o.ok}))await save();
  if(paidNow.length){var sent=await (ex?advChatE:advChat)(paidNow);out.forEach(function(o){var x=sent[o.id];if(x)o.msg+=' · '+x})}
  if(ex)Object.keys(PDFS).forEach(function(id){var r=EXP.filter(function(y){return y[0]===id})[0];if(r)advKeep('exp',id,PDFS[id],(r[19]||{}).ref)});
- if(paidNow.length&&!ex){if(log)log('Sending payment advice mails ...');var ml=await advMail(paidNow,PDFS,'pay');if(window.advmReload)window.advmReload();out.forEach(function(o){var x=ml[o.id];if(x)o.msg+=' · '+x})}
+ /* expense advices too: the mail goes at import like the supplier ones; whatever did not go is sent by the 7 pm job (adv-eod), Santhosh 11-12-2026 */
+ if(paidNow.length){if(log)log('Sending payment advice mails ...');var ml=await advMail(paidNow,PDFS,ex?'exp':'pay');if(window.advmReload)window.advmReload();out.forEach(function(o){var x=ml[o.id];if(x)o.msg+=' · '+x})}
  return out};
 /* each request that just became Paid: its payment advice goes to the requester's chat (the Chat box in the portal) */
 async function advChat(L){var res={};for(var r of L){var to=r[21];if(!to){res[r[0]]='no requester to send the advice to';continue}if(to===ME.id){res[r[0]]='advice not sent to chat (your own request)';continue}

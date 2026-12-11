@@ -41,11 +41,15 @@ const url = Deno.env.get('SUPABASE_URL')!;
 const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 const getDoc = async (col: string, id: string) => (await admin.from('docs').select('data').eq('col', col).eq('id', id).maybeSingle()).data?.data ?? null;
 
+// x-internal: the 7 pm job (function adv-eod) sends one request's advice mail as the payment admin (Santhosh 11-12-2026)
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
     // self-test (server key only): Gmail login check + a test mail to accounts@ itself
     const ck = req.headers.get('x-cron-key');
+    // the 7 pm job calling itself for one request: acts as the payment admin
+    const ik = req.headers.get('x-internal'); let internal = false;
+    if (ik) { const { data: s0 } = await admin.from('app_secrets').select('v').eq('k', 'mail_cron').maybeSingle(); if (!s0 || s0.v !== ik) return json({ error: 'Bad key' }, 401); internal = true; }
     if (ck) {
       const { data: s } = await admin.from('app_secrets').select('v').eq('k', 'mail_cron').maybeSingle();
       if (!s || s.v !== ck) return json({ error: 'Bad key' }, 401);
@@ -57,9 +61,9 @@ Deno.serve(async (req) => {
       return json({ ready: true, from: FROM, test: 'sent to ' + FROM });
     }
     const caller = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } } });
-    const { data: { user } } = await caller.auth.getUser();
+    const { data: { user } } = internal ? { data: { user: { id: 'auto' } as any } } : await caller.auth.getUser();
     if (!user) return json({ error: 'Not signed in' }, 401);
-    const me = await getDoc('users', user.id);
+    const me = internal ? { prRole: 'admin', active: true, name: 'Automatic' } : await getDoc('users', user.id);
     // Purchase Order mails (kind 'por' = PO request raised in Tally, kind 'po' = a PO from the Purchase Order List): sent from
     // accounts3@ by the PO desk (Hariharan) or an Admin. To = the executive, CC = their manager + management. The Tally PO is attached when there is one.
     const pb = req.method === 'POST' ? await req.clone().json().catch(() => ({})) : {};
