@@ -6416,7 +6416,10 @@ function porSigOf(x){ if (!x) return []; const g = porK(x.supplier_gstin), sup =
   const no = porK(x.po_no), tot = Math.round(+x.total || 0), L = (x.lines || []).map(l => `${+(+l.qty || 0).toFixed(2)}@${+(+l.rate || 0).toFixed(2)}`).sort().join(',');
   return [...(no.length >= 3 ? ['N:' + sup + '|' + no] : []), ...(tot > 0 && L ? ['C:' + sup + '|' + tot + '|' + L] : [])]; }
 async function porSigFile(f){ try { return porSigOf(await aiDoc(f, 'po')); } catch(e){ return []; } }
-const porSigHit = (sig, exceptId) => sig.length ? [...D.por.values()].filter(d => d.id !== exceptId && (d.sig || []).some(k => sig.includes(k))) : [];
+/* same PO? When the PO number can be read, only the same supplier + PO number counts – two POs with different numbers are two orders
+   even with the same items, qty and rate (Santhosh 11-12-2026, PO 2359 + 2360). Without a readable number, the items / value decide. */
+const porSigSame = (sig, other) => { const N = sig.filter(k => k.startsWith('N:')); return N.length ? N.some(k => (other || []).includes(k)) : sig.some(k => (other || []).includes(k)); };
+const porSigHit = (sig, exceptId) => sig.length ? [...D.por.values()].filter(d => d.id !== exceptId && porSigSame(sig, d.sig)) : [];
 const porDupErr = e => { const m = String(e && (e.message || e) || '').match(/DUP_POR\s+(\S+)/); return m ? `This PO is already requested in ${m[1]}. The same PO cannot be requested twice.` : ''; };
 const POR_FHB = {};
 async function porBackfill(list){
@@ -6502,7 +6505,7 @@ const PORACT = {
       const hit = h ? await porDupOf([h]) : [];
       if (hit.length){ dupM.push(`${f.name} is already sent in ${hit.map(x => x.no + (x.by ? ' (' + x.by + ', ' + fmtD(x.dt) + ')' : '')).join(', ')}`); continue; }
       toast(`Reading ${f.name} to check it is not requested already…`); const sg = await porSigFile(f);
-      const twin = porSigHit(sg), here = d.files.some(x => (x._sig || []).some(k => sg.includes(k)));
+      const twin = porSigHit(sg), here = d.files.some(x => porSigSame(sg, x._sig));
       if (here){ skip.push(f.name + ' (the same PO is already attached here)'); continue; }
       if (twin.length){ dupM.push(`${f.name} is the same PO as ${twin.map(x => x.no + ' (' + (uname(x.by) || '') + ', ' + fmtD(x.date) + ')').join(', ')}`); continue; }
       f._h = h; f._sig = sg; d.files.push(f); }

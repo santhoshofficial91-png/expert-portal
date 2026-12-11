@@ -1,0 +1,1 @@
+-- por_dup_guard: compares only fh (same file) and sig keys starting 'N:' (supplier + PO number); item/value keys ('C:') no longer refused by the database (11-12-2026)
