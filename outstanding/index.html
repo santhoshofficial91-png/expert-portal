@@ -6448,7 +6448,7 @@ function viewPorNew(){
   <div class="card" id="mform" style="max-width:720px">
     <div class="igrid"><label class="f">Request No<input class="mdi" value="Auto (POR/…)" disabled></label><label class="f">Date<input class="mdi" value="${fmtD(TODAY)}" disabled></label></div>
     <button class="btn pri" data-act="porAttach" style="width:100%;margin-top:14px;padding:22px;font-size:18px;border-radius:14px">📎 Attach PO</button>
-    <div style="margin-top:8px">${d.files.length ? d.files.map((f, i) => `<div style="display:flex;gap:8px;align-items:center;padding:4px 0"><span>${/pdf/i.test(f.type) || /\.pdf$/i.test(f.name) ? '📄' : '🖼️'}</span><span style="flex:1;word-break:break-all">${esc(f.name)}</span><button class="btn sm" data-act="porRmF" data-i="${i}" aria-label="Remove ${esc(f.name)}">✕</button></div>`).join('') : '<p class="mut" style="margin:0">No PO attached yet (PDF or photo, up to 5).</p>'}</div>
+    <div style="margin-top:8px">${d.files.length ? d.files.map((f, i) => `<div style="display:flex;gap:8px;align-items:center;padding:4px 0"><span>${/pdf/i.test(f.type) || /\.pdf$/i.test(f.name) ? '📄' : '🖼️'}</span><span style="flex:1;word-break:break-all">${esc(f.name)}</span><button class="btn sm" data-act="porRmF" data-i="${i}" aria-label="Remove ${esc(f.name)}">✕</button></div>`).join('') : '<p class="mut" style="margin:0">No PO attached yet (PDF or photo, one PO per request).</p>'}</div>
     <label class="f" style="margin-top:12px">Remarks – changes to make on the PO<textarea class="mdi" id="por_rm" rows="4" placeholder="e.g. rate 120 → 115, deliver to Hosur, add 50 more pieces">${esc(d.remarks || '')}</textarea></label>
     <div class="err" id="por_err" role="alert"></div>
     <div class="acts" style="justify-content:flex-start"><button class="btn pri" data-act="porSend">Send Request to Hariharan</button></div>
@@ -6498,8 +6498,8 @@ const PORACT = {
     let ok = 0; const bad = []; toast(`Sending ${n} mail${S1}…`);
     for (const id of ids){ const po = D.mat_po.get(id); try { await poMailSend(id); ok++; delete F.poMailSel[id]; } catch(e){ bad.push(po.no + ': ' + e.message); } }
     forceRender = true; render(); (bad.length ? toast : toastOk)(`${ok} of ${n} PO mail${S1} sent.${bad.length ? ' Not sent: ' + bad.join('; ') : ''}`); },
-  porAttach:() => porPick(true, async fl => { const d = F.porN || (F.porN = {files:[], remarks:''}); d.remarks = document.getElementById('por_rm')?.value ?? d.remarks; const skip = [], dupM = [];
-    for (const f of fl){ const ok = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type); if (!ok){ skip.push(f.name + ' (only PDF or photo)'); continue; } if (d.files.length >= 5){ skip.push(f.name + ' (5 files max)'); continue; } if (f.size > 10485760){ skip.push(f.name + ' (over 10 MB)'); continue; }
+  porAttach:() => porPick(false, async fl => { const d = F.porN || (F.porN = {files:[], remarks:''}); d.remarks = document.getElementById('por_rm')?.value ?? d.remarks; const skip = [], dupM = [];
+    for (const f of fl){ const ok = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type); if (!ok){ skip.push(f.name + ' (only PDF or photo)'); continue; } if (d.files.length >= 1){ skip.push(f.name + ' (one PO per request – make a separate request for each PO)'); continue; } if (f.size > 10485760){ skip.push(f.name + ' (over 10 MB)'); continue; }
       let h = ''; try { h = await fileHash(f); } catch(e){}
       if (h && d.files.some(x => x._h === h)){ skip.push(f.name + ' (already attached here)'); continue; }
       const hit = h ? await porDupOf([h]) : [];
@@ -6514,6 +6514,8 @@ const PORACT = {
   porRmF:t => { const d = F.porN; d.remarks = document.getElementById('por_rm')?.value ?? d.remarks; d.files.splice(+t.dataset.i, 1); forceRender = true; render(); },
   porSend:async t => { const d = F.porN || {files:[]}, e = document.getElementById('por_err'); d.remarks = document.getElementById('por_rm')?.value || '';
     if (!d.files.length){ e.textContent = 'Attach the PO from the internal app first.'; return; }
+    // one PO per request (Santhosh 11-12-2026)
+    if (d.files.length > 1){ e.textContent = 'Only one PO per request. Remove the extra file and make a separate request for each PO.'; return; }
     if (t.disabled) return; t.disabled = true; t.textContent = 'Sending…';
     const fh = []; for (const f of d.files){ if (!f._h) try { f._h = await fileHash(f); } catch(e){} if (f._h) fh.push(f._h); }
     const hit = fh.length ? await porDupOf(fh) : [];
@@ -6554,11 +6556,12 @@ async function porEditDlg(id){
     const keep = () => { o._rm = o.querySelector('#pe_rm').value; };
     o.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { keep(); if (b.dataset.x === 'o') rm.add(b.dataset.v); else add.splice(+b.dataset.v, 1); draw(); });
     o.querySelector('#pe_no').onclick = () => o.remove();
-    o.querySelector('#pe_add').onclick = () => { keep(); porPick(true, async fl => { const bad = [];
-      for (const f of fl){ let h = ''; try { h = await fileHash(f); } catch(e){} const hit = h ? await porDupOf([h], id) : []; if (hit.length){ bad.push(`${f.name}: already in ${hit.map(x => x.no).join(', ')}`); continue; }
+    o.querySelector('#pe_add').onclick = () => { keep(); porPick(false, async fl => { const bad = [];
+      for (const f of fl){ if (L.filter(x => !rm.has(x.name)).length + add.length >= 1){ bad.push(`${f.name}: one PO per request – remove the file there first, or make a separate request`); continue; }
+        let h = ''; try { h = await fileHash(f); } catch(e){} const hit = h ? await porDupOf([h], id) : []; if (hit.length){ bad.push(`${f.name}: already in ${hit.map(x => x.no).join(', ')}`); continue; }
         o.querySelector('#pe_err').textContent = 'Reading ' + f.name + '…'; const sg = await porSigFile(f), tw = porSigHit(sg, id); o.querySelector('#pe_err').textContent = '';
         if (tw.length){ bad.push(`${f.name}: same PO as ${tw.map(x => x.no).join(', ')}`); continue; } f._h = h; f._sig = sg; add.push(f); }
-      draw(); if (bad.length) o.querySelector('#pe_err').textContent = 'Not added – same PO already sent: ' + bad.join('; '); }); };
+      draw(); if (bad.length) o.querySelector('#pe_err').textContent = 'Not added: ' + bad.join('; '); }); };
     o.querySelector('#pe_ok').onclick = async ev => { const b = ev.target; if (b.disabled) return; b.disabled = true; b.textContent = 'Saving…'; keep();
       try { if (Store.sb && rm.size) await Store.sb.storage.from(POR_BK).remove([...rm].map(n => 'por/' + id + '/' + n));
         if (Store.sb && add.length){ const r = await porUpload(id, add, 'int'); if (r.bad.length) toast('Not attached: ' + r.bad.join('; ')); }
