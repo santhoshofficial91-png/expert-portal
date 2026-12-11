@@ -670,7 +670,7 @@ const scoped = () => [...D.entries.values()].filter(visible);
 const SALES_MGRS = ['27681d1e-259a-4565-98e2-330366248281', '8b9c8c31-564b-4fe4-b04a-b68974262e6a'];
 const salesOut = () => isTop() || role() === 'Manager' || (role() === 'Executive' && SALES_MGRS.includes(me()?.managerId));
 // executives outside the sales team get the purchase dashboard instead of outstanding / collection / billing
-const purDash = () => role() === 'Executive' && (!salesOut() || /purch|excoso/i.test((me() || {}).prDept || ''));
+const purDash = () => (role() === 'Executive' && (!salesOut() || /purch|excoso/i.test((me() || {}).prDept || ''))) || (role() === 'Manager' && /purch|excoso|branding/i.test((me() || {}).prDept || '') && noSales());   // purchase / branding managers (Velkumaran) too, 11-12-2026
 const dashTop = () => isTop() || !!(me() && me().role === 'Manager' && me().dashAll === true);
 const dScoped = () => dashTop() ? [...D.entries.values()] : scoped();
 /* ---------- WhatsApp alerts: opens WhatsApp with a ready message; the sender presses Send ---------- */
@@ -4580,12 +4580,8 @@ function viewPurDash(){
   const tot = L => L.reduce((a, p) => a + poGross(p), 0);
   const can = k => NAV.some(n => n[0] === k && n[3]()), TC = ['#2563eb', '#7c3aed', '#0d9488', '#db2777'], tile = (l, v, sub, k0) => { const k = k0 && can(k0) ? k0 : ''; return `<div class="card kpi pdt" style="--c:${TC.shift()}${k ? ';cursor:pointer' : ''}"${k ? ` data-act="nav" data-k="${k}" role="button" tabindex="0"` : ''}><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`; };
   const rows = pos.slice(0, 10).map(p => `<tr><td class="mono"><b>${esc(p.no)}</b></td><td>${fmtD(p.date)}</td><td class="wrap">${esc(p.supName || '')}</td><td class="num">${money(poGross(p))}</td><td><span class="pill ${PO_PILL[st.get(p.id)] || ''}">${esc(st.get(p.id))}</span></td></tr>`).join('');
-  let pdN = 0, pdV = 0; try { const R0 = pdRows(); pdN = R0.length; pdV = r2(R0.reduce((a, r) => a + r.amt, 0)); } catch(e){}
-  const pdK = can('pb_pend') ? 'pb_pend' : '';
   return `<div class="head"><div><h1>Dashboard</h1><p class="sub">Your purchases · as of ${fmtD(TODAY)}</p></div><button class="btn pri" data-act="go" data-k="por_new">+ Raise PO Request</button></div>
-  <div class="pdhero"${pdK ? ` data-act="nav" data-k="${pdK}" role="button" tabindex="0" aria-label="Open Pending Supplier Bills"` : ''}><h2>Pending Supplier Bills</h2>
-    <div class="pdn"><div><span>Total bills</span><b>${pdN}</b></div><div><span>Total value</span><b>${money(pdV)}</b></div></div>
-    <p>Payments made to your suppliers whose bill is not uploaded yet${pdK ? ' · tap to open' : ''}</p></div>
+  ${pdHeroHTML()}
   <div class="grid kp4">
     ${tile('POs this month', compact(tot(mon)), `${mon.length} PO${mon.length === 1 ? '' : 's'}`, 'mat_po')}
     ${tile('POs this year', compact(tot(fy)), `${fy.length} PO${fy.length === 1 ? '' : 's'} since ${fmtD(fs)}`, 'mat_po')}
@@ -4595,6 +4591,13 @@ function viewPurDash(){
   <div class="card pdlist" style="margin-top:14px"><div class="pdlh"><h2 style="margin:0">Your latest purchase orders</h2>${can('mat_po') ? '<button class="btn sm" data-act="nav" data-k="mat_po">Open Purchase Orders</button>' : ''}</div>
     <div class="tw"><table><thead><tr><th>PO No</th><th>Date</th><th>Supplier</th><th class="num">Value</th><th>Status</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="empty">No purchase orders in your name yet.</td></tr>'}</tbody></table></div></div>`;
 }
+/* "Pending Supplier Bills" card: purchase executives and purchase / branding managers (their own suppliers), and the Admin (all).
+   Click → the Pending Supplier Bills list (Santhosh 11-12-2026) */
+function pdHeroHTML(){ let pdN = 0, pdV = 0; try { const R0 = pdRows(); pdN = R0.length; pdV = r2(R0.reduce((a, r) => a + r.amt, 0)); } catch(e){}
+  const pdK = NAV.some(n => n[0] === 'pb_pend' && n[3]()) ? 'pb_pend' : '';
+  return `<div class="pdhero"${pdK ? ` data-act="nav" data-k="${pdK}" role="button" tabindex="0" aria-label="Open Pending Supplier Bills"` : ''}><h2>Pending Supplier Bills</h2>
+    <div class="pdn"><div><span>Total bills</span><b>${pdN}</b></div><div><span>Total value</span><b>${money(pdV)}</b></div></div>
+    <p>${isTop() ? 'Payments made to suppliers whose bill is not uploaded yet (all purchase executives)' : 'Payments made to your suppliers whose bill is not uploaded yet'}${pdK ? ' · tap to open' : ''}</p></div>`; }
 function viewDashboard(){
   const rows = active(dScoped()), total = sum(rows);
   const over = rows.filter(e => od(e) > 0), overAmt = sum(over);
@@ -4628,7 +4631,7 @@ function viewDashboard(){
   const ms = dashTop() ? dScoped().filter(missed).sort((a, b) => a.expectedDate < b.expectedDate ? -1 : 1) : [];
   const MP = pg(ms, 'miss', 5);
   const missCard = ms.length ? `<div class="card mcard" role="alert"><h2>Expected date missed · ${ms.length} invoice${ms.length > 1 ? 's' : ''}</h2><p class="mut" style="margin:0 0 8px">Payment was promised by a date that has passed and the invoice is not Paid.</p><div class="tw"><table><thead><tr><th>Area</th><th>Party Name</th><th>Ref No</th><th>Mail sent</th><th>Last mail</th><th class="r">Pending Amount</th><th>Expected Date</th><th>Late by</th><th></th></tr></thead><tbody>${MP.items.map(e => `<tr><td>${esc(e.sub)}</td><td class="wrap">${esc(e.party)}</td><td><span class="mono">${esc(e.ref || '—')}</span></td><td>${mailSentFor(e) ? '<span class="pill sent">Sent</span>' : '<span class="pill bad">Not sent</span>'}</td><td class="nowrap">${(m => m ? fmtD(new Date(new Date(m).getTime() + 330 * 60000).toISOString().slice(0, 10)) : '—')(mailLastFor(e))}</td><td class="r"><span class="num">${money(e.amount)}</span></td><td>${fmtD(e.expectedDate)}</td><td><span class="pill bad">${dn(TODAY) - dn(e.expectedDate)} d</span></td><td><button class="btn sm" data-act="goSub" data-k="${esc(e.sub)}">Open area</button></td></tr>`).join('')}</tbody></table></div>${MP.html}</div>` : '';
-  return `<div class="head"><div><h1>Dashboard</h1><p class="sub">${dashTop() ? 'All areas' : isMgrUp() ? 'Your areas' : 'Your invoices'} · as of ${fmtD(TODAY)}</p></div></div>${annAdminHTML()}
+  return `<div class="head"><div><h1>Dashboard</h1><p class="sub">${dashTop() ? 'All areas' : isMgrUp() ? 'Your areas' : 'Your invoices'} · as of ${fmtD(TODAY)}</p></div></div>${annAdminHTML()}${isAdm() ? pdHeroHTML() : ''}
   ${missCard}
   <div class="grid kp4">
     <div class="hero"><div class="hflex"><div><div class="hk">Total outstanding${!dashTop() && mySubs().length ? `<span class="har">${esc(mySubs().join(' / '))}</span>` : ''}</div><div class="hv">${compact(total)}</div><div class="hs">${rows.length} invoices · ${parties} parties</div></div><div class="hline" aria-hidden="true"></div>${billHeroHTML()}</div>
