@@ -267,7 +267,34 @@ async function checkReplies(list: { id: string; t: any }[]) {
 }
 
 /* ---------- automatic mails (pg_cron every 5 minutes): one mail a day per open thread ---------- */
+/* A thread closed because all its invoices were Paid comes back by itself when one of those invoices is open (not Paid) again –
+   (closed by the app as "all invoices paid" – not one closed by hand) e.g. a wrong outstanding Excel marked them Paid and the right file opened them again (SCHWING Stetter, 08-12-2026). It goes on in the
+   same Gmail thread with the same reminder count. Archives of the last 30 days; not when an open thread already carries those invoices. */
+async function reopenThreads() {
+  const { data: ar } = await admin.from('docs').select('id,data').eq('col', 'mailarchive').gte('updated_at', new Date(Date.now() - 30 * 864e5).toISOString());
+  if (!ar || !ar.length) return 0;
+  const { data: live } = await admin.from('docs').select('id,data').eq('col', 'mailthread');
+  const liveIds = new Set((live ?? []).map((r: any) => r.id)), liveInv = new Set((live ?? []).flatMap((r: any) => [...(r.data?.ids || []), ...(r.data?.invs || [])].map(String)));
+  const latest = new Map<string, any>();   // newest archive per thread
+  for (const r of ar) { const tid = String(r.id).replace(/_\d+$/, ''); const o = latest.get(tid); if (!o || String(r.data?.closedAt || '') > String(o.data?.closedAt || '')) latest.set(tid, r); }
+  let n = 0;
+  // the thread that mailed last first (when two closed threads carry the same invoices, that one comes back)
+  for (const [tid, r] of [...latest].sort((a, b) => String(b[1].data?.lastAt || '').localeCompare(String(a[1].data?.lastAt || '')))) {
+    const t = r.data || {}; if (liveIds.has(tid) || t.closedWhy !== 'paid' || [...(t.ids || []), ...(t.invs || [])].some((x: string) => liveInv.has(String(x)))) continue;   // an open thread already carries these invoices
+    const ids = (t.ids || []) as string[]; let open = false;
+    if (ids.length) { const { data: E } = await admin.from('docs').select('data').eq('col', 'entries').in('id', ids); open = (E ?? []).some((x: any) => x.data && x.data.status !== 'Paid'); }
+    else if ((t.invs || []).length) { const { data: E } = await admin.from('docs').select('data').eq('col', 'entries').in('data->>ref', t.invs); open = (E ?? []).some((x: any) => x.data && x.data.status !== 'Paid' && String(x.data.party || '').trim() === String(t.party || '').trim()); }
+    if (!open) continue;
+    const { closedAt, closedBy, ...rest } = t;
+    await putDoc('mailthread', tid, { ...rest, reopenedAt: new Date().toISOString(), reopenedFrom: closedAt || '', lastDay: TODAY() });   // the next automatic mail goes from the next day, not at once
+    await admin.from('docs').delete().eq('col', 'mailarchive').eq('id', r.id);
+    await admin.from('docs').upsert({ col: 'activity', id: 'a_reo_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), data: { at: new Date().toISOString(), by: 'auto', byName: 'Automatic mail', action: 'Payment mail thread opened again', detail: `${t.party || ''} · invoice open again · ${(t.invs || []).join(', ')}` } });
+    [...(t.ids || []), ...(t.invs || [])].forEach((x: string) => liveInv.add(String(x))); n++;
+  }
+  return n;
+}
 async function runCron() {
+  try { await reopenThreads(); } catch (e) { console.log('reopen', (e as Error).message); }
   const { data } = await admin.from('docs').select('id,data').eq('col', 'mailthread');
   const ths = (data ?? []).map((r: any) => ({ id: r.id, t: r.data }));
   const A = (await getDoc('meta', 'mailauto')) ?? {}, on = A.on !== false, time = /^\d\d:\d\d$/.test(A.time || '') ? A.time : '10:00';
@@ -343,7 +370,7 @@ Deno.serve(async (req) => {
 
     if (body.action === 'reset') {
       if (t) {
-        await putDoc('mailarchive', threadId + '_' + Date.now(), { ...t, closedAt: new Date().toISOString(), closedBy: user.id });
+        await putDoc('mailarchive', threadId + '_' + Date.now(), { ...t, closedAt: new Date().toISOString(), closedBy: user.id, closedWhy: body.why === 'paid' ? 'paid' : 'manual' });
         await admin.from('docs').delete().eq('col', 'mailthread').eq('id', threadId);
       }
       return json({ ok: true });

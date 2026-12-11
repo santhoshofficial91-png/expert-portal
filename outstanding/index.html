@@ -787,7 +787,7 @@ const threadAllPaid = t => { const L = threadEntries(t); return L.length > 0 && 
 async function autoCloseThreads(){
   if (autoCloseThreads.busy || !canAlert()) return; autoCloseThreads.busy = true;
   try { for (const [id, t] of [...D.mailthread.entries()]){ if (!threadAllPaid(t)) continue;
-      const r = await mailCall({action:'reset', party:t.party, threadId:id}).catch(e => ({error:e.message}));
+      const r = await mailCall({action:'reset', party:t.party, threadId:id, why:'paid'}).catch(e => ({error:e.message}));   // why 'paid': the server opens it again if an invoice is open again
       if (r && !r.error){ D.mailthread.delete(id); logAct('Payment mail thread closed', (t.party || '') + ' · all invoices paid · ' + (t.invs || []).join(', ')).catch(() => {}); } } }
   finally { autoCloseThreads.busy = false; }
 }
