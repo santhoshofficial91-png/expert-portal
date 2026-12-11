@@ -5701,6 +5701,8 @@ async function submitEntry(form){
   const id = form.dataset.id, old = id ? D.entries.get(id) : null;
   const party = val('ep'), amt = round2(+val('ea'));
   if (!party || !(amt >= 0) || val('ea') === ''){ $('#eerr').textContent = 'Party name and amount are required.'; return; }
+  // Due date can never be before the invoice date (Hindware 16-01-2026 for a 02-12-2026 invoice, Santhosh 11-12-2026)
+  if (val('ed') && val('eu') && val('eu') < val('ed')){ $('#eerr').textContent = `Due on (${fmtD(val('eu'))}) is before the invoice Date (${fmtD(val('ed'))}). Check the year.`; $('#eu').focus(); return; }
   const o = {...(old || {}), sub:val('es'), ref:val('er'), party, amount:amt, date:val('ed') || null, due:val('eu') || null, status:old?.status || 'Open'};
   if (o.status === 'Paid' && old?.status !== 'Paid') o.paidOn = TODAY;
   const eid = id || uid('e');
@@ -6333,13 +6335,14 @@ const ACT = {
     const tr = t.closest('tr'), old = D.entries.get(t.dataset.id); if (!old || !tr) return;
     const g = k => tr.querySelector(`[data-ie="${k}"]`)?.value ?? '';
     if (!isTop()){
-      const nd = g('due') || null; S.editRow = null; forceRender = true;
+      const nd = g('due') || null; if (nd && old.date && nd < old.date){ toast(`Due on (${fmtD(nd)}) is before the invoice date (${fmtD(old.date)}). Check the year.`); return; } S.editRow = null; forceRender = true;
       if (old.dueLocked){ render(); return; }
       if ((old.due || null) !== nd){ const o = {...old, due:nd, dueLocked:true, dueLockedBy:S.me, dueLockedAt:nowISO()}; await Store.set('entries', old.id, o); await logEdit('Edit', o, [{f:'Due on', from:showV('due', old.due), to:showV('due', nd)}]); await logAct('Edit due date', `${old.party} ${old.ref || ''}`); }
       render(); return;
     }
     const party = g('party').trim(), amt = round2(+g('amount'));
     if (!party || g('amount') === '' || !(amt >= 0)){ tr.querySelector('[data-ie="party"]').focus(); return; }
+    if (g('date') && g('due') && g('due') < g('date')){ toast(`Due on (${fmtD(g('due'))}) is before the invoice date (${fmtD(g('date'))}). Check the year.`); tr.querySelector('[data-ie="due"]')?.focus(); return; }
     const o = {...old, sub:g('sub'), ref:g('ref').trim(), party, amount:amt, date:g('date') || null, due:g('due') || null};
     if (tr.querySelector('[data-ie="expectedDate"]')) o.expectedDate = g('expectedDate');
     const ch = []; ['sub','ref','party','amount','date','due','expectedDate'].forEach(k => { const a = old[k] ?? '', b = o[k] ?? ''; if (String(a) !== String(b)) ch.push({f:FIELDS[k], from:showV(k, old[k]), to:showV(k, o[k])}); });
