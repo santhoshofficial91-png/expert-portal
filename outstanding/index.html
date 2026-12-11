@@ -184,6 +184,7 @@ tbody tr[data-act]:hover{background:var(--info-bg)}
 .atile small{color:var(--ink3);font-size:12px}
 .atile.on{background:var(--h);border-color:var(--h);box-shadow:0 10px 24px color-mix(in srgb,var(--h) 40%,transparent)}
 .atile.on b,.atile.on .am,.atile.on small{color:#fff}.atile.on::before{background:rgba(255,255,255,.55)}
+.atw{position:relative;display:flex;min-width:0}.atw>.atile{flex:1;min-width:0}.atw.all{grid-column:span 2}.atile.tkp{padding-left:40px}.atw>.arsel{position:absolute;left:16px;top:14px;width:17px;height:17px;z-index:2;margin:0;cursor:pointer}
 .atile.all{grid-column:span 2;background:linear-gradient(120deg,#3b27c9,#8b3ae6 60%,#d3217a);border:0}
 .atile.all b,.atile.all .am,.atile.all small{color:#fff}.atile.all::before{display:none}.atile.all .am{font-size:22px}
 .atile.all.on{outline:3px solid #ffb454;outline-offset:2px}
@@ -452,7 +453,7 @@ async function hashPw(pw, salt){
 }
 
 /* ---------- storage (shared db when available, local fallback) ---------- */
-const COLS_DB = ['cbe_items','cbe_dc','cbe_rn','cbe_ps','cbe_cust','cpo','dtrip','pbill','mat_sj','por','dlv','ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps','gm_cost','enq_map','acl'];   // acl: department access matrix (Users & Access, Admin only)   // enq_map: ENQ → purchase / sales executive, from the order process sheets   // gm_cost: purchase rate typed by Admin / Sub Admin on the Gross Margin page   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
+const COLS_DB = ['cbe_items','cbe_dc','cbe_rn','cbe_ps','cbe_cust','cpo','dtrip','pbill','mat_sj','por','dlv','ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','salesmail','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps','gm_cost','enq_map','acl'];   // acl: department access matrix (Users & Access, Admin only)   // enq_map: ENQ → purchase / sales executive, from the order process sheets   // gm_cost: purchase rate typed by Admin / Sub Admin on the Gross Margin page   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
 const D = {}; COLS_DB.forEach(c => D[c] = new Map());
 /* ---------- Coimbatore branch (Santhosh 10-12-2026) ----------
    A separate branch inside the app: its own stock items, Delivery Challan / Returnable DC, Receipt Note, Physical Stock, stock value,
@@ -891,7 +892,9 @@ function viewMail(){
   const parties = custParties(), P = F.mparty && parties.includes(F.mparty) ? F.mparty : '';
   const pick = `<label class="sf" style="min-width:320px"><span>Customer</span><input list="mplist" id="mparty" value="${esc(P || F.mpq || '')}" placeholder="Type the customer name" autocomplete="off"></label><datalist id="mplist">${parties.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
   const warn = MAILREADY === 'no' ? `<div class="note bad" style="margin-bottom:10px">Mail is not connected yet. The Gmail app password for ${esc(MAILFROM)} must be added once (see the setup steps from Claude).</div>` : '';
-  if (!P) return `<div class="head"><div><h1>Send Payment Mail</h1><p class="sub">Mails go from ${esc(MAILFROM)}. Every next mail of a thread goes in the same mail thread (Reply All).</p></div></div>${warn}${autoGlobalHTML()}<div class="bar sfb">${pick}</div>${mailThreadsHTML()}`;
+  const mtabs = isTop() ? `<div class="tabs2" role="tablist" style="margin:0 0 12px">${[['cust', 'Customer payment mail'], ['sales', 'Salesman mail']].map(([k, l]) => `<button class="chip ${(F.mtab || 'cust') === k ? 'on' : ''}" role="tab" aria-selected="${(F.mtab || 'cust') === k}" data-act="mTab" data-k="${k}">${l}${k === 'sales' ? `<small>${[...D.salesmail.values()].filter(d => d.kind === 'sales' && !d.ackAt && !d.closedAt).length}</small>` : ''}</button>`).join('')}</div>` : '';
+  if (isTop() && F.mtab === 'sales'){ if (!F.smLoaded){ F.smLoaded = 1; setTimeout(smReload, 0); } return `<div class="head"><div><h1>Send Payment Mail</h1><p class="sub">Salesman mails · from ${esc(MAILFROM)}</p></div></div>${mtabs}${salesMailHTML()}`; }
+  if (!P) return `<div class="head"><div><h1>Send Payment Mail</h1><p class="sub">Mails go from ${esc(MAILFROM)}. Every next mail of a thread goes in the same mail thread (Reply All).</p></div></div>${mtabs}${warn}${autoGlobalHTML()}<div class="bar sfb">${pick}</div>${mailThreadsHTML()}`;
   const th = threadOf(F.mthread && D.mailthread.get(F.mthread) && (D.mailthread.get(F.mthread).party || '').trim() === P ? F.mthread : ''), n = th ? th.count : 0, c = contactOf(P);
   const AUTO = D.meta.get('mailauto') || {}, paused = !!contactOf(P).autoPaused;
   const rows = (th ? threadRows(th).filter(e => e.status !== 'Paid') : [...D.entries.values()].filter(e => e.status !== 'Paid' && (e.party || '').trim() === P)).sort((a, b) => (a.due || '') < (b.due || '') ? -1 : 1);
@@ -4729,12 +4732,17 @@ function viewOutstanding(){
   const subs = mySubs().filter(s => F.sub === s || active(scoped()).some(e => e.sub === s));
   const HUES = ['#5b3df5','#e11d74','#0ea5e9','#12a594','#e08a00','#7c3aed','#e5484d','#0891b2','#4d9a1f','#c026d3'];
   const lab = s => { const n = execs().filter(u => (u.subs || []).includes(s)).map(u => u.name); return n.length ? s + ' / ' + n.join(', ') : s; };
-  const tabs = ['All', ...subs].map((s, i) => { const r = s === 'All' ? base : base.filter(e => e.sub === s); return `<button class="atile ${s === 'All' ? 'all' : ''} ${F.sub === s ? 'on' : ''}" style="--h:${HUES[(i - 1 + HUES.length) % HUES.length]}" data-act="tab" data-k="${esc(s)}" aria-pressed="${F.sub === s}"><b title="${esc(lab(s))}">${s === 'All' ? 'All areas' : esc(lab(s))}</b><span class="am">${compact(sum(r))}</span><small>${r.length} inv.</small></button>`; }).join('');
+  // Admin / Sub Admin: a tick box before each area → Send mail / Send mail – Salesman (Santhosh, 11-12-2026)
+  const tk = isTop(), AS = F.arSel || (F.arSel = new Set()), allT = subs.length > 0 && subs.every(s => AS.has(s));
+  const tabs = ['All', ...subs].map((s, i) => { const r = s === 'All' ? base : base.filter(e => e.sub === s); const b = `<button class="atile ${s === 'All' ? 'all' : ''} ${F.sub === s ? 'on' : ''}${tk ? ' tkp' : ''}" style="--h:${HUES[(i - 1 + HUES.length) % HUES.length]}" data-act="tab" data-k="${esc(s)}" aria-pressed="${F.sub === s}"><b title="${esc(lab(s))}">${s === 'All' ? 'All areas' : esc(lab(s))}</b><span class="am">${compact(sum(r))}</span><small>${r.length} inv.</small></button>`;
+    return tk ? `<div class="atw${s === 'All' ? ' all' : ''}"><input type="checkbox" class="arsel" data-k="${esc(s)}" ${s === 'All' ? (allT ? 'checked' : '') : (AS.has(s) ? 'checked' : '')} aria-label="${s === 'All' ? 'Tick all areas' : 'Tick ' + esc(s) + ' for mail'}" title="${s === 'All' ? 'Tick all areas' : 'Tick for mail'}">${b}</div>` : b; }).join('');
+  const nAr = subs.filter(s => AS.has(s)).length;
   const rows = filtered();
   const ex = isMgrUp() ? `<select data-f="exec" aria-label="Assigned to"><option value="">All executives</option><option value="_none" ${F.exec === '_none' ? 'selected' : ''}>Unassigned</option>${execs().map(u => `<option value="${u.id}" ${F.exec === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>` : '';
   const dq = scoped().filter(e => e.status !== 'Paid' && issuesOf(e).length).length;
   return `<div class="head"><div><h1>Outstanding</h1><p class="sub">All areas on one screen. Pick an area to filter the list.</p></div>
     <div class="bar" style="margin:0">${XB('exportOut')}<button class="btn" data-act="toggleAreas" aria-expanded="${!S.hideAreas}">${S.hideAreas ? 'Show areas' : 'Hide areas'}</button>${canInv() ? '<button class="btn pri" data-act="addEntry">+ Add invoice</button>' : ''}</div></div>
+    ${tk && !S.hideAreas ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px"><button class="btn pri" data-act="smGo" data-k="out" ${nAr ? '' : 'disabled'}>✉ Send mail${nAr ? ' (' + nAr + ')' : ''}</button><button class="btn pri" data-act="smGo" data-k="sales" ${nAr ? '' : 'disabled'}>✉ Send mail – Salesman${nAr ? ' (' + nAr + ')' : ''}</button><span class="mut" style="font-size:12.5px">Tick the areas. Send mail: the open invoices to the area's sales person and their manager. Salesman: invoices due + due within 3 days; reminders every day until the sales person replies.</span></div>` : ''}
     ${isTop() && F.sub === 'All' && !F.c_sub && [...scoped()].some(missed) ? `<div class="note bad" style="margin-bottom:10px" role="alert">${scoped().filter(missed).length} invoice(s) missed their Expected Date. They are highlighted in red.</div>` : ''}
     ${scoped().some(rcShort) ? `<div class="note" style="margin-bottom:10px;background:#fff4d6;border-color:#f59e0b" role="status">${scoped().filter(rcShort).length} invoice(s) got a payment more than 2% short of the pending amount. They are highlighted in orange; check them and set the status yourself.</div>` : ''}
     ${S.hideAreas ? '' : `<div class="areas">${tabs}</div>`}
@@ -7223,7 +7231,69 @@ const TRIPACT = {
   tripSave:t => tripSave(t),
 };
 
-Object.assign(ACT, MATACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, PDACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
+/* ---------- Salesman mails (Santhosh, 11-12-2026): Customer Outstanding → tick areas → Send mail / Send mail – Salesman.
+   The sales-mail service builds the mails (one per sales person), sends them from finance@ and keeps the threads in docs 'salesmail';
+   salesman mails get a reminder every day until the sales person replies. Shown on Send Payment Mail → Salesman mail. ---------- */
+async function smReload(){ if (!SB) return; try { const r = await Store.sb.from('docs').select('id,data').eq('col', 'salesmail'); if (r.error) return; D.salesmail = new Map((r.data || []).map(x => [x.id, {...x.data, id:x.id}])); forceRender = true; render(); } catch(e){} }
+async function smCall(body){
+  if (!SB) return {error:'Mail works only on the live site.'};
+  const ss = (await Store.sb.auth.getSession()).data.session; if (!ss) return {error:'Please sign in again.'};
+  try { const r = await fetch(SB.url + '/functions/v1/sales-mail', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + ss.access_token, apikey:SB.key}, body:JSON.stringify(body)});
+    const j = await r.json().catch(() => ({})); return r.ok ? j : {error:j.error || ('HTTP ' + r.status)}; } catch(e){ return {error:e.message || String(e)}; }
+}
+function smPreview(mode, P){ return new Promise(res => {
+  const o = document.createElement('div'); o.className = 'ovl'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true');
+  o.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:10000;padding:10px';
+  const sm = x => `${x.n} inv. · ${x.cust} customer${x.cust === 1 ? '' : 's'} · ${inr(x.amt)}`;
+  const cards = P.mails.map((m, i) => `<details ${i === 0 ? 'open' : ''} style="border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:0 0 8px"><summary style="cursor:pointer"><b>${esc(m.names.join(', '))}</b> · ${esc(m.areas.join(', '))} <span class="mut">· ${mode === 'sales' ? 'Due: ' + sm(m.due) + ' | Next 3 days: ' + sm(m.up) : sm(m.all)}</span></summary>
+    <div style="font-size:12.5px;margin:6px 0"><b>To:</b> ${esc(m.to.join(', '))}<br><b>CC:</b> ${esc(m.cc.join(', '))}<br><b>Subject:</b> ${esc(m.subject)}<br><b>Attachment:</b> Excel (${mode === 'sales' ? 'two sheets: Due, Due in 3 days' : 'invoice-wise'})</div>
+    <iframe title="Mail preview ${esc(m.names.join(', '))}" style="width:100%;height:320px;border:1px solid var(--line);border-radius:8px;background:#fff" srcdoc="${esc('<div style="font-family:Verdana,Arial,sans-serif;font-size:13px">' + m.html + '</div>')}"></iframe></details>`).join('');
+  o.innerHTML = `<div class="card" style="max-width:760px;width:100%;max-height:92vh;overflow:auto"><h2 style="margin:0 0 6px">${mode === 'sales' ? 'Send mail – Salesman' : 'Send mail'}: ${P.mails.length} mail${P.mails.length === 1 ? '' : 's'}</h2>
+    <p class="mut" style="margin:0 0 10px">From ${esc(P.from)}. ${mode === 'sales' ? 'A reminder goes every day (Mon–Sat, 10 am) in the same thread until the sales person replies.' : 'No reminders for this mail.'}</p>
+    ${P.skipped.length ? `<div class="note" style="margin:0 0 10px;background:#fff4e5;border:1px solid #e09a3a;color:#7a3e00"><b>Not sent:</b><br>${P.skipped.map(esc).join('<br>')}</div>` : ''}
+    ${cards || '<p class="mut">No mail to send.</p>'}
+    <div style="display:flex;gap:8px;justify-content:flex-end;position:sticky;bottom:-16px;background:var(--surface);padding:10px 0 0"><button class="btn" id="sm_no">Cancel</button>${P.mails.length ? `<button class="btn pri" id="sm_ok">Next: confirm ${P.mails.length} mail${P.mails.length === 1 ? '' : 's'}</button>` : ''}</div></div>`;
+  const done = v => { o.remove(); document.removeEventListener('keydown', kd); res(v); }, kd = e => { if (e.key === 'Escape') done(false); };
+  document.body.appendChild(o); o.querySelector('#sm_no').onclick = () => done(false); const ok = o.querySelector('#sm_ok'); if (ok) ok.onclick = () => done(true);
+  o.addEventListener('click', e => { if (e.target === o) done(false); }); document.addEventListener('keydown', kd); (ok || o.querySelector('#sm_no')).focus(); }); }
+document.addEventListener('change', ev => { const t = ev.target; if (!t.classList || !t.classList.contains('arsel')) return;
+  const AS = F.arSel || (F.arSel = new Set()), k = t.dataset.k;
+  if (k === 'All') document.querySelectorAll('#main .arsel').forEach(x => { if (x.dataset.k !== 'All'){ if (t.checked) AS.add(x.dataset.k); else AS.delete(x.dataset.k); } });
+  else if (t.checked) AS.add(k); else AS.delete(k);
+  forceRender = true; render(); });
+const SMACT = {
+  smGo:async t => { if (!isTop()) return; const mode = t.dataset.k === 'sales' ? 'sales' : 'out';
+    const areas = [...(F.arSel || [])].filter(a => mySubs().includes(a)); if (!areas.length){ toast('Tick the areas first.'); return; }
+    toast('Preparing the mails…'); const P = await smCall({action:'preview', mode, areas});
+    if (P.error){ toast('Could not prepare the mails: ' + P.error); return; }
+    if (!P.ready){ toast('Mail is not set up for ' + (P.from || 'finance@') + '.'); return; }
+    if (!await smPreview(mode, P)) return;
+    const n = P.mails.length;
+    if (!await dlvAsk('Are you sure?', `${n} mail${n === 1 ? '' : 's'} will go now to ${P.mails.map(m => m.names.join(', ')).join('; ')} and cannot be called back. Send?`, 'Yes, send', 'Cancel', true)) return;
+    toast('Sending…'); const r = await smCall({action:'send', mode, areas});
+    if (r.error){ toast('Mail not sent: ' + r.error); return; }
+    if (r.errs && r.errs.length) toast(`Sent ${r.sent}; failed: ${r.errs.join('; ')}`); else toastOk(`Mail sent to ${r.sent} sales person${r.sent === 1 ? '' : 's'}.`);
+    F.arSel = new Set(); smReload(); forceRender = true; render(); },
+  mTab:t => { F.mtab = t.dataset.k; F.mparty = ''; forceRender = true; render(); },
+  smCheck:async () => { toast('Checking replies…'); const r = await smCall({action:'check'}); if (r.error){ toast(r.error); return; } toastOk(r.replied ? r.replied + ' new repl' + (r.replied === 1 ? 'y' : 'ies') + ' found.' : 'No new replies.'); smReload(); },
+  smStop:async t => { const d = D.salesmail.get(t.dataset.id); if (!d) return; if (!await dlvAsk('Stop the reminders?', `No more reminders will go to ${(d.names || []).join(', ')} for this mail. The mail stays in the list.`, 'Stop reminders', 'Cancel', true)) return;
+    const r = await smCall({action:'stop', id:d.id}); if (r.error){ toast(r.error); return; } D.salesmail.set(d.id, {...d, closedAt:nowISO(), closedWhy:'Stopped by ' + (uname(S.me) || 'Admin')}); forceRender = true; render(); },
+  smOpen:t => { F.smOpen = F.smOpen === t.dataset.id ? '' : t.dataset.id; forceRender = true; render(); }
+};
+function salesMailHTML(){
+  const L = [...D.salesmail.values()].sort((a, b) => String(b.startedAt || '').localeCompare(String(a.startedAt || '')));
+  const st = d => d.kind !== 'sales' ? '<span class="pill info">Outstanding mail</span>' : d.ackAt ? '<span class="pill" style="background:#e7f6ec;color:#0b5d22">✓ Replied</span>' : d.closedAt ? `<span class="pill" title="${esc(d.closedWhy || '')}">Closed</span>` : `<span class="pill" style="background:#fff4e5;color:#7a3e00">⏳ Waiting for reply${d.remCount ? ' · ' + d.remCount + ' reminder' + (d.remCount === 1 ? '' : 's') : ''}</span>`;
+  const lg = d => (d.log || [])[0] || {}, sm = x => x ? `${x.n} · ${inr(x.amt)}` : '—';
+  const P = pg(L, 'smail', 15);
+  const rows = P.items.map(d => { const f = lg(d), op = F.smOpen === d.id, rp = d.replies || [];
+    const det = op ? `<tr><td colspan="8" style="background:var(--bg2,#f6f8f7)"><div style="font-size:12.5px;line-height:1.6"><b>To:</b> ${esc((d.to || []).join(', '))}<br><b>CC:</b> ${esc((d.cc || []).join(', '))}<br><b>Subject:</b> ${esc(d.subject || '')}<br><b>Mails:</b> ${(d.log || []).map(x => atTxt(x.at) + (x.auto ? ' (reminder ' + x.rem + ')' : ' by ' + esc(x.byName || ''))).join(' · ')}${d.closedWhy ? '<br><b>Closed:</b> ' + esc(d.closedWhy) : ''}</div>
+      ${rp.length ? rp.map(x => `<div class="note" style="margin:8px 0 0;background:${x.salesPerson ? '#e7f6ec' : '#f4f6f9'};border:1px solid #d5dbe5;color:#1d2433"><b>${esc(x.from)}</b> · ${atTxt(x.at)}${x.salesPerson ? ' · <b>sales person</b>' : ''}<div style="white-space:pre-wrap;margin-top:4px">${esc(x.text || '(no text)')}</div></div>`).join('') : '<p class="mut" style="margin:8px 0 0">No reply yet.</p>'}</td></tr>` : '';
+    return `<tr class="clk" data-act="smOpen" data-id="${esc(d.id)}" tabindex="0" aria-expanded="${op}"><td class="nowrap">${atTxt(d.startedAt)}</td><td>${d.kind === 'sales' ? 'Salesman' : 'Outstanding'}</td><td class="wrap">${esc((d.names || []).join(', '))}</td><td class="wrap">${esc((d.areas || []).join(', '))}</td><td class="r num">${d.kind === 'sales' ? sm(f.due) : sm(f.all)}</td><td class="r num">${d.kind === 'sales' ? sm(f.up) : '—'}</td><td>${st(d)}${d.ackAt ? `<div class="mut" style="font-size:12px;max-width:260px;white-space:normal">${atTxt(d.ackAt)}: “${esc(String(d.ackText || '').slice(0, 140))}${String(d.ackText || '').length > 140 ? '…' : ''}”</div>` : ''}</td><td>${d.kind === 'sales' && !d.closedAt && !d.ackAt ? `<button class="btn sm" data-act="smStop" data-id="${esc(d.id)}">Stop reminders</button>` : ''}</td></tr>${det}`; }).join('');
+  return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px"><h2 style="margin:0">Salesman mails</h2><button class="btn sm" data-act="smCheck">Check replies now</button></div>
+    <p class="mut" style="margin:0 0 8px;font-size:12.5px">Sent from Customer Outstanding (tick areas → Send mail / Send mail – Salesman). A salesman mail gets a reminder every day (Mon–Sat, 10 am) until the sales person replies. Click a row to see the mail details and the replies.</p>
+    <div class="tw"><table><thead><tr><th>Sent</th><th>Type</th><th>Sales person</th><th>Areas</th><th class="r">Due (inv. · amount)</th><th class="r">Due in 3 days</th><th>Reply</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="8" class="empty">No salesman mails yet.</td></tr>'}</tbody></table></div>${P.html}</div>`;
+}
+Object.assign(ACT, MATACT); Object.assign(ACT, SMACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, PDACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
 let armed = null;
 function confirmDel(t, text){ if (armed === t.dataset.id){ armed = null; return true; } armed = t.dataset.id; t.textContent = 'Click again to confirm'; setTimeout(() => { if (armed === t.dataset.id){ armed = null; if (t.isConnected) t.textContent = 'Delete'; } }, 4000); return false; }
 document.addEventListener('click', ev => {
