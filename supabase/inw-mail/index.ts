@@ -1,11 +1,16 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import nodemailer from 'npm:nodemailer@6.9.14';
 
-// Inward Request → Stock Received mail (Santhosh 12-12-2026).
-// When the inward team (Jayaraj, Saikaran) or the Admin saves "Stock Received", this mails what came in:
-// From saikaran@ (SAIKARAN_APP_PASSWORD; delivery@ if it is not set), To the executive who sent the request,
-// CC their manager, sam@, accounts@, bala@, Jayaraj and delivery@. Verdana. The mail time is saved on the request (mail).
-const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+// Inward Request → Stock Received mails (Santhosh 12-12-2026).
+// "Save – Stock Received" only saves; the mails go 10 minutes later (pg_cron every minute, x-cron-key), or at once when
+// someone ticks rows in Received Stock and presses Send mail (user JWT: Admin, Sub Admin, PO desk, inward team).
+// Two mails, from saikaran@ (SAIKARAN_APP_PASSWORD; delivery@ only if it is not set):
+//  1. Full mail – To the purchase executive who sent the request; CC their manager, the sales executive's manager,
+//     delivery@, bala@, sam@, accounts@, accounts3@. Supplier, PO, ENQ, transport, received date, products, charges.
+//  2. Sales mail – To the sales executive the stock is for; CC accounts@, bala@, sam@ (compulsory CC). Only the received
+//     date, ENQ, product, inward qty and received qty: no supplier name, no PO (the sales team must not see the supplier).
+// Verdana. Sent time / recipients are saved on the request (mail).
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-cron-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json' } });
 const E = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const ok = (x: unknown) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(x || '').trim());
@@ -13,57 +18,97 @@ const low = (x: string) => String(x || '').trim().toLowerCase();
 const SAI = 'saikaran@expertcorporatesolutions.com', SAI_PASS = (Deno.env.get('SAIKARAN_APP_PASSWORD') || '').replace(/\s+/g, '');
 const DLV = 'delivery@expertcorporatesolutions.com', DLV_PASS = (Deno.env.get('DELIVERY_APP_PASSWORD') || '').replace(/\s+/g, '');
 const TEAM = ['74d4815e-c232-48cd-9cea-dfaa56a21e48', 'db4498a1-51a1-460a-b24a-e58cfc0aa615'];   // Jayaraj, Saikaran
-const JAYARAJ = '74d4815e-c232-48cd-9cea-dfaa56a21e48';
-const MUST_CC = ['sam@expertcorporatesolutions.com', 'accounts@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com', DLV];
+const PO_DESK = '964ec079-0dc3-4bb5-b24b-2988749362e0';
+const MUST = ['accounts@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com'];
+const FULL_CC = [DLV, ...MUST, 'accounts3@expertcorporatesolutions.com'];
+const DELAY_MIN = 10;
 const url = Deno.env.get('SUPABASE_URL')!;
 const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 const getDoc = async (col: string, id: string) => (await admin.from('docs').select('data').eq('col', col).eq('id', id).maybeSingle()).data?.data ?? null;
+const putInw = async (id: string, patch: Record<string, unknown>) => { const cur = await getDoc('inw', id); if (cur) await admin.from('docs').update({ data: { ...cur, ...patch } }).eq('col', 'inw').eq('id', id); };
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const fd = (d: string) => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(d || ''); return m ? `${m[3]}-${MON[+m[2] - 1]}-${m[1]}` : (d || ''); };
+const istDay = (iso: string) => new Date(Date.parse(iso || '') + 330 * 60000).toISOString().slice(0, 10);
 const when = (iso: string) => new Date(iso || Date.now()).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
 const r2 = (n: number) => Math.round((+n || 0) * 100) / 100;
+const uniq = (a: string[], skip: string[]) => { const s = new Set(skip.map(low)); return [...new Map(a.filter((x) => ok(x) && !s.has(low(x))).map((x) => [low(x), x.trim()])).values()]; };
+const mailOf = (u: any) => u && u.active !== false && ok(u.email) ? String(u.email).trim() : '';
+const TD = 'border:1px solid #bfc5cc;padding:5px 9px;font-family:Verdana,Arial,sans-serif;font-size:12px', TH = TD + ';background:#1f3a5f;color:#fff;text-align:left';
+const table = (head: string[], rows: string[][], right: number[]) => `<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:0 0 14px"><tr>${head.map((h, i) => `<th style="${TH}${right.includes(i) ? ';text-align:right' : ''}">${h}</th>`).join('')}</tr>` +
+  rows.map((r) => `<tr>${r.map((c, i) => `<td style="${TD}${right.includes(i) ? ';text-align:right' : ''}">${c}</td>`).join('')}</tr>`).join('') + '</table>';
+
+async function sendOne(id: string, by: string, auto: boolean) {
+  const r = await getDoc('inw', id);
+  if (!r) throw new Error('Inward request not found');
+  if (r.status !== 'Received') throw new Error('The stock is not marked received yet');
+  const [from, pass] = SAI_PASS ? [SAI, SAI_PASS] : [DLV, DLV_PASS];
+  if (!pass) throw new Error('Mail not set up: add SAIKARAN_APP_PASSWORD in Supabase');
+  const ex = r.by ? await getDoc('users', r.by) : null, mg = ex?.managerId ? await getDoc('users', ex.managerId) : null;
+  const se = r.salesEx ? await getDoc('users', r.salesEx) : null, sm = se?.managerId ? await getDoc('users', se.managerId) : null;
+  const L = (r.lines || []) as any[], rc = r.rcv || {}, rcvBy = rc.by ? await getDoc('users', rc.by) : null, rd = when(rc.at), rdd = fd(istDay(rc.at));
+  const enq = r.enq || [...new Set(L.map((l) => l.enq).filter(Boolean))].join(', ');
+  const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: from, pass } });
+  const fromN = { name: from === SAI ? 'Saikaran - Expert Corporate Solutions' : 'Delivery Team - Expert Corporate Solutions', address: from };
+  const sign = `<p style="margin:0">Regards,<br>Saikaran<br>Inward / Delivery Team<br>Expert Corporate Solutions</p></div>`;
+
+  // 1. full mail – purchase side
+  const to1 = [mailOf(ex) || mailOf(mg)].filter(Boolean);
+  if (!to1.length) throw new Error('No mail ID for the executive who sent the request (add it in Users)');
+  const cc1 = uniq([mailOf(mg), mailOf(sm), ...FULL_CC], [...to1, from]);
+  const short = L.filter((l) => r2(l.rcvQty) !== r2(l.qty));
+  const ch = rc.charges || {}, chL = [['door', 'Door delivery charges'], ['transport', 'Transport charges'], ['other', 'Other charges']].filter(([k]) => +ch[k] > 0);
+  const kv = [['Received date', rd], ['Supplier', r.supName], ['PO number', r.poNo], ['ENQ', enq || 'not given'], ['Inward request', r.no], ['From → To', `${r.from || ''} → ${r.to || ''}`],
+    [r.mode === 'Courier' ? 'Courier' : 'Transporter', r.carrier], ['LR number', r.lrNo], ['LR date', r.lrDate ? fd(r.lrDate) : ''], ['Mobile', r.mobile], ['Sales executive', se?.name || ''], ['Received by', rcvBy?.name || ''],
+    ['Master cartons received', rc.ctn], ['Remarks', rc.remarks], ...chL.map(([k, lab]) => [lab, 'Rs ' + (+ch[k]).toLocaleString('en-IN', { minimumFractionDigits: 2 })])].filter(([, v]) => String(v || '').trim());
+  const html1 = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000"><p style="margin:0 0 12px">Dear ${E(ex?.name || 'Team')},</p>` +
+    `<p style="margin:0 0 12px">The stock below has been received.${short.length ? ' <b style="color:#b42318">Some quantities differ from the inward quantity – please check.</b>' : ''}${(rc.photos || []).length ? ` ${(rc.photos || []).length} photo(s) of the stock are in the portal (Inward Request → Received Stock).` : ''}</p>` +
+    `<p style="margin:0 0 12px">${kv.map(([k, v]) => `${E(k)}: <b>${E(v)}</b>`).join('<br>')}</p>` +
+    table(['Received date', 'ENQ', 'Product', 'Inward qty', 'Received qty', 'Difference', 'Master cartons'], L.map((l) => { const df = r2((+l.rcvQty || 0) - (+l.qty || 0));
+      return [E(rdd), E(l.enq || '-'), E(l.name), `${E(l.qty)} ${E(l.unit || '')}`, `<b>${E(l.rcvQty)}</b> ${E(l.unit || '')}`, df ? `<b style="color:#b42318">${df > 0 ? '+' : ''}${df}</b>` : '-', E(l.ctn || '-')]; }), [3, 4, 5, 6]) + sign;
+  await tr.sendMail({ from: fromN, to: to1, cc: cc1, subject: `Stock Received – ${r.no} – ${r.poNo} – ${r.supName}${enq ? ' – ENQ ' + enq : ''}`, html: html1 });
+
+  // 2. sales mail – only date, ENQ, product, inward qty, received qty (no supplier, no PO)
+  let sales: any = null;
+  const to2 = [mailOf(se)].filter(Boolean);
+  if (to2.length && !to1.map(low).includes(low(to2[0]))) {
+    const cc2 = uniq(MUST, [...to2, from]);
+    const html2 = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000"><p style="margin:0 0 12px">Dear ${E(se?.name || 'Team')},</p>` +
+      `<p style="margin:0 0 12px">The stock below for your enquiry has been received at our office on <b>${E(rd)}</b>.</p>` +
+      table(['Received date', 'ENQ', 'Product', 'Inward qty', 'Received qty'], L.map((l) => [E(rdd), E(l.enq || '-'), E(l.name), `${E(l.qty)} ${E(l.unit || '')}`, `<b>${E(l.rcvQty)}</b> ${E(l.unit || '')}`]), [3, 4]) + sign;
+    await tr.sendMail({ from: fromN, to: to2, cc: cc2, subject: `Stock Received – ENQ ${enq || '-'} – ${rdd}`, html: html2 });
+    sales = { to: to2, cc: cc2 };
+  }
+  const cur = await getDoc('inw', id), at = new Date().toISOString();
+  await putInw(id, { mail: { at, from, to: to1, cc: cc1, sales, by, auto, sends: ((cur?.mail?.sends as number) || 0) + 1 } });
+  return { from, to: to1, cc: cc1, sales };
+}
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
+    const ck = req.headers.get('x-cron-key');
+    if (ck) {   // pg_cron: mails of stock received 10 minutes ago or more, not mailed yet (3 tries)
+      const { data: s } = await admin.from('app_secrets').select('v').eq('k', 'mail_cron').maybeSingle();
+      if (!s || s.v !== ck) return json({ error: 'Bad key' }, 401);
+      const { data } = await admin.from('docs').select('id,data').eq('col', 'inw').eq('data->>status', 'Received');
+      const due = (data || []).filter((x: any) => { const d = x.data || {}, m = d.mail || {}; return !m.at && (m.tries || 0) < 3 && d.rcv?.at && Date.now() - Date.parse(d.rcv.at) >= DELAY_MIN * 60000; });
+      const out: any[] = [];
+      for (const x of due) {
+        try { await sendOne(x.id, 'auto', true); out.push({ id: x.id, ok: true }); }
+        catch (e) { const m = (x.data.mail || {}); await putInw(x.id, { mail: { ...m, err: String((e as Error).message), tries: (m.tries || 0) + 1, errAt: new Date().toISOString() } }); out.push({ id: x.id, err: String((e as Error).message) }); }
+      }
+      return json({ checked: (data || []).length, sent: out });
+    }
     const caller = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } } });
     const { data: { user } } = await caller.auth.getUser();
     if (!user) return json({ error: 'Not signed in' }, 401);
     const me = await getDoc('users', user.id);
-    if (!me || me.active === false || !(me.role === 'Admin' || TEAM.includes(user.id))) return json({ error: 'Only the inward team and the Admin send this mail' }, 403);
+    if (!me || me.active === false || !(me.role === 'Admin' || me.role === 'Sub Admin' || TEAM.includes(user.id) || user.id === PO_DESK)) return json({ error: 'Not allowed to send this mail' }, 403);
     const body = await req.json().catch(() => ({}));
-    const id = String(body.id || ''), r = await getDoc('inw', id);
-    if (!r) return json({ error: 'Inward request not found' }, 404);
-    if (r.status !== 'Received') return json({ error: 'The stock is not marked received yet' }, 400);
-    const [from, pass] = SAI_PASS ? [SAI, SAI_PASS] : [DLV, DLV_PASS];
-    if (!pass) return json({ error: 'Mail not set up: add SAIKARAN_APP_PASSWORD in Supabase' }, 400);
-    const ex = r.by ? await getDoc('users', r.by) : null, mg = ex?.managerId ? await getDoc('users', ex.managerId) : null, jr = await getDoc('users', JAYARAJ);
-    const mgMail = mg && mg.active !== false && ok(mg.email) ? String(mg.email).trim() : '';
-    const to = ok(ex?.email) ? [String(ex.email).trim()] : mgMail ? [mgMail] : [];
-    if (!to.length) return json({ error: 'No mail ID for the executive who sent the request (add it in Users)' }, 400);
-    // the sales executive the stock is for and their manager (Santhosh 12-12-2026)
-    const se = r.salesEx ? await getDoc('users', r.salesEx) : null, sm = se?.managerId ? await getDoc('users', se.managerId) : null;
-    const seMails = [se, sm].filter((u: any) => u && u.active !== false && ok(u.email)).map((u: any) => String(u.email).trim());
-    const skip = new Set([...to, from].map(low));
-    const cc = [...new Map([mgMail, ...seMails, ok(jr?.email) ? String(jr.email).trim() : '', ...MUST_CC].filter((x) => ok(x) && !skip.has(low(x))).map((x) => [low(x), x])).values()];
-    const L = (r.lines || []) as any[], rc = r.rcv || {}, rcvBy = rc.by ? await getDoc('users', rc.by) : null;
-    const enq = r.enq || [...new Set(L.map((l) => l.enq).filter(Boolean))].join(', ');
-    const TD = 'border:1px solid #bfc5cc;padding:5px 9px;font-family:Verdana,Arial,sans-serif;font-size:12px', TH = TD + ';background:#1f3a5f;color:#fff;text-align:left';
-    const short = L.filter((l) => r2(l.rcvQty) !== r2(l.qty));
-    const tbl = `<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:0 0 14px"><tr>${['Sl', 'Product', 'ENQ', 'Sent qty', 'Received qty', 'Difference', 'Master cartons'].map((h, i) => `<th style="${TH}${i >= 3 ? ';text-align:right' : ''}">${h}</th>`).join('')}</tr>` +
-      L.map((l, i) => { const df = r2((+l.rcvQty || 0) - (+l.qty || 0)); return `<tr><td style="${TD}">${i + 1}</td><td style="${TD}">${E(l.name)}</td><td style="${TD}">${E(l.enq || '-')}</td><td style="${TD};text-align:right">${E(l.qty)} ${E(l.unit || '')}</td><td style="${TD};text-align:right"><b>${E(l.rcvQty)}</b> ${E(l.unit || '')}</td><td style="${TD};text-align:right;${df ? 'color:#b42318;font-weight:bold' : ''}">${df ? (df > 0 ? '+' : '') + df : '-'}</td><td style="${TD};text-align:right">${E(l.ctn || '-')}</td></tr>`; }).join('') + '</table>';
-    const kv = [['Inward request', r.no], ['Supplier', r.supName], ['PO number', r.poNo], ['ENQ', enq || 'not given'], ['From → To', `${r.from || ''} → ${r.to || ''}`], [r.mode === 'Courier' ? 'Courier' : 'Transporter', r.carrier], ['LR number', r.lrNo], ['Mobile', r.mobile],
-      ['Sales executive', se?.name || ''], ['Received on', when(rc.at)], ['Received by', rcvBy?.name || ''], ['Master cartons received', rc.ctn], ['Remarks', rc.remarks],
-      ...[['door', 'Door delivery charges'], ['transport', 'Transport charges'], ['other', 'Other charges']].filter(([k]) => +(rc.charges || {})[k] > 0).map(([k, lab]) => [lab, 'Rs ' + (+rc.charges[k]).toLocaleString('en-IN', { minimumFractionDigits: 2 })])].filter(([, v]) => String(v || '').trim());
-    const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000"><p style="margin:0 0 12px">Dear ${E(ex?.name || 'Team')},</p>` +
-      `<p style="margin:0 0 12px">The stock below from <b>${E(r.supName)}</b> (${E(r.poNo)}) has reached <b>${E(r.to || 'our office')}</b> and is received on <b>${E(when(rc.at))}</b>.${short.length ? ' <b style="color:#b42318">Some quantities differ from what was sent – please check.</b>' : ''}</p>` +
-      `<p style="margin:0 0 12px">${kv.map(([k, v]) => `${E(k)}: <b>${E(v)}</b>`).join('<br>')}</p>` + tbl +
-      `<p style="margin:0">Regards,<br>${E(me.name || 'Inward Team')}<br>Inward / Delivery Team<br>Expert Corporate Solutions</p></div>`;
-    const subject = `Stock Received – ${r.no} – ${r.poNo} – ${r.supName}${enq ? ' – ENQ ' + enq : ''}`;
-    await nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: from, pass } })
-      .sendMail({ from: { name: from === SAI ? 'Saikaran - Expert Corporate Solutions' : 'Delivery Team - Expert Corporate Solutions', address: from }, to, cc, subject, html });
-    const at = new Date().toISOString(), cur = await getDoc('inw', id);
-    await admin.from('docs').update({ data: { ...cur, mail: { at, from, to, cc, by: user.id, sends: ((cur?.mail?.sends as number) || 0) + 1 } } }).eq('col', 'inw').eq('id', id);
-    return json({ ok: true, from, to, cc });
+    const ids = [...new Set([...(Array.isArray(body.ids) ? body.ids : []), ...(body.id ? [body.id] : [])].map(String))].slice(0, 50);
+    if (!ids.length) return json({ error: 'Tick the rows first' }, 400);
+    const done: any[] = [], errs: string[] = [];
+    for (const id of ids) { try { done.push({ id, ...(await sendOne(id, user.id, false)) }); } catch (e) { errs.push(id + ': ' + (e as Error).message); } }
+    return json({ ok: !errs.length, done, errs, ...(done[0] || {}) });
   } catch (e) { return json({ error: String((e as Error).message ?? e) }, 500); }
 });

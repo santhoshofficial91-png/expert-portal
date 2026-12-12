@@ -1,0 +1,2 @@
+-- Inward Request: Stock Received mails go 10 minutes after receiving (inw-mail checks every minute).
+select cron.schedule('inw-mail-auto', '* * * * *', $$select net.http_post(url:='https://ogvltuavclcgbxlyxkhs.supabase.co/functions/v1/inw-mail', headers:=jsonb_build_object('Content-Type','application/json','x-cron-key',(select v from public.app_secrets where k='mail_cron')), body:='{}'::jsonb, timeout_milliseconds:=60000)$$);
