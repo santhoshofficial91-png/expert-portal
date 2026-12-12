@@ -7408,10 +7408,10 @@ function viewInwNew(){
         <label class="f">LR date<input class="mdi" type="date" data-iw="lrDate" value="${esc(d.lrDate || '')}"></label>
         <label class="f">Mobile number${cr ? '' : ' *'}${inp('mobile', '9876543210', {mob:1})}</label>
         <label class="f">Sales executive *<select class="mdi" data-iw="salesEx"><option value="">Choose…</option>${inwSalesList().map(u => `<option value="${esc(u.id)}" ${d.salesEx === u.id ? 'selected' : ''}>${esc(u.name)}${(u.subs || []).length ? ' – ' + esc(u.subs.slice(0, 3).join(', ')) : ''}</option>`).join('')}</select>${d.salesAuto && d.salesEx === d.salesAuto ? '<span class="mut" style="font-size:12px">From the SO with the same ENQ</span>' : ''}</label>
-        ${cr ? `<label class="f">LR copy<input class="mdi" type="file" data-iwf="1" accept=".pdf,image/*">${d.file ? `<span class="mut" style="font-size:12px">${esc(d.file.name)}</span>` : (d.files || []).length ? '<span class="mut" style="font-size:12px">LR copy already attached</span>' : ''}</label>` : ''}
+        ${cr ? `<label class="f">LR copy<input class="mdi" type="file" data-iwf="1" accept=".pdf,image/*">${d.lrReading ? '<span class="mut" style="font-size:12px">Reading the LR copy…</span>' : d.file ? `<span class="mut" style="font-size:12px">${esc(d.file.name)} ✓</span>` : (d.files || []).length ? '<span class="mut" style="font-size:12px">LR copy already attached</span>' : ''}</label>` : ''}
         <label class="f">Remarks${inp('remarks', 'Anything the inward team should know')}</label>
       </div>
-      <p class="mut" style="margin:4px 0 0;font-size:12px">${cr ? 'Courier: give the docket / LR number or upload the LR copy (one of them is needed).' : 'Transport: the LR number is optional.'}</p></div>
+      <p class="mut" style="margin:4px 0 0;font-size:12px">${cr ? 'Courier: upload the LR copy and the courier name, LR number, date and mobile fill by themselves (check them), or type the LR number.' : 'Transport: the LR number is optional.'}</p></div>
     <div class="err" id="inwerr" role="alert"></div><div class="acts" style="justify-content:flex-start"><button class="btn pri" data-act="inwSave">${d.editId ? 'Save changes' : 'Send to inward team'}</button><button class="btn" data-act="nav" data-k="${d.editId ? 'inw_tr' : 'inw_po'}">Cancel</button></div>
   </div>`;
 }
@@ -7473,10 +7473,25 @@ document.addEventListener('input', ev => { const t = ev.target;
   if (t.classList && t.classList.contains('iwr')){ (F.inwRv || (F.inwRv = {}))[t.dataset.i] = t.value; return; }
   if (t.classList && t.classList.contains('iwch')){ (F.inwC || (F.inwC = {}))[t.dataset.k] = t.value; return; }
   if (t.id === 'iwrc') F.inwRc = t.value; else if (t.id === 'iwrr') F.inwRr = t.value; });
+/* LR copy uploaded on an inward request → the AI reads it and fills the courier / transporter name, the docket / LR number,
+   the LR date and the courier's mobile; from / to only when empty (Santhosh 12-12-2026). Everything stays editable. */
+async function inwReadLr(f){
+  const d = F.inw; if (!d || !Store.sb) return;
+  d.lrReading = 1; forceRender = true; render();
+  try { const r = await aiDoc(f, 'dlvdoc'); if (F.inw !== d) return;
+    const no = String(r.docket_no || '').replace(/\s+/g, ''), nm = String(r.courier_name || '').trim(), mob = String(r.courier_phone || '').replace(/\D/g, '').slice(-10), dt = ymdOk(r.booking_date);
+    if (!no && !nm){ toast('Could not find the courier name or LR number on this file. Please type them.'); return; }
+    if (nm) d.carrier = nm; if (no) d.lrNo = no; if (dt) d.lrDate = dt; if (mob.length === 10) d.mobile = mob;
+    if (!String(d.from || '').trim() && r.from_city) d.from = String(r.from_city).trim();
+    if (!String(d.to || '').trim() && r.to_city) d.to = String(r.to_city).trim();
+    toastOk(`LR copy read: ${[nm, no, dt ? fmtD(dt) : ''].filter(Boolean).join(' · ')}. Please check before saving.`);
+  } catch(e){ toast('Could not read the LR copy: ' + e.message + ' Please type the details.'); }
+  finally { delete d.lrReading; forceRender = true; render(); }
+}
 document.addEventListener('change', ev => { const t = ev.target;
   if (t.dataset && t.dataset.iw === 'mode' && F.inw){ F.inw.mode = t.value; forceRender = true; render(); return; }
   if (t.dataset && t.dataset.iw === 'salesEx' && F.inw){ F.inw.salesEx = t.value; return; }
-  if (t.dataset && t.dataset.iwf && F.inw){ const f = (t.files || [])[0]; if (f){ if (f.size > 10 * 1024 * 1024){ toast('LR copy: up to 10 MB.'); t.value = ''; return; } F.inw.file = f; } return; }
+  if (t.dataset && t.dataset.iwf && F.inw){ const f = (t.files || [])[0]; if (f){ if (f.size > 10 * 1024 * 1024){ toast('LR copy: up to 10 MB.'); t.value = ''; return; } F.inw.file = f; inwReadLr(f); } return; }
   if (t.dataset && t.dataset.iwph){ const fl = [...(t.files || [])].filter(f => /^image\//.test(f.type) && f.size <= 10 * 1024 * 1024); F.inwPh = [...(F.inwPh || []), ...fl].slice(0, 10); forceRender = true; render(); return; }
   if (t.classList && (t.classList.contains('iwsel') || t.classList.contains('iwselall'))){ const S2 = F.inwSel || (F.inwSel = new Set());
     if (t.classList.contains('iwselall')) document.querySelectorAll('#main .iwsel').forEach(x => { if (t.checked) S2.add(x.dataset.id); else S2.delete(x.dataset.id); }); else if (t.checked) S2.add(t.dataset.id); else S2.delete(t.dataset.id); forceRender = true; render(); return; }
