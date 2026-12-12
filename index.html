@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261212061722';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261212074847';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -390,6 +390,7 @@ const GICON = {
   mail:'<svg class="gi" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>',
   contacts:'<svg class="gi" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 17c.8-2 2.5-3 4.5-3s3.7 1 4.5 3"/></svg>',
   dashboard:'<svg class="gi" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/></svg>',
+  inward:'<svg class="gi" viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/></svg>',
   delivery:'<svg class="gi" viewBox="0 0 24 24"><path d="M3 6h11v10H3zM14 9h4l3 3v4h-7"/><circle cx="7" cy="17.5" r="1.6"/><circle cx="17" cy="17.5" r="1.6"/></svg>',
   raisereq:'<svg class="gi" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M12.5 11v6M9.5 14l3-3 3 3"/></svg>',
   accounts:'<svg class="gi" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 10h8M8 14h8M8 18h5"/></svg>',
@@ -424,7 +425,7 @@ const OUT_INV = [{k:'inv_stock',label:'Stock List'},{k:'inv_item',label:'Create 
 const outFallback = () => { const adm = P && P.role === 'Admin', invOnly = P && P.role === 'Executive' && P.canInv === true && Array.isArray(P.subs) && !P.subs.length, nonSales = P && P.role === 'Executive' && !['27681d1e-259a-4565-98e2-330366248281', '8b9c8c31-564b-4fe4-b04a-b68974262e6a'].includes(P.managerId), items = invOnly ? OUT_BASE.filter(i => !['dashboard','outstanding','billing','collection'].includes(i.k)) : nonSales ? OUT_BASE.filter(i => !['outstanding','billing','collection'].includes(i.k)) : OUT_BASE.slice(); if (adm || (P && P.role === 'Sub Admin' && P.canAlert)) items.splice(1, 0, {k:'mail', label:'Send Payment Mail'}); if (adm || (P && (P.role === 'Sub Admin' || P.role === 'Manager'))) items.splice(items.findIndex(i => i.k === 'collection') + 1, 0, {k:'cust_list', label:'Customer List'}); if (adm || (P && P.canInv)) items.push(...OUT_INV); if (adm) items.push({k:'backup', label:'Backup Download'}); return items; };
 const RENAME = {outstanding:{outstanding:'Customer Outstanding', billing:'Billing Register', mat_po:'Purchase Order', mat_pi:'Purchase Invoice', mat_in:'GRN', mat_so:'Sales Order', mat_si:'Sales Invoice', po_new:'Purchase Order', pi_new:'Purchase Invoice', mat_in_new:'GRN', so_new:'Sales Order', si_new:'Sales Invoice', mat_dc:'Delivery Challan', dc_new:'Delivery Challan', mat_rdc:'Returnable DC', rdc_new:'Returnable DC', mat_rn:'Receipt Note', rn_new:'Receipt Note', mat_ps:'Physical Stock', mat_sj:'Stock Journal', ps_new:'Physical Stock', sj_new:'Stock Journal', cls_stock:'Closing Stock', mat_cn:'Credit Note', cn_new:'Credit Note', mat_dn:'Debit Note', dn_new:'Debit Note', mat_pay:'Payment', pay_new:'Payment', mat_rcpt:'Receipt', rcpt_new:'Receipt', mat_jv:'Journal', jv_new:'Journal'}};
 // one panel item per voucher: its list opens, and the list has the Create button; the create page lights up the same item
-const SAME_ITEM = {dlv_new:'dlv_so', po_new:'mat_po', pi_new:'mat_pi', mat_in_new:'mat_in', so_new:'mat_so', si_new:'mat_si', dc_new:'mat_dc', rdc_new:'mat_rdc', rn_new:'mat_rn', ps_new:'mat_ps', sj_new:'mat_sj', cn_new:'mat_cn', dn_new:'mat_dn', pay_new:'mat_pay', rcpt_new:'mat_rcpt', jv_new:'mat_jv'};  // Purchase labels are set by the module (they depend on the role)
+const SAME_ITEM = {inw_new:'inw_po', dlv_new:'dlv_so', po_new:'mat_po', pi_new:'mat_pi', mat_in_new:'mat_in', so_new:'mat_so', si_new:'mat_si', dc_new:'mat_dc', rdc_new:'mat_rdc', rn_new:'mat_rn', ps_new:'mat_ps', sj_new:'mat_sj', cn_new:'mat_cn', dn_new:'mat_dn', pay_new:'mat_pay', rcpt_new:'mat_rcpt', jv_new:'mat_jv'};  // Purchase labels are set by the module (they depend on the role)
 const MOD_NAV = {};          // module key -> {items, view, role}
 let openG = {}, subOpen = {}, frameMod = null, frameReady = false, pendingGo = null;
 // the menu cache is tied to the app version and to the access ticks, so a new tick or a new version shows at once
@@ -494,6 +495,9 @@ function buildNav(){
   // 4 Delivery Request
   const dlv = [vch('dlv_so', 'dlv_new'), get('dlv_my'), get('dlv_all'), get('dlv_done'), get('dlv_inv')].filter(Boolean);
   if (dlv.length) h += groupHTML('delivery', 'Delivery Request', sub(dlv), anyOn(dlv) || (current === 'outstanding' && /^dlv_/.test(view)));
+  // 4b Inward Request (12-12-2026): purchase stock on its way from the supplier → received by the inward team
+  const inw = [vch('inw_po', 'inw_new'), get('inw_tr'), get('inw_done')].filter(Boolean);
+  if (inw.length) h += groupHTML('inward', 'Inward Request', sub(inw), anyOn(inw) || (current === 'outstanding' && /^inw_/.test(view)));
   // 5 Payment Request
   h += prG;
   // 5b Purchase Bills Upload: supplier bills uploaded by staff (instead of WhatsApp) and the ones booked in the books
