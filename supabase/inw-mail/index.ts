@@ -59,7 +59,7 @@ async function sendOne(id: string, by: string, auto: boolean) {
   if (!to1.length) throw new Error('No mail ID for the executive who sent the request (add it in Users)');
   const cc1 = uniq([mailOf(mg), ...FULL_CC], [...to1, from]);
   const short = L.filter((l) => r2(l.rcvQty) !== r2(l.qty));
-  const ch = rc.charges || {}, chL = [['door', 'Door delivery charges'], ['transport', 'Transport charges'], ['other', 'Other charges']].filter(([k]) => +ch[k] > 0);
+  const ch = rc.charges || {}, chL = [['door', 'To Pay charges'], ['transport', 'Transport charges'], ['other', 'Other charges']].filter(([k]) => +ch[k] > 0);
   const kv = [['PO number', r.poNo], ['Inward request', r.no], ['From → To', `${r.from || ''} → ${r.to || ''}`],
     [r.mode === 'Courier' ? 'Courier' : 'Transporter', r.carrier], ['LR number', r.lrNo], ['LR date', r.lrDate ? fd(r.lrDate) : ''], ['Sales executive', se?.name || ''], ['Received by', rcvBy?.name || ''],
     ['Remarks', rc.remarks], ...chL.map(([k, lab]) => [lab, 'Rs ' + (+ch[k]).toLocaleString('en-IN', { minimumFractionDigits: 2 })])].filter(([, v]) => String(v || '').trim());
