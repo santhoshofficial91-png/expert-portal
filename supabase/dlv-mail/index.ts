@@ -16,11 +16,12 @@ const ok = (x: unknown) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(x || '').tri
 const low = (x: string) => String(x || '').trim().toLowerCase();
 
 // Jayaraj's own mail ID in place of delivery@ (Santhosh 12-12-2026): the invoice request goes from jayaraj.scm@ when its app password
-// (JAYARAJ_APP_PASSWORD) is set, else still from delivery@; the invoice reply always goes To jayaraj.scm@.
+// (JAYARAJ_APP_PASSWORD) is set, else from delivery@ (as now); the invoice reply goes back to that same ID. Jayaraj is always in CC.
 const JR = 'jayaraj.scm@expertcorporatesolutions.com', JR_PASS = (Deno.env.get('JAYARAJ_APP_PASSWORD') || '').replace(/\s+/g, '');
 const DLV0 = 'delivery@expertcorporatesolutions.com', DLV0_PASS = (Deno.env.get('DELIVERY_APP_PASSWORD') || '').replace(/\s+/g, '');
 const [DLV_FROM, DLV_PASS] = JR_PASS ? [JR, JR_PASS] : [DLV0, DLV0_PASS];
-const DLV_TO = JR;
+// for now the invoice reply goes back To the ID the request came from (delivery@ until Jayaraj's password is added), Jayaraj in CC (Santhosh 12-12-2026)
+const DLV_TO = DLV_FROM;
 // finance@ is the ID the payment mails (send-mail) already use: its app password is the GMAIL_APP_PASSWORD secret
 const FIN_FROM = 'finance@expertcorporatesolutions.com', FIN_PASS = (Deno.env.get('FINANCE_APP_PASSWORD') || ((Deno.env.get('GMAIL_USER') || FIN_FROM).toLowerCase() === FIN_FROM ? Deno.env.get('GMAIL_APP_PASSWORD') : '') || '').replace(/\s+/g, '');
 const DLV_TEAM = ['74d4815e-c232-48cd-9cea-dfaa56a21e48', 'db4498a1-51a1-460a-b24a-e58cfc0aa615'];
@@ -31,8 +32,8 @@ const DOMAIN = 'expertcorporatesolutions.com';
 // accounts3@ (Hariharan, accounts team) too on the invoice request and the invoice reply (Santhosh, 02-12-2026)
 const MUST_CC = ['accounts@expertcorporatesolutions.com', 'accounts3@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com'];
 // Saikaran (delivery) is always in CC of the invoice request and of the invoice sent back (Santhosh 12-12-2026)
-const SAI = 'saikaran@expertcorporatesolutions.com';
-const withMust = (to: string[], cc: string[], from: string) => { const skip = new Set([...to, from].map((x) => x.toLowerCase())); return [...new Map([...cc, SAI, ...MUST_CC].filter((x) => !skip.has(x.toLowerCase())).map((x) => [x.toLowerCase(), x])).values()]; };
+const SAI = 'saikaran@expertcorporatesolutions.com';   // whenever Saikaran gets a mail, his manager Jayaraj (JR) is in CC too (Santhosh 12-12-2026)
+const withMust = (to: string[], cc: string[], from: string) => { const skip = new Set([...to, from].map((x) => x.toLowerCase())); return [...new Map([...cc, SAI, JR, ...MUST_CC].filter((x) => !skip.has(x.toLowerCase())).map((x) => [x.toLowerCase(), x])).values()]; };
 
 // ENQ numbers for internal mails (subject + body), so every mail of one enquiry can be found by searching its number:
 // from the enq fields (e.g. "8617-A, 8380-A", "ENQ-8478") and from the number at the end of each product name (e.g. "Welspun Towel -8617-A")
@@ -141,7 +142,7 @@ Deno.serve(async (req) => {
       const { data: blob } = await admin.storage.from('pr-files').download(dir + '/' + f.name);
       if (!blob) return json({ error: 'Could not open the invoice file' }, 500);
       const pdfx = /\.pdf$/i.test(f.name), invNo = String(body.invNo || iv.invNo || '').trim();
-      // reply all: back to jayaraj.scm@ (in place of delivery@) and everyone who was on the request (finance@ itself left out)
+      // reply all: back to the request's sender (delivery@ for now; Jayaraj in CC) and everyone who was on the request (finance@ itself left out)
       const to = [DLV_TO], cc = withMust(to, [...new Map([...(iv.cc || [])].filter((x: string) => ok(x) && ![low(DLV_TO), low(DLV0), low(FIN_FROM), 'shanmugam@expertcorporatesolutions.com'].includes(low(x))).map((x: string) => [low(x), x])).values()], FIN_FROM);
       const si = body.siId ? await getDoc('mat_si', String(body.siId)) : null, sl = ((si?.lines || []) as any[]);
       // Branditude invoices are never mailed to anyone (Santhosh 10-12-2026): the request is marked Invoiced without a mail
