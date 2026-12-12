@@ -7329,6 +7329,12 @@ const inwReqsOf = poId => [...D.inw.values()].filter(r => r.po === poId && r.sta
 function inwPOs(){ return [...D.inwpo.values()].map(x => { const po = D.mat_po.get(x.id); if (!po || !inwSee(x.by)) return null; const L = inwPoLines(po), tr = inwTransitOf(po.id);
   return {x, po, L, tr, ord:r2(L.reduce((a, l) => a + l.ord, 0)), bal:r2(L.reduce((a, l) => a + l.bal, 0)), done:L.length > 0 && L.every(l => l.bal <= 1e-9) && !tr.length}; }).filter(Boolean)
   .sort((a, b) => String(b.po.date || '').localeCompare(String(a.po.date || '')) || String(b.po.no).localeCompare(String(a.po.no))); }
+// the sales executive the stock is bought for: the SO with the same ENQ number → its executive (Santhosh 12-12-2026)
+const inwEnqToks = t => String(t || '').toUpperCase().match(/\b\d{4,6}\b/g) || [];
+function inwSalesGuess(po, L){ const T = new Set([po.enq, ...(L || []).map(l => l.enq + ' ' + l.name), ...(po.lines || []).map(l => (l.enq || '') + ' ' + (l.name || ''))].flatMap(inwEnqToks)); if (!T.size) return '';
+  let best = null; D.mat_so.forEach(so => { const k = [so.enq, ...(so.lines || []).map(l => (l.enq || '') + ' ' + (l.name || ''))].flatMap(inwEnqToks); if (!k.some(x => T.has(x))) return; const ex = soOwner(so); if (ex && (!best || String(so.date || '') > String(best.date || ''))) best = {ex, date:so.date}; });
+  return best ? best.ex : ''; }
+const inwSalesList = () => [...D.users.values()].filter(u => u.active !== false && u.role === 'Executive' && (u.subs || []).length).sort((a, b) => String(a.name).localeCompare(String(b.name)));
 const inwEnq = (po, L) => [...new Set([po.enq, ...(L || []).map(l => l.enq)].flatMap(x => String(x || '').split(/[,\s]+/)).filter(Boolean))].join(', ');
 function inwPoBtn(po){ if (!canPurV() || isDlvTeam()) return ''; const x = D.inwpo.get(po.id);
   return x ? `<span class="pill good" title="Sent to Inward Request → Pending PO by ${esc(uname(x.by) || '')} on ${esc(fmtD(String(x.at || '').slice(0, 10)))}">In Pending PO ✓</span>` : `<button class="btn sm pri" data-act="inwAdd" data-id="${esc(po.id)}" title="Show this PO in Inward Request → Pending PO">Send to Pending PO</button>`; }
@@ -7376,6 +7382,7 @@ function viewInwNew(){
         <label class="f">${cr ? 'Courier name' : 'Transporter name'} *${inp('carrier', cr ? 'e.g. DTDC, Professional' : 'Transport company / driver')}</label>
         <label class="f">${cr ? 'Docket / LR number' : 'LR number'}${inp('lrNo', 'LR no')}</label>
         <label class="f">Mobile number${cr ? '' : ' *'}${inp('mobile', '9876543210', {mob:1})}</label>
+        <label class="f">Sales executive *<select class="mdi" data-iw="salesEx"><option value="">Choose…</option>${inwSalesList().map(u => `<option value="${esc(u.id)}" ${d.salesEx === u.id ? 'selected' : ''}>${esc(u.name)}${(u.subs || []).length ? ' – ' + esc(u.subs.slice(0, 3).join(', ')) : ''}</option>`).join('')}</select>${d.salesAuto && d.salesEx === d.salesAuto ? '<span class="mut" style="font-size:12px">From the SO with the same ENQ</span>' : ''}</label>
         <label class="f">LR copy<input class="mdi" type="file" data-iwf="1" accept=".pdf,image/*">${d.file ? `<span class="mut" style="font-size:12px">${esc(d.file.name)}</span>` : ''}</label>
         <label class="f">Remarks${inp('remarks', 'Anything the inward team should know')}</label>
       </div>
@@ -7397,13 +7404,13 @@ function viewInwTr(){
   const showAll = !!F.inwAll, L = [...D.inw.values()].filter(x => inwSee(x.by) && (showAll ? x.status !== 'Cancelled' : x.status === 'In Transit')).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
   const q = (F.inwtq || '').trim().toLowerCase(), list = !q ? L : L.filter(x => [x.no, x.poNo, x.supName, x.carrier, x.lrNo, ...(x.lines || []).map(l => l.name + ' ' + l.enq)].join(' ').toLowerCase().includes(q)), P = pg(list, 'inwtr', 15), op = F.inwO || '';
   const body = P.items.map(x => { const o = op === x.id, ml = x.mail;
-    return `<tr class="clk" data-act="inwO" data-id="${esc(x.id)}" tabindex="0" aria-expanded="${o}"><td class="mono nowrap"><b>${esc(x.no)}</b><div class="mut" style="font-size:11px">${fmtD(x.date)}</div></td><td class="mono">${esc(x.poNo)}</td><td class="wrap">${esc(x.supName || '')}</td><td>${esc([...new Set((x.lines || []).map(l => l.enq).filter(Boolean))].join(', ') || '—')}</td><td class="r num">${r2((x.lines || []).reduce((a, l) => a + (+l.qty || 0), 0))}</td><td class="r num">${r2((x.lines || []).reduce((a, l) => a + (+l.ctn || 0), 0))}</td><td class="wrap" style="font-size:12.5px">${esc(x.from)} → ${esc(x.to)}<div class="mut">${inwTrans(x)}</div></td><td>${esc(uname(x.by) || '')}</td>
+    return `<tr class="clk" data-act="inwO" data-id="${esc(x.id)}" tabindex="0" aria-expanded="${o}"><td class="mono nowrap"><b>${esc(x.no)}</b><div class="mut" style="font-size:11px">${fmtD(x.date)}</div></td><td class="mono">${esc(x.poNo)}</td><td class="wrap">${esc(x.supName || '')}</td><td>${esc([...new Set((x.lines || []).map(l => l.enq).filter(Boolean))].join(', ') || '—')}</td><td class="r num">${r2((x.lines || []).reduce((a, l) => a + (+l.qty || 0), 0))}</td><td class="r num">${r2((x.lines || []).reduce((a, l) => a + (+l.ctn || 0), 0))}</td><td class="wrap" style="font-size:12.5px">${esc(x.from)} → ${esc(x.to)}<div class="mut">${inwTrans(x)}</div></td><td>${esc(uname(x.by) || '')}<div class="mut" style="font-size:11px">Sales: ${esc(uname(x.salesEx) || '—')}</div></td>
       <td>${x.status === 'Received' ? `<span class="pill good">Received</span><div class="mut" style="font-size:11px">${atTxt(x.rcv && x.rcv.at)}${ml && ml.at ? ' · ✉ mailed' : ml && ml.err ? ' · ✉ not sent' : ''}</div>` : '<span class="pill warn">In Transit</span>'}</td>
       <td><div style="display:flex;flex-direction:column;gap:4px">${x.status === 'In Transit' && isInwTeam() ? `<button class="btn pri sm" data-act="inwRGo" data-id="${esc(x.id)}">Receive</button>` : ''}${x.status === 'Received' && isInwTeam() && !(ml && ml.at) ? `<button class="btn sm" data-act="inwMail" data-id="${esc(x.id)}">Send mail</button>` : ''}${x.status === 'In Transit' && isAdm() ? `<button class="btn sm dng" data-act="inwCancel" data-id="${esc(x.id)}">Cancel</button>` : ''}</div></td></tr>`
-      + (o ? `<tr><td colspan="10" style="background:var(--soft,#f6f7fb);padding:8px 12px">${inwLinesTbl(x, false)}<div style="margin-top:6px;font-size:12.5px">${x.files && x.files.length ? x.files.map(f => `<button class="btn sm" data-act="inwFile" data-id="${esc(x.id)}" data-n="${esc(f)}">📄 LR copy</button>`).join(' ') : '<span class="mut">No LR copy</span>'}${x.remarks ? ' · ' + esc(x.remarks) : ''}${x.rcv ? ` · Received by ${esc(uname(x.rcv.by) || '')}${x.rcv.ctn ? ', ' + x.rcv.ctn + ' cartons' : ''}${x.rcv.remarks ? ' · ' + esc(x.rcv.remarks) : ''}` : ''}${ml && ml.at ? ` · ✉ ${esc(ml.from || '')} → ${esc((ml.to || []).join(', '))} at ${atTxt(ml.at)}` : ml && ml.err ? ` · <span style="color:#b42318">Mail not sent: ${esc(ml.err)}</span>` : ''}</div></td></tr>` : ''); }).join('');
+      + (o ? `<tr><td colspan="10" style="background:var(--soft,#f6f7fb);padding:8px 12px">${inwLinesTbl(x, false)}<div style="margin-top:6px;font-size:12.5px">${x.files && x.files.length ? x.files.map(f => `<button class="btn sm" data-act="inwFile" data-id="${esc(x.id)}" data-n="${esc(f)}">📄 LR copy</button>`).join(' ') : '<span class="mut">No LR copy</span>'}${x.remarks ? ' · ' + esc(x.remarks) : ''}${x.rcv ? ` · Received by ${esc(uname(x.rcv.by) || '')}${x.rcv.ctn ? ', ' + x.rcv.ctn + ' cartons' : ''}${x.rcv.remarks ? ' · ' + esc(x.rcv.remarks) : ''}` : ''}${ml && ml.at ? ` · ✉ ${esc(ml.from || '')} → ${esc((ml.to || []).join(', '))}${ml.cc && ml.cc.length ? ' · CC ' + esc(ml.cc.join(', ')) : ''} at ${atTxt(ml.at)}` : ml && ml.err ? ` · <span style="color:#b42318">Mail not sent: ${esc(ml.err)}</span>` : ''}</div></td></tr>` : ''); }).join('');
   return `<div class="head"><div><h1>In Transit</h1><p class="sub">Stock that has left the supplier and is not received yet.${isInwTeam() ? ' When it arrives, press Receive, check it and type the quantity received.' : ''} Tap a row for the products and the LR copy.</p></div><label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" data-inwall="1" ${showAll ? 'checked' : ''}> Show received too</label></div>
   <div class="bar sfb"><label class="sf"><span>Search</span><input data-f="inwtq" type="search" placeholder="IR / PO no, supplier, LR, product" value="${esc(F.inwtq || '')}" autocomplete="off"></label></div>
-  <div class="tw"><table><thead><tr><th>Request</th><th>PO No</th><th>Supplier</th><th>ENQ</th><th class="r">Qty</th><th class="r">Cartons</th><th>From → To · transport</th><th>Sent by</th><th>Status</th><th></th></tr></thead><tbody>${body || `<tr><td colspan="10" class="empty">${showAll ? 'No inward requests yet.' : 'Nothing in transit.'}</td></tr>`}</tbody></table></div>${P.html}`;
+  <div class="tw"><table><thead><tr><th>Request</th><th>PO No</th><th>Supplier</th><th>ENQ</th><th class="r">Qty</th><th class="r">Cartons</th><th>From → To · transport</th><th>Sent by · sales</th><th>Status</th><th></th></tr></thead><tbody>${body || `<tr><td colspan="10" class="empty">${showAll ? 'No inward requests yet.' : 'Nothing in transit.'}</td></tr>`}</tbody></table></div>${P.html}`;
 }
 async function inwMailSend(id){
   const ss = Store.sb ? (await Store.sb.auth.getSession()).data.session : null; if (!ss) return {error:'Mail works only on the live site.'};
@@ -7418,6 +7425,7 @@ document.addEventListener('input', ev => { const t = ev.target;
   if (t.id === 'iwrc') F.inwRc = t.value; else if (t.id === 'iwrr') F.inwRr = t.value; });
 document.addEventListener('change', ev => { const t = ev.target;
   if (t.dataset && t.dataset.iw === 'mode' && F.inw){ F.inw.mode = t.value; forceRender = true; render(); return; }
+  if (t.dataset && t.dataset.iw === 'salesEx' && F.inw){ F.inw.salesEx = t.value; return; }
   if (t.dataset && t.dataset.iwf && F.inw){ const f = (t.files || [])[0]; if (f){ if (f.size > 10 * 1024 * 1024){ toast('LR copy: up to 10 MB.'); t.value = ''; return; } F.inw.file = f; } return; }
   if (t.dataset && t.dataset.inwall){ F.inwAll = t.checked; forceRender = true; render(); } });
 const INWACT = {
@@ -7430,7 +7438,8 @@ const INWACT = {
   inwNew:t => { const po = D.mat_po.get(t.dataset.id); if (!po || !inwMenuPur()) return; const L = inwPoLines(po).filter(l => l.bal > 1e-9);
     if (!L.length){ toast('Nothing is pending on this PO.'); return; }
     const last = [...D.inw.values()].filter(r => r.po === po.id).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] || {};
-    F.inw = {po:po.id, lines:L.map(l => ({...l, qty:'', ctn:'', per:''})), from:last.from || '', to:last.to || '', mode:last.mode || 'Transport', carrier:'', lrNo:'', mobile:'', remarks:'', file:null};
+    const sg = inwSalesGuess(po, L);
+    F.inw = {po:po.id, salesEx:sg || last.salesEx || '', salesAuto:sg, lines:L.map(l => ({...l, qty:'', ctn:'', per:''})), from:last.from || '', to:last.to || '', mode:last.mode || 'Transport', carrier:'', lrNo:'', mobile:'', remarks:'', file:null};
     ACT.nav({dataset:{k:'inw_new', keep:1}}); },
   inwSave:async () => { const d = F.inw, po = d && D.mat_po.get(d.po), e = document.getElementById('inwerr'), bad = m => { e.textContent = m; e.scrollIntoView({block:'center'}); }; if (!po) return;
     const fresh = Object.fromEntries(inwPoLines(po).map(l => [l.li, l.bal]));
@@ -7444,6 +7453,7 @@ const INWACT = {
     if (d.mode !== 'Courier' && !mob) return bad('Type the transporter / driver mobile number.');
     if (mob && !/^[6-9]\d{9}$/.test(mob)) return bad(`"${d.mobile}" is not a 10-digit mobile number.`);
     if (!String(d.lrNo || '').trim() && !d.file) return bad('Type the LR number or upload the LR copy.');
+    if (!d.salesEx) return bad('Choose the sales executive this stock is for.');
     const btn = document.querySelector('[data-act=inwSave]'); if (btn){ if (btn.disabled) return; btn.disabled = true; btn.textContent = 'Sending…'; }
     const id = uid('ir'), files = [];
     try {
@@ -7451,6 +7461,7 @@ const INWACT = {
       const doc = {id, no:inwNo(), date:TODAY, po:po.id, poNo:po.no, supName:po.supName || '', co:po.co || 'B', enq:inwEnq(po, L),
         lines:L.map(l => ({li:l.li, name:l.name, enq:String(l.enq || ''), unit:l.unit || '', qty:l.qty, ctn:l.ctn, per:l.per || 0})),
         from:String(d.from).trim(), to:String(d.to).trim(), mode:d.mode === 'Courier' ? 'Courier' : 'Transport', carrier:String(d.carrier).trim(), lrNo:String(d.lrNo || '').trim(), mobile:mob, remarks:String(d.remarks || '').trim(), files,
+        salesEx:d.salesEx, salesMgr:D.users.get(d.salesEx)?.managerId || '',
         status:'In Transit', by:S.me, mgr:me()?.managerId || '', at:nowISO(), log:[{at:nowISO(), by:S.me, what:'Sent'}]};
       await Store.set('inw', id, doc);
       logAct('Inward request', `${doc.no} · ${po.no} · ${po.supName} · ${L.length} product(s)`);
@@ -7466,7 +7477,7 @@ const INWACT = {
     const miss = L.find(l => l.rcvQty === '' || isNaN(+l.rcvQty) || +l.rcvQty < 0); if (miss) return bad(`${miss.name}: type the quantity received (0 if nothing came).`);
     L.forEach(l => { l.rcvQty = r2(+l.rcvQty); });
     const diff = L.filter(l => l.rcvQty !== l.qty);
-    if (!await dlvAsk('Save – Stock Received?', `${r.no}: ${L.map(l => l.name + ' ' + l.rcvQty + ' of ' + l.qty).join('; ')}.${diff.length ? ' Some quantities differ from what was sent.' : ''} A mail goes to ${uname(r.by) || 'the executive'}, their manager, Sam, Accounts, Bala, Jayaraj and delivery@.`, 'Save and mail', 'Cancel')) return;
+    if (!await dlvAsk('Save – Stock Received?', `${r.no}: ${L.map(l => l.name + ' ' + l.rcvQty + ' of ' + l.qty).join('; ')}.${diff.length ? ' Some quantities differ from what was sent.' : ''} A mail goes to ${uname(r.by) || 'the executive'} and their manager${r.salesEx ? ', the sales executive ' + uname(r.salesEx) + ' and their manager' : ''}, Sam, Accounts, Bala, Jayaraj and delivery@.`, 'Save and mail', 'Cancel')) return;
     const btn = document.querySelector('[data-act=inwRcv]'); if (btn){ if (btn.disabled) return; btn.disabled = true; btn.textContent = 'Saving…'; }
     const at = nowISO(), doc = {...r, lines:L, status:'Received', rcv:{at, by:S.me, ctn:String(F.inwRc || '').trim(), remarks:String(F.inwRr || '').trim()}, log:[...(r.log || []), {at, by:S.me, what:'Stock received'}]};
     try { await Store.set('inw', r.id, doc); } catch(err){ if (btn && btn.isConnected){ btn.disabled = false; btn.textContent = 'Save – Stock Received'; } return bad('Could not save: ' + (err.message || err)); }

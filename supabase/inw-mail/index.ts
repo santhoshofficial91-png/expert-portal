@@ -41,8 +41,11 @@ Deno.serve(async (req) => {
     const mgMail = mg && mg.active !== false && ok(mg.email) ? String(mg.email).trim() : '';
     const to = ok(ex?.email) ? [String(ex.email).trim()] : mgMail ? [mgMail] : [];
     if (!to.length) return json({ error: 'No mail ID for the executive who sent the request (add it in Users)' }, 400);
+    // the sales executive the stock is for and their manager (Santhosh 12-12-2026)
+    const se = r.salesEx ? await getDoc('users', r.salesEx) : null, sm = se?.managerId ? await getDoc('users', se.managerId) : null;
+    const seMails = [se, sm].filter((u: any) => u && u.active !== false && ok(u.email)).map((u: any) => String(u.email).trim());
     const skip = new Set([...to, from].map(low));
-    const cc = [...new Map([mgMail, ok(jr?.email) ? String(jr.email).trim() : '', ...MUST_CC].filter((x) => ok(x) && !skip.has(low(x))).map((x) => [low(x), x])).values()];
+    const cc = [...new Map([mgMail, ...seMails, ok(jr?.email) ? String(jr.email).trim() : '', ...MUST_CC].filter((x) => ok(x) && !skip.has(low(x))).map((x) => [low(x), x])).values()];
     const L = (r.lines || []) as any[], rc = r.rcv || {}, rcvBy = rc.by ? await getDoc('users', rc.by) : null;
     const enq = r.enq || [...new Set(L.map((l) => l.enq).filter(Boolean))].join(', ');
     const TD = 'border:1px solid #bfc5cc;padding:5px 9px;font-family:Verdana,Arial,sans-serif;font-size:12px', TH = TD + ';background:#1f3a5f;color:#fff;text-align:left';
@@ -50,7 +53,7 @@ Deno.serve(async (req) => {
     const tbl = `<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:0 0 14px"><tr>${['Sl', 'Product', 'ENQ', 'Sent qty', 'Received qty', 'Difference', 'Master cartons'].map((h, i) => `<th style="${TH}${i >= 3 ? ';text-align:right' : ''}">${h}</th>`).join('')}</tr>` +
       L.map((l, i) => { const df = r2((+l.rcvQty || 0) - (+l.qty || 0)); return `<tr><td style="${TD}">${i + 1}</td><td style="${TD}">${E(l.name)}</td><td style="${TD}">${E(l.enq || '-')}</td><td style="${TD};text-align:right">${E(l.qty)} ${E(l.unit || '')}</td><td style="${TD};text-align:right"><b>${E(l.rcvQty)}</b> ${E(l.unit || '')}</td><td style="${TD};text-align:right;${df ? 'color:#b42318;font-weight:bold' : ''}">${df ? (df > 0 ? '+' : '') + df : '-'}</td><td style="${TD};text-align:right">${E(l.ctn || '-')}</td></tr>`; }).join('') + '</table>';
     const kv = [['Inward request', r.no], ['Supplier', r.supName], ['PO number', r.poNo], ['ENQ', enq || 'not given'], ['From → To', `${r.from || ''} → ${r.to || ''}`], [r.mode === 'Courier' ? 'Courier' : 'Transporter', r.carrier], ['LR number', r.lrNo], ['Mobile', r.mobile],
-      ['Received on', when(rc.at)], ['Received by', rcvBy?.name || ''], ['Master cartons received', rc.ctn], ['Remarks', rc.remarks]].filter(([, v]) => String(v || '').trim());
+      ['Sales executive', se?.name || ''], ['Received on', when(rc.at)], ['Received by', rcvBy?.name || ''], ['Master cartons received', rc.ctn], ['Remarks', rc.remarks]].filter(([, v]) => String(v || '').trim());
     const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000"><p style="margin:0 0 12px">Dear ${E(ex?.name || 'Team')},</p>` +
       `<p style="margin:0 0 12px">The stock below from <b>${E(r.supName)}</b> (${E(r.poNo)}) has reached <b>${E(r.to || 'our office')}</b> and is received on <b>${E(when(rc.at))}</b>.${short.length ? ' <b style="color:#b42318">Some quantities differ from what was sent – please check.</b>' : ''}</p>` +
       `<p style="margin:0 0 12px">${kv.map(([k, v]) => `${E(k)}: <b>${E(v)}</b>`).join('<br>')}</p>` + tbl +
