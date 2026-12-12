@@ -7350,6 +7350,10 @@ function inwSoOf(po, L){ const T = new Set([po.enq, ...(L || []).map(l => l.enq 
 function inwSalesGuess(po, L){ const so = inwSoOf(po, L); return so ? soOwner(so) || '' : ''; }
 // the customer the stock is for: the SO with the same ENQ number (shown in the Stock Received mails)
 const inwCustGuess = (po, L) => { const so = inwSoOf(po, L); return so ? String(so.party || '').trim() : ''; };
+// per product: the SO whose products carry the same ENQ number as this product → its customer
+function inwLineCust(l){ const T = new Set(inwEnqToks((l.enq || '') + ' ' + (l.name || ''))); if (!T.size) return '';
+  let best = null; D.mat_so.forEach(so => { const hit = (so.lines || []).some(x => inwEnqToks((x.enq || '') + ' ' + (x.name || '')).some(t => T.has(t))) || inwEnqToks(so.enq).some(t => T.has(t)); if (hit && (!best || String(so.date || '') > String(best.date || ''))) best = so; });
+  return best ? String(best.party || '').trim() : ''; }
 const inwSalesList = () => [...D.users.values()].filter(u => u.active !== false && u.role === 'Executive' && (u.subs || []).length).sort((a, b) => String(a.name).localeCompare(String(b.name)));
 const inwEnq = (po, L) => [...new Set([po.enq, ...(L || []).map(l => l.enq)].flatMap(x => String(x || '').split(/[,\s]+/)).filter(Boolean))].join(', ');
 function inwPoBtn(po){ if (!canPurV() || isDlvTeam()) return ''; const x = D.inwpo.get(po.id);
@@ -7490,7 +7494,7 @@ const INWACT = {
     try {
       if (d.file && Store.sb){ const nm = Date.now().toString(36) + '_' + String(d.file.name).replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80); const q = await Store.sb.storage.from(INW_BK).upload('inw/' + id + '/' + nm, d.file, {contentType:d.file.type || 'application/pdf', upsert:false}); if (q.error) throw new Error('LR copy upload: ' + q.error.message); files.push(nm); }
       const doc = {...(ed || {}), id, no:ed ? ed.no : inwNo(), date:ed ? ed.date : TODAY, po:po.id, poNo:po.no, supName:po.supName || '', co:po.co || 'B', enq:inwEnq(po, L),
-        lines:L.map(l => ({li:l.li, name:l.name, enq:String(l.enq || ''), unit:l.unit || '', qty:l.qty, ctn:l.ctn, per:l.per || 0})),
+        lines:L.map(l => ({li:l.li, name:l.name, enq:String(l.enq || ''), unit:l.unit || '', qty:l.qty, ctn:l.ctn, per:l.per || 0, cust:inwLineCust(l)})),
         from:String(d.from).trim(), to:String(d.to).trim(), mode:d.mode === 'Courier' ? 'Courier' : 'Transport', carrier:String(d.carrier).trim(), lrNo:String(d.lrNo || '').trim(), lrDate:d.lrDate || '', mobile:mob, remarks:String(d.remarks || '').trim(), files,
         salesEx:d.salesEx, salesMgr:D.users.get(d.salesEx)?.managerId || '', customer:inwCustGuess(po, L) || (ed && ed.customer) || '',
         status:'In Transit', by:ed ? ed.by : S.me, mgr:ed ? ed.mgr : me()?.managerId || '', at:ed ? ed.at : nowISO(), log:[...((ed && ed.log) || []), {at:nowISO(), by:S.me, what:ed ? 'Edited' : 'Sent'}]};

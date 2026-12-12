@@ -67,7 +67,7 @@ async function sendOne(id: string, by: string, auto: boolean) {
     `<p style="margin:0 0 12px">The stock below has been received.${short.length ? ' <b style="color:#b42318">Some quantities differ from the inward quantity – please check.</b>' : ''}${(rc.photos || []).length ? ` ${(rc.photos || []).length} photo(s) of the stock are in the portal (Inward Request → Received Stock).` : ''}</p>` +
     `<p style="margin:0 0 12px">${kv.map(([k, v]) => `${E(k)}: <b>${E(v)}</b>`).join('<br>')}</p>` +
     table(['Received date', 'ENQ', 'Supplier', 'Customer', 'Product', 'Inward request qty', 'Received qty', 'Master cartons'], L.map((l) => { const df = r2((+l.rcvQty || 0) - (+l.qty || 0));
-      return [E(rdd), E(l.enq || '-'), E(r.supName), E(cust), E(l.name), `${E(l.qty)} ${E(l.unit || '')}`, `<b${df ? ' style="color:#b42318"' : ''}>${E(l.rcvQty)}</b> ${E(l.unit || '')}`, E(l.ctn || '-')]; }), [5, 6, 7]) + sign;
+      return [E(rdd), E(l.enq || '-'), E(r.supName), E(l.cust || cust), E(l.name), `${E(l.qty)} ${E(l.unit || '')}`, `<b${df ? ' style="color:#b42318"' : ''}>${E(l.rcvQty)}</b> ${E(l.unit || '')}`, E(l.ctn || '-')]; }), [5, 6, 7]) + sign;
   await tr.sendMail({ from: fromN, to: to1, cc: cc1, subject: `Stock Received – ${r.no} – ${r.poNo} – ${prodS}${enq ? ' – ENQ ' + enq : ''}`, html: html1 });
 
   // 2. sales mail – only date, ENQ, product, inward qty, received qty (no supplier, no PO)
@@ -77,7 +77,7 @@ async function sendOne(id: string, by: string, auto: boolean) {
     const cc2 = uniq([mailOf(sm)], [...to2, from]);
     const html2 = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000"><p style="margin:0 0 12px">Dear ${E(se?.name || 'Team')},</p>` +
       `<p style="margin:0 0 12px">The stock below for your enquiry has been received at our office on <b>${E(rd)}</b>.</p>` +
-      table(['Received date', 'ENQ', 'Customer', 'Product', 'Inward request qty', 'Received qty'], L.map((l) => [E(rdd), E(l.enq || '-'), E(cust), E(l.name), `${E(l.qty)} ${E(l.unit || '')}`, `<b>${E(l.rcvQty)}</b> ${E(l.unit || '')}`]), [4, 5]) + sign;
+      table(['Received date', 'ENQ', 'Customer', 'Product', 'Inward request qty', 'Received qty'], L.map((l) => [E(rdd), E(l.enq || '-'), E(l.cust || cust), E(l.name), `${E(l.qty)} ${E(l.unit || '')}`, `<b>${E(l.rcvQty)}</b> ${E(l.unit || '')}`]), [4, 5]) + sign;
     await tr.sendMail({ from: fromN, to: to2, cc: cc2, subject: `Stock Received – ENQ ${enq || '-'} – ${prodS} – ${rdd}`, html: html2 });
     sales = { to: to2, cc: cc2 };
   }
