@@ -5,10 +5,10 @@ import nodemailer from 'npm:nodemailer@6.9.14';
 // "Save – Stock Received" only saves; the mails go 10 minutes later (pg_cron every minute, x-cron-key), or at once when
 // someone ticks rows in Received Stock and presses Send mail (user JWT: Admin, Sub Admin, PO desk, inward team).
 // Two mails, from saikaran@ (SAIKARAN_APP_PASSWORD; delivery@ only if it is not set):
-//  1. Full mail – To the purchase executive who sent the request; CC their manager, the sales executive's manager,
-//     delivery@, bala@, sam@, accounts@, accounts3@. Supplier, PO, ENQ, transport, received date, products, charges.
-//  2. Sales mail – To the sales executive the stock is for; CC accounts@, bala@, sam@ (compulsory CC). Only the received
-//     date, ENQ, product, inward qty and received qty: no supplier name, no PO (the sales team must not see the supplier).
+//  1. Full mail – To the purchase executive who sent the request; CC their manager, delivery@ (Jayaraj), bala@, sam@,
+//     accounts@, accounts3@. No one from sales. Supplier, PO, ENQ, transport, received date, products, charges.
+//  2. Sales mail – To the sales executive the stock is for; CC only their manager (Santhosh 12-12-2026: no one else).
+//     Only the received date, ENQ, product, inward qty and received qty: no supplier name, no PO.
 // Verdana. Sent time / recipients are saved on the request (mail).
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-cron-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json' } });
@@ -54,7 +54,7 @@ async function sendOne(id: string, by: string, auto: boolean) {
   // 1. full mail – purchase side
   const to1 = [mailOf(ex) || mailOf(mg)].filter(Boolean);
   if (!to1.length) throw new Error('No mail ID for the executive who sent the request (add it in Users)');
-  const cc1 = uniq([mailOf(mg), mailOf(sm), ...FULL_CC], [...to1, from]);
+  const cc1 = uniq([mailOf(mg), ...FULL_CC], [...to1, from]);
   const short = L.filter((l) => r2(l.rcvQty) !== r2(l.qty));
   const ch = rc.charges || {}, chL = [['door', 'Door delivery charges'], ['transport', 'Transport charges'], ['other', 'Other charges']].filter(([k]) => +ch[k] > 0);
   const kv = [['Received date', rd], ['Supplier', r.supName], ['PO number', r.poNo], ['ENQ', enq || 'not given'], ['Inward request', r.no], ['From → To', `${r.from || ''} → ${r.to || ''}`],
@@ -71,7 +71,7 @@ async function sendOne(id: string, by: string, auto: boolean) {
   let sales: any = null;
   const to2 = [mailOf(se)].filter(Boolean);
   if (to2.length && !to1.map(low).includes(low(to2[0]))) {
-    const cc2 = uniq(MUST, [...to2, from]);
+    const cc2 = uniq([mailOf(sm)], [...to2, from]);
     const html2 = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000"><p style="margin:0 0 12px">Dear ${E(se?.name || 'Team')},</p>` +
       `<p style="margin:0 0 12px">The stock below for your enquiry has been received at our office on <b>${E(rd)}</b>.</p>` +
       table(['Received date', 'ENQ', 'Product', 'Inward qty', 'Received qty'], L.map((l) => [E(rdd), E(l.enq || '-'), E(l.name), `${E(l.qty)} ${E(l.unit || '')}`, `<b>${E(l.rcvQty)}</b> ${E(l.unit || '')}`]), [3, 4]) + sign;
