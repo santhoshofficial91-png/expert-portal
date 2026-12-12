@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261212093044';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261212093358';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -496,7 +496,7 @@ function buildNav(){
   const dlv = [vch('dlv_so', 'dlv_new'), get('dlv_my'), get('dlv_all'), get('dlv_done'), get('dlv_inv')].filter(Boolean);
   if (dlv.length) h += groupHTML('delivery', 'Delivery Request', sub(dlv), anyOn(dlv) || (current === 'outstanding' && /^dlv_/.test(view)));
   // 4b Inward Request (12-12-2026): purchase stock on its way from the supplier → received by the inward team
-  const inw = [vch('inw_po', 'inw_new'), get('inw_tr'), get('inw_done')].filter(Boolean);
+  const inw = [vch('inw_po', 'inw_new'), get('inw_tr'), get('inw_rcv'), get('inw_done')].filter(Boolean);
   if (inw.length) h += groupHTML('inward', 'Inward Request', sub(inw), anyOn(inw) || (current === 'outstanding' && /^inw_/.test(view)));
   // 5 Payment Request
   h += prG;
