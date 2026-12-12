@@ -15,7 +15,12 @@ const E = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&am
 const ok = (x: unknown) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(x || '').trim());
 const low = (x: string) => String(x || '').trim().toLowerCase();
 
-const DLV_FROM = 'delivery@expertcorporatesolutions.com', DLV_PASS = (Deno.env.get('DELIVERY_APP_PASSWORD') || '').replace(/\s+/g, '');
+// Jayaraj's own mail ID in place of delivery@ (Santhosh 12-12-2026): the invoice request goes from jayaraj.scm@ when its app password
+// (JAYARAJ_APP_PASSWORD) is set, else still from delivery@; the invoice reply always goes To jayaraj.scm@.
+const JR = 'jayaraj.scm@expertcorporatesolutions.com', JR_PASS = (Deno.env.get('JAYARAJ_APP_PASSWORD') || '').replace(/\s+/g, '');
+const DLV0 = 'delivery@expertcorporatesolutions.com', DLV0_PASS = (Deno.env.get('DELIVERY_APP_PASSWORD') || '').replace(/\s+/g, '');
+const [DLV_FROM, DLV_PASS] = JR_PASS ? [JR, JR_PASS] : [DLV0, DLV0_PASS];
+const DLV_TO = JR;
 // finance@ is the ID the payment mails (send-mail) already use: its app password is the GMAIL_APP_PASSWORD secret
 const FIN_FROM = 'finance@expertcorporatesolutions.com', FIN_PASS = (Deno.env.get('FINANCE_APP_PASSWORD') || ((Deno.env.get('GMAIL_USER') || FIN_FROM).toLowerCase() === FIN_FROM ? Deno.env.get('GMAIL_APP_PASSWORD') : '') || '').replace(/\s+/g, '');
 const DLV_TEAM = ['74d4815e-c232-48cd-9cea-dfaa56a21e48', 'db4498a1-51a1-460a-b24a-e58cfc0aa615'];
@@ -51,7 +56,7 @@ async function findMsg(subject: string, sentId: string) {
     const lock = await cl.getMailboxLock(all);
     try {
       let uids: number[] = sentId ? ((await cl.search({ header: { 'message-id': sentId } }, { uid: true })) || []) as number[] : [];
-      if (!uids.length) uids = ((await cl.search({ from: DLV_FROM, subject }, { uid: true })) || []) as number[];
+      for (const fr of [DLV_FROM, DLV0, JR]) { if (uids.length) break; uids = ((await cl.search({ from: fr, subject }, { uid: true })) || []) as number[]; }
       let best: any = null;
       if (uids.length) for await (const m of cl.fetch(uids.slice(-10), { envelope: true, internalDate: true, headers: ['references'] }, { uid: true })) {
         if (String(m.envelope?.subject || '').trim() !== subject.trim() && !sentId) continue;
@@ -79,7 +84,7 @@ Deno.serve(async (req) => {
         finally { await cl.logout().catch(() => {}); } return json(out); }
       if (fid) { const dd = await getDoc('dlv', fid); const f = dd?.inv ? await findMsg(String(dd.inv.subject || ''), String(dd.inv.msgId || '')) : null; return json({ stored: dd?.inv?.msgId, subject: dd?.inv?.subject, found: f }); }
       const res: Record<string, string> = {};
-      for (const [u, p] of [[DLV_FROM, DLV_PASS], [FIN_FROM, FIN_PASS]]) { if (!p) { res[u] = 'password not set'; continue; } try { await smtp(u, p).verify(); res[u] = 'ok'; } catch (e) { res[u] = String((e as Error).message); } }
+      for (const [u, p] of [[JR, JR_PASS], [DLV0, DLV0_PASS], [FIN_FROM, FIN_PASS]]) { if (!p) { res[u] = 'password not set'; continue; } try { await smtp(u, p).verify(); res[u] = 'ok'; } catch (e) { res[u] = String((e as Error).message); } }
       return json({ ready: Object.values(res).every((x) => x === 'ok'), res });
     }
     const caller = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } } });
@@ -100,7 +105,7 @@ Deno.serve(async (req) => {
 
     if (body.kind === 'req') {
       if (!(me.role === 'Admin' || DLV_TEAM.includes(user.id))) return json({ error: 'Only the delivery team can ask for the invoice' }, 403);
-      if (!DLV_PASS) return json({ error: 'Delivery mail not set up: add DELIVERY_APP_PASSWORD (Gmail app password of delivery@) in Supabase' }, 400);
+      if (!DLV_PASS) return json({ error: 'Delivery mail not set up: add JAYARAJ_APP_PASSWORD (Gmail app password of jayaraj.scm@) in Supabase' }, 400);
       if (d.inv && d.inv.st === 'Invoiced') return json({ error: 'The invoice is already done for this request' }, 400);
       const reqU = d.by ? await getDoc('users', d.by) : null;
       // the delivery team (Jayaraj – manager, Saikaran – executive) is always in CC, with the mail ID saved on their user today (Santhosh, 03-12-2026)
@@ -109,7 +114,7 @@ Deno.serve(async (req) => {
       const mgrMail = reqM && reqM.active !== false && ok(reqM.email) ? [String(reqM.email).trim()] : [];
       const dlvMails = (await Promise.all(DLV_TEAM.map((id) => getDoc('users', id)))).filter((u: any) => u && u.active !== false && ok(u.email)).map((u: any) => String(u.email).trim());
       const cc = [...new Map([...(reqU && ok(reqU.email) ? [String(reqU.email).trim()] : []), ...mgrMail, ...(ok(me.email) ? [String(me.email).trim()] : []), ...dlvMails, ...String(body.cc || '').split(/[,;\s]+/).filter(ok)]
-        .filter((x) => ![low(DLV_FROM), low(FIN_FROM)].includes(low(x))).map((x) => [low(x), x])).values()].concat([]);
+        .filter((x) => ![low(DLV_FROM), low(DLV0), low(FIN_FROM)].includes(low(x))).map((x) => [low(x), x])).values()].concat([]);
       cc.splice(0, cc.length, ...withMust([FIN_FROM], cc, DLV_FROM));
       const subject = `Invoice Request – ${d.no} – ${d.soNo || 'Without SO'} – ${d.party} – ${enqTxt(EQ0)}`;
       const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p('Dear Accounts Team,') +
@@ -119,9 +124,9 @@ Deno.serve(async (req) => {
       const pdf = String(body.pdf || '');
       if (pdf && pdf.length * 0.75 > 10 * 1024 * 1024) return json({ error: 'SO PDF too big' }, 400);
       const msgId = `<dlv-${id}-${Date.now().toString(36)}@${DOMAIN}>`;
-      await smtp(DLV_FROM, DLV_PASS).sendMail({ from: { name: 'Delivery Team - Expert Corporate Solutions', address: DLV_FROM }, to: [FIN_FROM], cc, subject, html, messageId: msgId,
+      await smtp(DLV_FROM, DLV_PASS).sendMail({ from: { name: DLV_FROM === JR ? 'Jayaraj - Delivery Team - Expert Corporate Solutions' : 'Delivery Team - Expert Corporate Solutions', address: DLV_FROM }, to: [FIN_FROM], cc, subject, html, messageId: msgId,
         attachments: pdf ? [{ filename: String(body.filename || `SO ${d.soNo || d.no}.pdf`).replace(/[\\/:*?"<>|]+/g, '-').slice(0, 150), content: pdf, encoding: 'base64', contentType: 'application/pdf' }] : [] });
-      await save({ st: 'Requested', at: new Date().toISOString(), by: user.id, msgId, subject, to: [FIN_FROM], cc, remarks: String(body.remarks || '').trim(), html: html.length < 100000 ? html : '' });
+      await save({ st: 'Requested', at: new Date().toISOString(), by: user.id, msgId, subject, from: DLV_FROM, to: [FIN_FROM], cc, remarks: String(body.remarks || '').trim(), html: html.length < 100000 ? html : '' });
       return json({ ok: true, to: FIN_FROM, cc });
     }
 
@@ -136,8 +141,8 @@ Deno.serve(async (req) => {
       const { data: blob } = await admin.storage.from('pr-files').download(dir + '/' + f.name);
       if (!blob) return json({ error: 'Could not open the invoice file' }, 500);
       const pdfx = /\.pdf$/i.test(f.name), invNo = String(body.invNo || iv.invNo || '').trim();
-      // reply all: back to delivery@ and everyone who was on the request (finance@ itself left out)
-      const to = [DLV_FROM], cc = withMust(to, [...new Map([...(iv.cc || [])].filter((x: string) => ok(x) && ![low(DLV_FROM), low(FIN_FROM), 'shanmugam@expertcorporatesolutions.com'].includes(low(x))).map((x: string) => [low(x), x])).values()], FIN_FROM);
+      // reply all: back to jayaraj.scm@ (in place of delivery@) and everyone who was on the request (finance@ itself left out)
+      const to = [DLV_TO], cc = withMust(to, [...new Map([...(iv.cc || [])].filter((x: string) => ok(x) && ![low(DLV_TO), low(DLV0), low(FIN_FROM), 'shanmugam@expertcorporatesolutions.com'].includes(low(x))).map((x: string) => [low(x), x])).values()], FIN_FROM);
       const si = body.siId ? await getDoc('mat_si', String(body.siId)) : null, sl = ((si?.lines || []) as any[]);
       // Branditude invoices are never mailed to anyone (Santhosh 10-12-2026): the request is marked Invoiced without a mail
       if (si && si.co === 'B') { await save({ st: 'Invoiced', invNo, siId: String(body.siId || ''), invAt: new Date().toISOString(), invBy: user.id, noMail: 'Branditude' }); return json({ ok: true, noMail: true, note: 'Branditude invoice: marked Invoiced, no mail sent' }); }
@@ -150,7 +155,7 @@ Deno.serve(async (req) => {
         p(`The invoice${invNo ? ' <b>' + E(invNo) + '</b>' : ''} for delivery request <b>${E(d.no)}</b> (${E(d.party)}) is ready.`) + p(`ENQ: ${E(EQ.join(', ') || 'not given')}`) +
         p('The invoice is attached for your reference.') + `<p style="margin:0">Regards,<br>${E(me.name || 'Accounts')}<br>Accounts Department<br>Expert Corporate Solutions</p></div>` +
         // the request quoted below, the way Gmail's own Reply All does it
-        (iv.html ? `<br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On ${E(new Date(iv.at || Date.now()).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }))}, Delivery Team &lt;${DLV_FROM}&gt; wrote:<br></div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">${iv.html}</blockquote></div>` : '');
+        (iv.html ? `<br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On ${E(new Date(iv.at || Date.now()).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }))}, Delivery Team &lt;${iv.from || DLV0}&gt; wrote:<br></div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">${iv.html}</blockquote></div>` : '');
       await smtp(FIN_FROM, FIN_PASS).sendMail({ from: { name: 'Accounts - Expert Corporate Solutions', address: FIN_FROM }, to, cc, subject, html, inReplyTo: parent, references: refs,
         attachments: [{ filename: `Invoice ${invNo || d.no}`.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 140) + (pdfx ? '.pdf' : (f.name.match(/\.[a-z0-9]+$/i)?.[0] || '')), content: await b64(blob), encoding: 'base64', contentType: blob.type || (pdfx ? 'application/pdf' : 'image/jpeg') }] });
       await save({ st: 'Invoiced', invNo, siId: String(body.siId || ''), invAt: new Date().toISOString(), invBy: user.id, mailAt: new Date().toISOString(), replyTo: parent, foundInBox: !!found });

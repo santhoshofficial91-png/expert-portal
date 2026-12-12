@@ -5,7 +5,7 @@ import nodemailer from 'npm:nodemailer@6.9.14';
 // "Save – Stock Received" only saves; the mails go 10 minutes later (pg_cron every minute, x-cron-key), or at once when
 // someone ticks rows in Received Stock and presses Send mail (user JWT: Admin, Sub Admin, PO desk, inward team).
 // Two mails, from saikaran@ (SAIKARAN_APP_PASSWORD; delivery@ only if it is not set):
-//  1. Full mail – To the purchase executive who sent the request; CC their manager, delivery@ (Jayaraj), bala@, sam@,
+//  1. Full mail – To the purchase executive who sent the request; CC their manager, jayaraj.scm@, bala@, sam@,
 //     accounts@, accounts3@. No one from sales. Supplier, PO, ENQ, transport, received date, products, charges.
 //  2. Sales mail – To the sales executive the stock is for; CC only their manager (Santhosh 12-12-2026: no one else).
 //     Only the received date, ENQ, product, inward qty and received qty: no supplier name, no PO.
@@ -20,7 +20,9 @@ const DLV = 'delivery@expertcorporatesolutions.com', DLV_PASS = (Deno.env.get('D
 const TEAM = ['74d4815e-c232-48cd-9cea-dfaa56a21e48', 'db4498a1-51a1-460a-b24a-e58cfc0aa615'];   // Jayaraj, Saikaran
 const PO_DESK = '964ec079-0dc3-4bb5-b24b-2988749362e0';
 const MUST = ['accounts@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com'];
-const FULL_CC = [DLV, ...MUST, 'accounts3@expertcorporatesolutions.com'];
+// jayaraj.scm@ in place of delivery@ (Santhosh 12-12-2026)
+const JR = 'jayaraj.scm@expertcorporatesolutions.com';
+const FULL_CC = [JR, ...MUST, 'accounts3@expertcorporatesolutions.com'];
 const DELAY_MIN = 10;
 const url = Deno.env.get('SUPABASE_URL')!;
 const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);

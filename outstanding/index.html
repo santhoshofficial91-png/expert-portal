@@ -6644,7 +6644,7 @@ document.addEventListener('change', ev => { const t = ev.target;
   if (t.classList && t.classList.contains('porrs')){ F.porSel = F.porSel || {}; if (t.checked) F.porSel[t.dataset.id] = 1; else delete F.porSel[t.dataset.id]; forceRender = true; render(); } });
 
 /* ---------- Delivery Request → invoice ----------
-   Delivery team: "Request Invoice" → mail from delivery@ to finance@ with the SO (PDF in the app's SO format) + a request in the app.
+   Delivery team: "Request Invoice" → mail from jayaraj.scm@ to finance@ with the SO (PDF in the app's SO format) + a request in the app.
    Accounts (Anbu, finance@) and Admin: Invoice Requests → attach the Tally invoice → choose Invoiced → the invoice is read and saved in the
    Sales Invoice List, and the mail goes back from finance@ as a reply to the same mail (reply all) with the invoice attached.
    Delivered can be chosen only after the invoice is done. Invoice files: storage pr-files/dlvinv/<id>/… */
@@ -6731,7 +6731,7 @@ async function dlvInvoiced(id, sel){
   try { await dlvMailCall({kind:'inv', id, invNo:si.no, siId:si.id}); }
   catch(e){ await Store.set('dlv', id, {...D.dlv.get(id), inv:{...(D.dlv.get(id).inv || {}), st:'Invoiced', invNo:si.no, siId:si.id, invAt:nowISO(), invBy:S.me, mailErr:e.message}}).catch(() => {}); return stop(`${d.no}: saved as ${si.no}, but the mail was not sent: ${e.message}`); }
   const tell = [...new Set([d.by, ...DLV_TEAM].filter(x => x && x !== S.me))];
-  tell.forEach(to => Store.set('chats', uid('c'), {from:S.me, to, text:`🧾 Invoice ${si.no} is ready for ${d.no} (${d.party}). It was mailed to delivery@.`, at:nowISO()}).catch(() => {}));
+  tell.forEach(to => Store.set('chats', uid('c'), {from:S.me, to, text:`🧾 Invoice ${si.no} is ready for ${d.no} (${d.party}). It was mailed to Jayaraj (jayaraj.scm@).`, at:nowISO()}).catch(() => {}));
   await logAct('Delivery', `Invoice ${si.no} for ${d.no}`); stop(''); toastOk(`${d.no}: ${si.dup ? 'invoice ' + si.no + ' was already in the Sales Invoice List' : 'saved as ' + si.no + ' in the Sales Invoice List'} · mail sent to the delivery team.`);
 }
 const DINVACT = {
@@ -6740,7 +6740,7 @@ const DINVACT = {
     const o = document.createElement('div'); o.className = 'ovl'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true');
     o.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:10000;padding:12px';
     o.innerHTML = `<div class="card" style="max-width:520px;width:100%;max-height:90vh;overflow:auto"><h2 style="margin:0 0 6px">Request invoice · ${esc(d.no)}</h2>
-      <p class="mut" style="margin:0 0 10px">A mail goes from <b>delivery@</b> to <b>finance@</b> with the ${d.so ? 'SO' : 'delivery request'} attached, and the request shows in Accounts' Invoice Requests.</p>
+      <p class="mut" style="margin:0 0 10px">A mail goes from <b>jayaraj.scm@</b> to <b>finance@</b> with the ${d.so ? 'SO' : 'delivery request'} attached, and the request shows in Accounts' Invoice Requests.</p>
       <p style="margin:0 0 8px;font-size:13px;word-break:break-word">CC: ${esc([req && req.email, req && req.managerId && ((ALLU.get(req.managerId) || D.users.get(req.managerId) || {}).email), me() && me().email, ...['74d4815e-c232-48cd-9cea-dfaa56a21e48', 'db4498a1-51a1-460a-b24a-e58cfc0aa615'].map(id => (ALLU.get(id) || D.users.get(id) || {}).email), 'accounts@expertcorporatesolutions.com', 'accounts3@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com'].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i && !/^(delivery|finance)@/i.test(x)).join(', '))}</p>
       <label class="f">More CC (optional, comma separated)<input class="mdi" id="dir_cc" placeholder="name@company.com"></label>
       <label class="f" style="margin-top:8px">Remarks<textarea class="mdi" id="dir_rm" rows="3" placeholder="e.g. bill to the head office address"></textarea></label>
@@ -7317,7 +7317,7 @@ function salesMailHTML(){
    managers their team; Admin / Sub Admin / PO desk all) → "Send Inward Request" when the stock leaves the supplier: inward qty per product
    (only up to the pending qty), master cartons, from / to location, transporter or courier, LR no, mobile, LR copy.
    Inward team (delivery team: Jayaraj, Saikaran) and the Admin: In Transit → check the stock → Received qty → "Save – Stock Received" →
-   mail from saikaran@ to the executive, CC their manager, sam@, accounts@, bala@, Jayaraj and delivery@ (inw-mail).
+   mail from saikaran@ to the executive, CC their manager, sam@, accounts@, bala@, accounts3@ and jayaraj.scm@ (inw-mail).
    Pending qty of a PO line = PO qty − qty in transit − qty received (a short receipt comes back to pending). Completed PO: nothing pending
    and nothing in transit. Nothing here changes stock or makes a GRN. */
 const INW_BK = 'pr-files';
@@ -7557,7 +7557,7 @@ const INWACT = {
     logAct('Inward request', `${r.no} stock received · ${r.poNo}`); F.inwR = ''; F.inwPh = []; F.inwO = r.id; toastOk(isEd ? 'Changes saved.' : 'Stock received. The mails go in 10 minutes.'); ACT.nav({dataset:{k:'inw_rcv'}}); },
   inwMail:async () => { if (!inwCanMail()) return; const ids = [...(F.inwSel || [])].filter(id => D.inw.get(id)?.status === 'Received'); if (!ids.length){ toast('Tick the rows first.'); return; }
     const again = ids.filter(id => (D.inw.get(id).mail || {}).at).length;
-    if (!await dlvAsk('Send the Stock Received mails?', `${ids.length} request${ids.length === 1 ? '' : 's'}: the full mail to the purchase executive (CC their manager, delivery@, Bala, Sam, Accounts, Accounts3) and the short mail to the sales executive (CC their manager).${again ? ` ${again} of them ${again === 1 ? 'was' : 'were'} mailed before and will go again.` : ''}`, 'Next: confirm', 'Cancel')) return;
+    if (!await dlvAsk('Send the Stock Received mails?', `${ids.length} request${ids.length === 1 ? '' : 's'}: the full mail to the purchase executive (CC their manager, Jayaraj, Bala, Sam, Accounts, Accounts3) and the short mail to the sales executive (CC their manager).${again ? ` ${again} of them ${again === 1 ? 'was' : 'were'} mailed before and will go again.` : ''}`, 'Next: confirm', 'Cancel')) return;
     if (!await dlvAsk('Are you sure?', `The mails go now from saikaran@ and cannot be called back.`, 'Yes, send', 'Cancel', true)) return;
     toast('Sending…'); const m = await inwMailSendMany(ids);
     if (m.error){ toast('Mail not sent: ' + m.error); return; } (m.done || []).forEach(d => { const x = D.inw.get(d.id); if (x) D.inw.set(d.id, {...x, mail:{...(x.mail || {}), at:nowISO(), from:d.from, to:d.to, cc:d.cc, sales:d.sales, sends:((x.mail || {}).sends || 0) + 1, err:''}}); });
