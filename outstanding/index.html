@@ -521,13 +521,15 @@ const Store = {
       await Promise.all(Array.from({length:6}, worker));
       parts.forEach(p => { rows = rows.concat(p); });
       let mx = since ? this.sync : ''; rows.forEach(r => { if (r.updated_at && r.updated_at > mx) mx = r.updated_at; });
+      // deleted documents (docs_tomb, 12-12-2026): a refresh drops what was deleted while this computer was away
+      if (since){ try { const t = await sb.from('docs_tomb').select('col,id').gt('at', since).limit(5000); (t.data || []).forEach(x => { if (x.col === 'users'){ ALLU.delete(x.id); D.users.delete(x.id); } else if (DRM(x.col) && DRM(x.col).has(x.id)){ DRM(x.col).delete(x.id); DV++; rows.tomb = 1; } }); } catch(e){} }
       if (since){ if (rows.length){ DV++; rows.forEach(r => { if (r.col === 'users'){ ALLU.set(r.id, {...r.data, id:r.id}); if (hasOut(r.data)) D.users.set(r.id, {...r.data, id:r.id}); else D.users.delete(r.id); } else if (DRM(r.col)) DRM(r.col).set(r.id, {...r.data, id:r.id}); }); } }
       else applyRows(rows);
       this.sync = mx || this.sync; if (!since) this.syncAt = Date.now();
       if (D.users.get(S.me)?.role === 'Admin') await this.loadSecrets();
       schedule();
-      if (!since || rows.length){ const all = []; COLS_DB.forEach(c => { if (c === 'users') ALLU.forEach((v, id) => { const {id:_, ...d} = v; all.push({col:c, id, data:d}); }); else (DRM(c) || new Map()).forEach((v, id) => { const {id:_, ...d} = v; all.push({col:c, id, data:d}); }); });
-        IDB.put('docs:' + S.me, {at:this.syncAt || Date.now(), rows:all, sync:this.sync}); }
+      if (!since || rows.length || rows.tomb){ const all = []; COLS_DB.forEach(c => { if (c === 'users') ALLU.forEach((v, id) => { const {id:_, ...d} = v; all.push({col:c, id, data:d}); }); else (DRM(c) || new Map()).forEach((v, id) => { const {id:_, ...d} = v; all.push({col:c, id, data:d}); }); });
+        IDB.put('docs2:' + S.me, {at:this.syncAt || Date.now(), rows:all, sync:this.sync}); }
     };
     await loadAll();
     const u = D.users.get(S.me);
@@ -553,7 +555,7 @@ const Store = {
     S.me = null;
     try { const {data:{session}} = await this.sb.auth.getSession(); if (session){ S.me = session.user.id;
         // show the last saved copy at once (this computer, this user), then bring it up to date
-        const c = await IDB.get('docs:' + S.me); if (c && c.rows && Date.now() - c.at < 7 * 864e5 && !loaded.users){ applyRows(c.rows); if (c.sync){ this.sync = c.sync; this.syncAt = c.at; this.syncUser = S.me; } const u0 = D.users.get(S.me); if (u0 && u0.active !== false){ render(); } }
+        const c = await IDB.get('docs2:' + S.me); if (c && c.rows && Date.now() - c.at < 7 * 864e5 && !loaded.users){ applyRows(c.rows); if (c.sync){ this.sync = c.sync; this.syncAt = c.at; this.syncUser = S.me; } const u0 = D.users.get(S.me); if (u0 && u0.active !== false){ render(); } }
         await this.startSB(); if (!D.users.get(S.me) || D.users.get(S.me).active === false){ await this.sb.auth.signOut(); S.me = null; } } else { COLS_DB.forEach(c => loaded[c] = true); IDB.clear(); } }
     catch(e){ if (!loaded.users) loadFailed = true; else toast('Could not refresh the data. Showing the last saved copy.'); }
     loaded.users = loaded.users || !loadFailed; render();
