@@ -25,7 +25,9 @@ const DOMAIN = 'expertcorporatesolutions.com';
 // shanmugam@ is NOT in delivery / invoice mails – only in supplier payment advices and receipt mails (Santhosh, 03-12-2026)
 // accounts3@ (Hariharan, accounts team) too on the invoice request and the invoice reply (Santhosh, 02-12-2026)
 const MUST_CC = ['accounts@expertcorporatesolutions.com', 'accounts3@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com'];
-const withMust = (to: string[], cc: string[], from: string) => { const skip = new Set([...to, from].map((x) => x.toLowerCase())); return [...new Map([...cc, ...MUST_CC].filter((x) => !skip.has(x.toLowerCase())).map((x) => [x.toLowerCase(), x])).values()]; };
+// Saikaran (delivery) is always in CC of the invoice request and of the invoice sent back (Santhosh 12-12-2026)
+const SAI = 'saikaran@expertcorporatesolutions.com';
+const withMust = (to: string[], cc: string[], from: string) => { const skip = new Set([...to, from].map((x) => x.toLowerCase())); return [...new Map([...cc, SAI, ...MUST_CC].filter((x) => !skip.has(x.toLowerCase())).map((x) => [x.toLowerCase(), x])).values()]; };
 
 // ENQ numbers for internal mails (subject + body), so every mail of one enquiry can be found by searching its number:
 // from the enq fields (e.g. "8617-A, 8380-A", "ENQ-8478") and from the number at the end of each product name (e.g. "Welspun Towel -8617-A")
