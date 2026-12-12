@@ -7380,13 +7380,13 @@ function viewInwNew(){
         <label class="f">To location *${inp('to', 'Our office / godown')}</label>
         <label class="f">Sent by *<select class="mdi" data-iw="mode"><option ${!cr ? 'selected' : ''}>Transport</option><option ${cr ? 'selected' : ''}>Courier</option></select></label>
         <label class="f">${cr ? 'Courier name' : 'Transporter name'} *${inp('carrier', cr ? 'e.g. DTDC, Professional' : 'Transport company / driver')}</label>
-        <label class="f">${cr ? 'Docket / LR number' : 'LR number'}${inp('lrNo', 'LR no')}</label>
+        <label class="f">${cr ? 'Docket / LR number' : 'LR number (optional)'}${inp('lrNo', 'LR no')}</label>
         <label class="f">Mobile number${cr ? '' : ' *'}${inp('mobile', '9876543210', {mob:1})}</label>
         <label class="f">Sales executive *<select class="mdi" data-iw="salesEx"><option value="">Choose…</option>${inwSalesList().map(u => `<option value="${esc(u.id)}" ${d.salesEx === u.id ? 'selected' : ''}>${esc(u.name)}${(u.subs || []).length ? ' – ' + esc(u.subs.slice(0, 3).join(', ')) : ''}</option>`).join('')}</select>${d.salesAuto && d.salesEx === d.salesAuto ? '<span class="mut" style="font-size:12px">From the SO with the same ENQ</span>' : ''}</label>
-        <label class="f">LR copy<input class="mdi" type="file" data-iwf="1" accept=".pdf,image/*">${d.file ? `<span class="mut" style="font-size:12px">${esc(d.file.name)}</span>` : ''}</label>
+        ${cr ? `<label class="f">LR copy<input class="mdi" type="file" data-iwf="1" accept=".pdf,image/*">${d.file ? `<span class="mut" style="font-size:12px">${esc(d.file.name)}</span>` : ''}</label>` : ''}
         <label class="f">Remarks${inp('remarks', 'Anything the inward team should know')}</label>
       </div>
-      <p class="mut" style="margin:4px 0 0;font-size:12px">Give the LR number or upload the LR copy (one of them is needed).</p></div>
+      <p class="mut" style="margin:4px 0 0;font-size:12px">${cr ? 'Courier: give the docket / LR number or upload the LR copy (one of them is needed).' : 'Transport: the LR number is optional.'}</p></div>
     <div class="err" id="inwerr" role="alert"></div><div class="acts" style="justify-content:flex-start"><button class="btn pri" data-act="inwSave">Send to inward team</button><button class="btn" data-act="nav" data-k="inw_po">Cancel</button></div>
   </div>`;
 }
@@ -7452,7 +7452,9 @@ const INWACT = {
     const mob = String(d.mobile || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
     if (d.mode !== 'Courier' && !mob) return bad('Type the transporter / driver mobile number.');
     if (mob && !/^[6-9]\d{9}$/.test(mob)) return bad(`"${d.mobile}" is not a 10-digit mobile number.`);
-    if (!String(d.lrNo || '').trim() && !d.file) return bad('Type the LR number or upload the LR copy.');
+    // Transport: LR number optional, no upload; Courier: docket / LR number or the LR copy (Santhosh 12-12-2026)
+    if (d.mode !== 'Courier') d.file = null;
+    else if (!String(d.lrNo || '').trim() && !d.file) return bad('Courier: type the docket / LR number or upload the LR copy.');
     if (!d.salesEx) return bad('Choose the sales executive this stock is for.');
     const btn = document.querySelector('[data-act=inwSave]'); if (btn){ if (btn.disabled) return; btn.disabled = true; btn.textContent = 'Sending…'; }
     const id = uid('ir'), files = [];
