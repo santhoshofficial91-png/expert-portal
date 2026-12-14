@@ -60,16 +60,18 @@ async function sendOne(id: string, by: string, auto: boolean) {
   const to1 = [mailOf(ex) || mailOf(mg)].filter(Boolean);
   if (!to1.length) throw new Error('No mail ID for the executive who sent the request (add it in Users)');
   const cc1 = uniq([mailOf(mg), ...FULL_CC], [...to1, from]);
-  const short = L.filter((l) => r2(l.rcvQty) !== r2(l.qty));
+  // damaged / short / excess per product, typed at receiving (14-12-2026); older receipts: from received vs inward qty
+  const Q = (l: any) => l.shortQty != null ? { d: r2(l.dmgQty), s: r2(l.shortQty), x: r2(l.excessQty) } : { d: 0, s: Math.max(0, r2(l.qty - l.rcvQty)), x: Math.max(0, r2(l.rcvQty - l.qty)) };
+  const short = L.filter((l) => { const q = Q(l); return q.d || q.s || q.x; });
   const ch = rc.charges || {}, chL = [['door', 'To Pay charges'], ['transport', 'Transport charges'], ['other', 'Other charges']].filter(([k]) => +ch[k] > 0);
   const kv = [['PO number', r.poNo], ['Inward request', r.no], ['From → To', `${r.from || ''} → ${r.to || ''}`],
     [r.mode === 'Courier' ? 'Courier' : 'Transporter', r.carrier], ['LR number', r.lrNo], ['LR date', r.lrDate ? fd(r.lrDate) : ''], ['Sales executive', se?.name || ''], ['Received by', rcvBy?.name || ''],
-    ['Remarks', rc.remarks], ...chL.map(([k, lab]) => [lab, 'Rs ' + (+ch[k]).toLocaleString('en-IN', { minimumFractionDigits: 2 })])].filter(([, v]) => String(v || '').trim());
+    ...(rc.qc ? [['QC', rc.qc === 'Checked' ? 'QC checked' : 'QC not checked'], ['QC remarks', rc.qcRemarks]] : [['Remarks', rc.remarks]]), ...chL.map(([k, lab]) => [lab, 'Rs ' + (+ch[k]).toLocaleString('en-IN', { minimumFractionDigits: 2 })])].filter(([, v]) => String(v || '').trim());
   const html1 = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000"><p style="margin:0 0 12px">Dear ${E(ex?.name || 'Team')},</p>` +
-    `<p style="margin:0 0 12px">The stock below has been received.${short.length ? ' <b style="color:#b42318">Some quantities differ from the inward quantity – please check.</b>' : ''}${(rc.photos || []).length ? ` ${(rc.photos || []).length} photo(s) of the stock are in the portal (Inward Request → Received Stock).` : ''}</p>` +
+    `<p style="margin:0 0 12px">The stock below has been received.${short.length ? ' <b style="color:#b42318">Some products are damaged, short or excess – please check.</b>' : ''}${(rc.photos || []).length ? ` ${(rc.photos || []).length} photo(s) of the stock are in the portal (Inward Request → Received Stock).` : ''}</p>` +
     `<p style="margin:0 0 12px">${kv.map(([k, v]) => `${E(k)}: <b>${E(v)}</b>`).join('<br>')}</p>` +
-    table(['Received date', 'ENQ', 'Supplier', 'Customer', 'Product', 'Inward request qty', 'Received qty', 'Master cartons'], L.map((l) => { const df = r2((+l.rcvQty || 0) - (+l.qty || 0));
-      return [E(rdd), E(l.enq || '-'), E(r.supName), E(l.cust || cust), E(l.name), `${E(l.qty)} ${E(l.unit || '')}`, `<b${df ? ' style="color:#b42318"' : ''}>${E(l.rcvQty)}</b> ${E(l.unit || '')}`, E(l.ctn || '-')]; }), [5, 6, 7]) + sign;
+    table(['Received date', 'ENQ', 'Supplier', 'Customer', 'Product', 'Inward request qty', 'Received qty', 'Damaged qty', 'Short qty', 'Excess qty', 'Master cartons'], L.map((l) => { const q = Q(l), red = (v: number) => v ? `<b style="color:#b42318">${E(v)}</b>` : '-';
+      return [E(rdd), E(l.enq || '-'), E(r.supName), E(l.cust || cust), E(l.name), `${E(l.qty)} ${E(l.unit || '')}`, `<b>${E(l.rcvQty)}</b> ${E(l.unit || '')}`, red(q.d), red(q.s), red(q.x), E(l.ctn || '-')]; }), [5, 6, 7, 8, 9, 10]) + sign;
   await tr.sendMail({ from: fromN, to: to1, cc: cc1, subject: `Stock Received – ${r.no} – ${r.poNo} – ${prodS}${enq ? ' – ENQ ' + enq : ''}`, html: html1 });
 
   // 2. sales mail – only date, ENQ, product, inward qty, received qty (no supplier, no PO)
