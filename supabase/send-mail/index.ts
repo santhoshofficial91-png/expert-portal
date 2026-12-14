@@ -146,8 +146,8 @@ async function sendInThread(o: { t: any; id: string; party: string; to: string[]
    Santhosh, 06-12-2026: a reply stops the mails only when it completes what the mail asked for.
    - Invoice / acknowledgement mails: the customer says the invoice is received / accounted / booked → acknowledged.
    - Follow-up, outstanding, reminder: the customer gives a payment date ("15th", "next week") or says it is paid → stopped.
-   - The customer asks us something (event date, PO copy, revised invoice …) → mails paused, Admin + Sub Admins notified;
-     they answer from the app (or Gmail) and the mails start again.
+   - The customer asks us something (event date, PO copy, revised invoice …) → mails stopped, Admin + Sub Admins notified;
+     they answer from the app (or Gmail); the mails start again only when restarted by hand (14-12-2026).
    - 14-12-2026: any other reply (paid, date, "under process", forwarded, "will check" …) → mails stop until restarted by hand. A new mail ID of the customer's own domain
      in their reply (To / CC / From) is added to the CC of the next mails.
    Every new customer message is read once (lastSeen) by Gemini; its short summary is kept on the thread (lastReply). */
@@ -246,8 +246,10 @@ async function checkReplies(list: { id: string; t: any }[]) {
             upd.lastReply = { at: mm.at.toISOString(), from: who, result: c.result, summary: c.summary, payDate: c.payDate, purpose, added: add };
             found++;
             if (c.result === 'question') {
+              // a question stops the mails too: they start again only when restarted by hand, not when we reply (Santhosh 14-12-2026)
               upd.askAt = mm.at.toISOString(); upd.askFrom = who; upd.askText = c.summary;
-              await notifyTeam(`Customer question: ${upd.party}`, `${who} asked: ${c.summary}. Automatic mails are paused for this thread until we reply (Send Payment Mail → open the thread → Reply).`);
+              upd.repliedAt = mm.at.toISOString(); upd.replyFrom = who; upd.replySubject = mm.subject; upd.replyText = c.summary;
+              await notifyTeam(`Customer question: ${upd.party}`, `${who} asked: ${c.summary}. Automatic mails are stopped for this thread. Reply to them (Send Payment Mail → open the thread → Reply), then press "Restart automatic mails" if they should go on.`);
             } else {
               // any other customer reply (paid, payment date, "under process", forwarded, unreadable …): the automatic mails stop
               // until someone checks the reply and restarts them by hand (Santhosh 14-12-2026, KIA: "bill processing under way" got a reminder)
@@ -389,7 +391,8 @@ Deno.serve(async (req) => {
     }
     if (body.action === 'askSkip') {
       if (!t) return json({ error: 'Thread not found' }, 404);
-      await putDoc('mailthread', threadId, { ...t, askAt: null, askDoneAt: new Date().toISOString(), askDoneBy: (me?.name ?? '') + ' (no reply needed)' });
+      // "continue without replying" is a restart by hand (Santhosh 14-12-2026)
+      await putDoc('mailthread', threadId, { ...t, askAt: null, askDoneAt: new Date().toISOString(), askDoneBy: (me?.name ?? '') + ' (no reply needed)', repliedAt: null, replyFrom: null, replySubject: null, lastSeen: new Date().toISOString(), replyIgnoredAt: new Date().toISOString(), startedAt: new Date().toISOString(), autoErr: null });
       return json({ ok: true });
     }
     if (body.action === 'resume') {
