@@ -177,7 +177,21 @@ const CPO_SCHEMA = {
     basic: { type: 'NUMBER' }, total: { type: 'NUMBER' } },
   required: ['doc_type', 'is_po', 'reason', 'po_no', 'po_date', 'customer_name', 'customer_gstin', 'enq', 'lines', 'basic', 'total'],
 };
-const KINDS: Record<string, [string, unknown]> = { sales: [SALES, SALES_SCHEMA], supplier: [PROMPT, schema], purchase: [PURCHASE, PURCHASE_SCHEMA], dc: [DC, DC_SCHEMA], po: [PO, PO_SCHEMA], sale: [SALE, SALE_SCHEMA], dlvdoc: [DLVDOC, DLVDOC_SCHEMA], pbill: [PBILL, PBILL_SCHEMA], cpo: [CPO, CPO_SCHEMA] };
+// UPI / bank app payment screenshot or receipt (Santhosh 14-12-2026): matched with expense requests by amount (Import Payment Advice – Expenses)
+const UPI = `This is a screenshot or receipt of a payment made from a bank or UPI app (ICICI, HDFC, GPay, PhonePe, Paytm, BHIM, net banking: UPI, IMPS, NEFT, RTGS).
+Return:
+- is_payment: true only if it shows one money transfer with an amount.
+- status: "Success" when it clearly says successful / completed / paid / debited; "Failed" for failed / declined / reversed; "Pending" for pending / processing; else "Unknown".
+- amount: the amount paid as a plain number (no commas or ₹).
+- paid_to: the name of the person or company the money went TO (beneficiary / payee), as printed. upi_id: their UPI ID or account (masked is fine).
+- paid_from: the sender account / UPI ID as printed.
+- ref: the transaction reference / UTR / RRN / transaction ID, digits and letters only.
+- date: the payment date as YYYY-MM-DD. time: the time as printed.
+- note: any remark / message / note typed with the payment, else "".
+Never invent values; use "" or 0 when not shown. Return only JSON.`;
+const UPI_SCHEMA = { type: 'OBJECT', properties: { is_payment: { type: 'BOOLEAN' }, status: { type: 'STRING', enum: ['Success', 'Failed', 'Pending', 'Unknown'] }, amount: { type: 'NUMBER' }, paid_to: { type: 'STRING' }, upi_id: { type: 'STRING' }, paid_from: { type: 'STRING' }, ref: { type: 'STRING' }, date: { type: 'STRING' }, time: { type: 'STRING' }, note: { type: 'STRING' } },
+  required: ['is_payment', 'status', 'amount', 'paid_to', 'upi_id', 'paid_from', 'ref', 'date', 'time', 'note'] };
+const KINDS: Record<string, [string, unknown]> = { upi: [UPI, UPI_SCHEMA], sales: [SALES, SALES_SCHEMA], supplier: [PROMPT, schema], purchase: [PURCHASE, PURCHASE_SCHEMA], dc: [DC, DC_SCHEMA], po: [PO, PO_SCHEMA], sale: [SALE, SALE_SCHEMA], dlvdoc: [DLVDOC, DLVDOC_SCHEMA], pbill: [PBILL, PBILL_SCHEMA], cpo: [CPO, CPO_SCHEMA] };
 
 async function ask(model: string, mime: string, data: string, ms: number, prompt = PROMPT, sch: unknown = schema) {
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
