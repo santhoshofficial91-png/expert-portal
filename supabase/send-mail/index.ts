@@ -148,7 +148,7 @@ async function sendInThread(o: { t: any; id: string; party: string; to: string[]
    - Follow-up, outstanding, reminder: the customer gives a payment date ("15th", "next week") or says it is paid → stopped.
    - The customer asks us something (event date, PO copy, revised invoice …) → mails paused, Admin + Sub Admins notified;
      they answer from the app (or Gmail) and the mails start again.
-   - Forwarded inside their team / "will check" / anything else → mails go on. A new mail ID of the customer's own domain
+   - 14-12-2026: any other reply (paid, date, "under process", forwarded, "will check" …) → mails stop until restarted by hand. A new mail ID of the customer's own domain
      in their reply (To / CC / From) is added to the CC of the next mails.
    Every new customer message is read once (lastSeen) by Gemini; its short summary is kept on the thread (lastReply). */
 const OUR = /@(expertcorporatesolutions\.com|expertone\.org|branditude\.in)$/i;
@@ -248,14 +248,13 @@ async function checkReplies(list: { id: string; t: any }[]) {
             if (c.result === 'question') {
               upd.askAt = mm.at.toISOString(); upd.askFrom = who; upd.askText = c.summary;
               await notifyTeam(`Customer question: ${upd.party}`, `${who} asked: ${c.summary}. Automatic mails are paused for this thread until we reply (Send Payment Mail → open the thread → Reply).`);
-            } else if (purpose === 'ack' && (c.result === 'done' || c.result === 'pay_date')) {
-              upd.ackAt = mm.at.toISOString(); upd.ackFrom = who; upd.ackSubject = mm.subject; upd.ackText = c.summary; upd.startedAt = new Date().toISOString(); upd.askAt = null;
-              if (c.payDate) upd.payDate = c.payDate;
-            } else if (purpose === 'pay' && (c.result === 'done' || c.result === 'pay_date')) {
+            } else {
+              // any other customer reply (paid, payment date, "under process", forwarded, unreadable …): the automatic mails stop
+              // until someone checks the reply and restarts them by hand (Santhosh 14-12-2026, KIA: "bill processing under way" got a reminder)
+              if (purpose === 'ack' && (c.result === 'done' || c.result === 'pay_date')) { upd.ackAt = mm.at.toISOString(); upd.ackFrom = who; upd.ackSubject = mm.subject; upd.ackText = c.summary; }
               upd.repliedAt = mm.at.toISOString(); upd.replyFrom = who; upd.replySubject = mm.subject; upd.replyText = c.summary; upd.askAt = null;
               if (c.payDate) upd.payDate = c.payDate;
-            } else if (c.err) {
-              await notifyTeam(`Check customer reply: ${upd.party}`, `${who} replied but the reply could not be read automatically. Automatic mails go on; please read it in Gmail.`);
+              await notifyTeam(`Customer replied: ${upd.party}`, `${who}: ${c.summary}. Automatic mails are stopped for this thread. Check the reply and press "Restart automatic mails" (Send Payment Mail → open the thread) if they should go on.`);
             }
           }
         }
