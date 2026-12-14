@@ -275,7 +275,7 @@ function schedMove(){clearTimeout(PT);if(!ME)return;var now=Date.now(),nx=null;P
 function movetick(){if(!ME)return;var a=document.activeElement;if(a&&a.closest&&a.closest('#view')&&/^(INPUT|SELECT)$/.test(a.tagName)){PT=setTimeout(movetick,5000);return}render(CUR)}
 function lead(x){return /^\d+$/.test(String(x))?x+(+x===1?' day':' days'):x}
 function RZ(){return ME&&(ME.role==='exe'||ME.role==='mgr')}
-function vis(){if(!ME)return [];if(ME.role==='exe')return PAY.filter(function(r){return r[1]===ME.name});if(ME.role==='mgr')return PAY.filter(function(r){return r[16]==='Request Sent'});return PAY.filter(function(r){return r[16]==='Request Sent'})}
+function vis(){if(!ME)return [];if(ME.role==='exe')return PAY.filter(function(r){return (r[21]&&r[21]===ME.id)||String(r[1]||'').trim().toLowerCase()===String(ME.name||'').trim().toLowerCase()});/* own requests by user ID; the name typed in Req Name can differ in case (PR-201 'ECS naveen', 14-12-2026) */if(ME.role==='mgr')return PAY.filter(function(r){return r[16]==='Request Sent'});return PAY.filter(function(r){return r[16]==='Request Sent'})}
 function inr(n){return '₹'+Number(n).toLocaleString('en-IN')}
 function reqIn(r,k){var st=k==='e'?r[9]:r[16];if(st==='Request Sent')return 'Admin';var nm=k==='e'?r[1]:r[1];if(k==='p'&&st==='With Manager'){var id=r[21],x=LIST.exe.concat(LIST.sub||[]).filter(function(e){return e[6]===id})[0];if(!x){var q=LIST.exe.filter(function(e){return e[0]===r[1]})[0];x=q}return (x&&x[5])||'Manager'}return nm}
 function pill(s){return '<span class="pill '+String(s).replace(/ /g,'')+'">'+s+'</span>'}
