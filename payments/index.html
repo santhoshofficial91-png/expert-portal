@@ -1273,8 +1273,9 @@ window.advRun=async function(files,log,kind){var ex=kind==='exp',out=[];var item
   else if(ex&&IMGX.test(nm)){if(log)log('Opening '+nm+' ...');var J=await imgJpeg(buf,f.type);items.push({f:nm.replace(IMGX,'.pdf'),buf:J.buf,mime:'image/jpeg',pdf:jpegPdf(J.buf,J.w,J.h)})}
   else out.push({f:nm,ok:false,msg:ex?'Not a zip, PDF or picture (JPG / PNG).':'Not a zip or PDF file.'})}catch(e){out.push({f:nm,ok:false,msg:'Could not open: '+e.message})}}
  var used={},paidNow=[],PDFS={};PAY.forEach(function(r){if(r[23])used[key(r[23])]=r[0]});EXP.forEach(function(r){if(r[19])used[key(r[19])]=r[0]});
- for(var it of items){if(log)log('Reading '+it.f+' ...');var a=null;if(it.mime==='application/pdf'){try{a=await readPdf(it.buf.slice(0))}catch(e){if(!ex){out.push({f:it.f,ok:false,msg:'Could not read the PDF: '+e.message});continue}}}
-  if(!a&&ex){if(log)log('Reading '+it.f+' with AI (UPI / bank app payment) ...');try{a=await upiRead(it)}catch(e){out.push({f:it.f,ok:false,msg:'Could not read: '+e.message});continue}}
+ for(var it of items){if(log)log('Reading '+it.f+' ...');var a=null;if(it.mime==='application/pdf'){try{a=await readPdf(it.buf.slice(0))}catch(e){a=null}}
+  /* a PDF whose text the advice reader cannot find (the new ICICI "Payment Summary" PDFs, 15-12-2026), or a picture: read by AI */
+  if(!a){if(log)log('Reading '+it.f+' with AI ...');try{a=await upiRead(it)}catch(e){out.push({f:it.f,ok:false,msg:'Could not read: '+e.message});continue}}
   if(!a){out.push({f:it.f,ok:false,msg:'This does not look like a payment advice.'});continue}
   var base={f:it.f,to:a.ben,amt:a.amt,rem:a.rem};
   if(!/success/i.test(a.st)){out.push(Object.assign(base,{ok:false,msg:'Transaction status is "'+a.st+'", not Success.'}));continue}
