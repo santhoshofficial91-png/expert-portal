@@ -3662,7 +3662,7 @@ document.addEventListener('change', ev => { const c = ev.target.classList;
 // checks + the stored shape (bank line inside lines)
 function acBuild(t, d){
   const K = ACK[t], co = d.co || curCo(), lines = d.lines.map(l => ({ledger:String(l.ledger || '').trim(), side:t === 'jv' ? (l.side === 'cr' ? 'cr' : 'dr') : K.lineSide, amt:r2(+l.amt || 0),
-    bills:(l.bills || []).filter(b => b.ref || +b.amt || b.type === 'adv').map(b => ({type:b.type, ref:String(b.ref || '').trim(), amt:r2(+b.amt || 0)}))})).filter(l => l.ledger || l.amt);
+    bills:(l.bills || []).filter(b => b.ref || +b.amt || b.type === 'adv').map(b => ({type:b.type, ref:String(b.ref || '').trim(), amt:r2(+b.amt || 0)})), ...(l.enq && l.enq.length ? {enq:l.enq} : {})})).filter(l => l.ledger || l.amt);
   if (!d.date) return 'Pick the date.';
   if (!lines.length) return 'Add at least one line.';
   for (const l of lines){
@@ -3693,7 +3693,7 @@ function viewAcReg0(t){
   const q = (F['acq_' + t] || '').trim().toLowerCase(), fp = (F['acp_' + t] || '').trim().toLowerCase(), fb = F['acb_' + t] || '', fa = F['aca_' + t] || '';
   const bankOf = x => ((x.lines || []).find(l => l.bank) || {}).ledger || '', AR = t === 'rcpt' ? rcptAreaFn() : () => '';
   const all = [...D[K.col].values()].filter(x => x.co === co), banks = [...new Set(all.map(bankOf).filter(Boolean))].sort(), areas = t === 'rcpt' ? [...new Set(all.map(AR).filter(Boolean))].sort() : [];
-  const L = all.filter(x => cfDateOk('ac' + t, x.date) && (!fp || acParty(x).toLowerCase().includes(fp)) && (!fb || bankOf(x) === fb) && (!fa || (fa === '—' ? !AR(x) : AR(x) === fa)) && (!q || [x.no, acParty(x), x.narration, bankOf(x), AR(x)].join(' ').toLowerCase().includes(q))).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.no).localeCompare(String(a.no), undefined, {numeric:true}));
+  const L = all.filter(x => cfDateOk('ac' + t, x.date) && (!fp || acParty(x).toLowerCase().includes(fp)) && (!fb || bankOf(x) === fb) && (!fa || (fa === '—' ? !AR(x) : AR(x) === fa)) && (!q || [x.no, acParty(x), x.narration, bankOf(x), AR(x), ...(x.lines || []).flatMap(l => (l.enq || []).map(e => e.no + ' ' + e.rmk))].join(' ').toLowerCase().includes(q))).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.no).localeCompare(String(a.no), undefined, {numeric:true}));
   const P = pg(L, 'acreg_' + t, 15), tot = r2(L.reduce((a, x) => a + (+x.total || 0), 0)), R = F['acRes_' + t];
   // mailing receipts: Admin only (Santhosh, 02-12-2026)
   const RM = t === 'rcpt' && isAdm(), SEL = F.rcSel || (F.rcSel = new Set()), AC = t === 'rcpt';
@@ -3706,7 +3706,7 @@ function viewAcReg0(t){
   return `<div class="head"><div><h1>${K.reg}</h1><p class="sub">${COS[co].name} · ${all.length} ${K.one.toLowerCase()}${all.length === 1 ? '' : 's'} · click one to see its entries</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${canAccEdit(t) ? `<button class="btn pri" data-act="go" data-k="${K.newK}">+ Create ${K.one}</button><label class="btn" for="acr_${t}" style="cursor:pointer">📄 Import Tally XML</label><input id="acr_${t}" class="acxml" data-t="${t}" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : ''}${AC && rcMatchOk() ? `<button class="btn" data-act="rcMatch" title="Mark the Outstanding invoices these receipts are against as Received (up to 2% short)">⇄ Match with Outstanding</button>` : ''}${RM ? `<button class="btn ${SEL.size ? 'pri' : ''}" data-act="rcMail" ${SEL.size ? '' : 'disabled'} title="One mail per area to the executives of that area and their manager">✉ Mail receipts${SEL.size ? ' (' + SEL.size + ')' : ''}</button><button class="btn ${SEL.size ? 'pri' : ''}" data-act="rcWa" ${SEL.size ? '' : 'disabled'} title="Copy date, customer and amount of the ticked receipts, to paste in WhatsApp">💬 Copy for WhatsApp${SEL.size ? ' (' + SEL.size + ')' : ''}</button>` : ''}${XB('acExport')}</div></div>
   ${R ? `<div class="note ${R.bad ? '' : 'good'}" style="margin-bottom:10px">${esc(R.msg)}</div>` : ''}${RM && F.rcMsg ? `<div class="note ${F.rcMsg.bad ? 'bad' : 'good'}" style="margin-bottom:10px;white-space:pre-line" role="status">${esc(F.rcMsg.msg)}</div>` : ''}
   ${monHTML('ac' + t, all, x => x.date, x => +x.total || 0, 'cff_ac' + t, 'cft_ac' + t)}<!--monlist-->
-  <div class="bar sfb"><label class="sf"><span>Search</span><input id="acq_${t}" data-f="acq_${t}" type="search" placeholder="No, ledger, narration" value="${esc(F['acq_' + t] || '')}" autocomplete="off"></label>
+  <div class="bar sfb"><label class="sf"><span>Search</span><input id="acq_${t}" data-f="acq_${t}" type="search" placeholder="No, ledger, narration, enquiry no" value="${esc(F['acq_' + t] || '')}" autocomplete="off"></label>
    <label class="sf"><span>${pl}</span><input id="acp_${t}" data-f="acp_${t}" type="search" placeholder="Name" value="${esc(F['acp_' + t] || '')}" autocomplete="off"></label>
    ${AC ? `<label class="sf"><span>Area</span><select data-f="aca_${t}"><option value="">All areas</option>${areas.map(a => `<option ${fa === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}<option value="—" ${fa === '—' ? 'selected' : ''}>Area not found</option></select></label>` : ''}
    ${t === 'jv' ? '' : `<label class="sf"><span>${bl}</span><select data-f="acb_${t}"><option value="">All</option>${banks.map(b => `<option ${fb === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></label>`}
@@ -3717,7 +3717,7 @@ function viewAcReg0(t){
 }
 function viewAcOne(t, x){
   const K = ACK[t], L = x.lines || [], f = (k, v) => `<div><div class="mut" style="font-size:12px">${k}</div><b>${v || '—'}</b></div>`;
-  const rows = L.map(l => `<tr><td class="wrap"><b>${esc(l.ledger)}</b>${l.bank ? ' <span class="mut">(bank / cash)</span>' : ''}${sgBills(l.bills, l.amt).map(b => `<div class="mut" style="font-size:12px">${BILLT[b.type] || 'On Account'} · ${esc(b.ref || '')} · ${inr(Math.abs(b.amt))} ${(l.side === 'dr') === (b.amt >= 0) ? 'Dr' : 'Cr'}</div>`).join('')}</td><td class="r num">${l.side === 'dr' ? inr(l.amt) : ''}</td><td class="r num">${l.side === 'cr' ? inr(l.amt) : ''}</td></tr>`).join('');
+  const rows = L.map(l => `<tr><td class="wrap"><b>${esc(l.ledger)}</b>${l.bank ? ' <span class="mut">(bank / cash)</span>' : ''}${sgBills(l.bills, l.amt).map(b => `<div class="mut" style="font-size:12px">${BILLT[b.type] || 'On Account'} · ${esc(b.ref || '')} · ${inr(Math.abs(b.amt))} ${(l.side === 'dr') === (b.amt >= 0) ? 'Dr' : 'Cr'}</div>`).join('')}${(l.enq || []).map(q => `<div class="mut" style="font-size:12px">Enq ${esc(q.no)} · ${inr(q.amt)}${q.rmk ? ' · ' + esc(q.rmk) : ''}</div>`).join('')}</td><td class="r num">${l.side === 'dr' ? inr(l.amt) : ''}</td><td class="r num">${l.side === 'cr' ? inr(l.amt) : ''}</td></tr>`).join('');
   const T = acTot(x);
   return `<div class="head"><div><h1 style="margin-top:8px">${esc(x.no)}</h1><p class="sub">${K.one} · ${COS[x.co].name} · ${fmtD(x.date)}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="acPrint" data-t="${t}" data-id="${esc(x.id)}">Print preview</button>${canAccEdit(t) ? `<button class="btn" data-act="acEdit" data-t="${t}" data-id="${esc(x.id)}">Edit</button>` : ''}${isAdm() ? `<button class="btn dng" data-act="acDel" data-t="${t}" data-id="${esc(x.id)}">Delete</button>` : ''}</div></div>
   <div class="card"><div class="igrid">${f(K.one + ' no', esc(x.no))}${f('Date', fmtD(x.date))}${t !== 'jv' ? f(K.bankLab.split(' (')[0], esc((L.find(l => l.bank) || {}).ledger || '')) : ''}${f('Amount', inr(x.total))}${f('Narration', esc(x.narration || ''))}</div></div>
@@ -3725,7 +3725,7 @@ function viewAcOne(t, x){
 }
 function acPrintHTML(t, x){
   const K = ACK[t], C = COINFO[COS[x.co].key] || {}, L = x.lines || [], T = acTot(x);
-  const rows = L.map(l => `<tr><td><b>${esc(l.ledger)}</b>${sgBills(l.bills, l.amt).map(b => `<div class="sm">${BILLT[b.type] || 'On Account'} ${esc(b.ref || '')} &nbsp; ${pn(Math.abs(b.amt))} ${(l.side === 'dr') === (b.amt >= 0) ? 'Dr' : 'Cr'}</div>`).join('')}</td><td class="r">${l.side === 'dr' ? pn(l.amt) : ''}</td><td class="r">${l.side === 'cr' ? pn(l.amt) : ''}</td></tr>`).join('');
+  const rows = L.map(l => `<tr><td><b>${esc(l.ledger)}</b>${sgBills(l.bills, l.amt).map(b => `<div class="sm">${BILLT[b.type] || 'On Account'} ${esc(b.ref || '')} &nbsp; ${pn(Math.abs(b.amt))} ${(l.side === 'dr') === (b.amt >= 0) ? 'Dr' : 'Cr'}</div>`).join('')}${(l.enq || []).map(q => `<div class="sm">Enq ${esc(q.no)} &nbsp; ${pn(q.amt)}${q.rmk ? ' &nbsp; ' + esc(q.rmk) : ''}</div>`).join('')}</td><td class="r">${l.side === 'dr' ? pn(l.amt) : ''}</td><td class="r">${l.side === 'cr' ? pn(l.amt) : ''}</td></tr>`).join('');
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(K.pre + ' ' + x.no)}</title><style>@page{size:A4;margin:12mm}body{font:12px/1.4 Arial,Helvetica,sans-serif;color:#000;margin:0}
   .co{text-align:center;margin-bottom:6px}.co b{font-size:15px}.ttl{text-align:center;font-weight:700;font-size:14px;margin:8px 0;letter-spacing:.04em}.meta{display:flex;justify-content:space-between;margin-bottom:6px}
   table{width:100%;border-collapse:collapse}th,td{border:1px solid #000;padding:5px 7px;vertical-align:top}th{background:#f2f2f2}.r{text-align:right;white-space:nowrap}.sm{font-size:11px;padding-left:12px}.nar{margin-top:8px}.sig{margin-top:40px;display:flex;justify-content:space-between}
@@ -3747,12 +3747,19 @@ function tallyAccXml(text, t){
   const sn = v => { const m = String(v || '').replace(/,/g, '').match(/-?\d+(?:\.\d+)?/); return m ? +m[0] : 0; };
   const ymd = v => { const m = /^(\d{4})(\d{2})(\d{2})$/.exec(String(v || '').trim()); return m ? `${m[1]}-${m[2]}-${m[3]}` : ''; };
   const RE = {pay:/payment/i, rcpt:/receipt/i, jv:/journal/i}[t], out = [], types = new Set();
+  /* Additional Details of a ledger line, from our Tally TDL (Santhosh, 15-12-2026): each row is one UDF aggregate
+     ECS_AddSubFormAgg (index 1894) holding Order / Enquiry No (1895), Amount (1896) and Remarks (1897). Matched on the
+     UDF index, so it also reads a file exported without the TDL loaded (tags then have no name). The loose
+     "Order No" / "Remarks" values outside the aggregate are column titles the old TDL saved by mistake: not read. */
+  const udfVals = (agg, ix) => [...agg.children].filter(c => c.getAttribute('INDEX') === ix).flatMap(c => [...c.children].map(x => x.textContent.trim()));
+  const enqOfLine = e => [...e.children].filter(c => c.getAttribute('INDEX') === '1894').flatMap(agg => { const N = udfVals(agg, '1895'), A = udfVals(agg, '1896'), R = udfVals(agg, '1897');
+    return N.map((no, i) => ({no, amt:r2(Math.abs(sn(A[i]))), rmk:R[i] || ''})); }).filter(q => q.no);
   [...doc.getElementsByTagName('VOUCHER')].forEach(v => {
     const type = (v.getAttribute('VCHTYPE') || one(v, 'VOUCHERTYPENAME')).trim(); if (type) types.add(type);
     if (!RE.test(type) || /note/i.test(type)) return;
     if (/^yes$/i.test(one(v, 'ISCANCELLED')) || /^yes$/i.test(one(v, 'ISOPTIONAL'))) return;
     const lines = [...kids(v, 'ALLLEDGERENTRIES.LIST'), ...kids(v, 'LEDGERENTRIES.LIST')].map(e => { const a = sn(one(e, 'AMOUNT'));   // Tally: Dr is −
-      return {ledger:one(e, 'LEDGERNAME'), side:a < 0 ? 'dr' : 'cr', amt:r2(Math.abs(a)), bills:kids(e, 'BILLALLOCATIONS.LIST').map(b => ({type:billType(one(b, 'BILLTYPE')), ref:one(b, 'NAME'), amt:r2(Math.abs(sn(one(b, 'AMOUNT')))), ...((sn(one(b, 'AMOUNT')) < 0) !== (a < 0) && sn(one(b, 'AMOUNT')) ? {neg:1} : {}), ...(parseInt(one(b, 'BILLCREDITPERIOD')) ? {days:parseInt(one(b, 'BILLCREDITPERIOD'))} : {})})).filter(b => b.amt)}; }).filter(l => l.ledger && l.amt);
+      return {ledger:one(e, 'LEDGERNAME'), side:a < 0 ? 'dr' : 'cr', amt:r2(Math.abs(a)), bills:kids(e, 'BILLALLOCATIONS.LIST').map(b => ({type:billType(one(b, 'BILLTYPE')), ref:one(b, 'NAME'), amt:r2(Math.abs(sn(one(b, 'AMOUNT')))), ...((sn(one(b, 'AMOUNT')) < 0) !== (a < 0) && sn(one(b, 'AMOUNT')) ? {neg:1} : {}), ...(parseInt(one(b, 'BILLCREDITPERIOD')) ? {days:parseInt(one(b, 'BILLCREDITPERIOD'))} : {})})).filter(b => b.amt), ...(enqOfLine(e).length ? {enq:enqOfLine(e)} : {})}; }).filter(l => l.ledger && l.amt);
     if (lines.length) out.push({no:one(v, 'VOUCHERNUMBER'), date:ymd(one(v, 'DATE')), narration:one(v, 'NARRATION'), lines});
   });
   const cur = [...doc.getElementsByTagName('SVCURRENTCOMPANY')].map(x => x.textContent).join(' ');
@@ -3768,7 +3775,7 @@ async function acXmlFile(inp){
   // a voucher already in the app (same number + financial year) is updated when Tally changed it (e.g. an advance later adjusted
   // against invoices), and left alone when nothing changed; its id, "mailed" note and creator stay
   const nk = x => normName(x.no) + '|' + fyOf(x.date || TODAY), have = new Map([...D[K.col].values()].filter(x => x.co === co).map(x => [nk(x), x])), now = nowISO(), docs = [], unk = new Set(); let skip = 0, upd = 0;
-  const sig = x => JSON.stringify([x.date, x.narration || '', (x.lines || []).map(l => [l.ledger, l.side, r2(+l.amt || 0), !!l.bank, (l.bills || []).map(b => [b.type, b.ref || '', r2(+b.amt || 0)])])]);
+  const sig = x => JSON.stringify([x.date, x.narration || '', (x.lines || []).map(l => [l.ledger, l.side, r2(+l.amt || 0), !!l.bank, (l.bills || []).map(b => [b.type, b.ref || '', r2(+b.amt || 0)]), (l.enq || []).map(q => [q.no, r2(+q.amt || 0), q.rmk || ''])])]);
   const seen = new Set();
   for (const x of L){
     if (t !== 'jv'){ const bs = K.bankSide, b = x.lines.find(l => l.side === bs && !isPartyLed(co, l.ledger)) || x.lines.find(l => l.side === bs); if (b) b.bank = true; }
