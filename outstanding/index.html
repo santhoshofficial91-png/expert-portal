@@ -3733,12 +3733,21 @@ function enqExpRows(co){
     out.push({t, nm, id:x.id, date:x.date, no:x.no, led:l.ledger, enq:q.no, amt:+q.amt || 0, rmk:q.rmk || ''})))));
   return out.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.no).localeCompare(String(b.no), undefined, {numeric:true}));
 }
+// opens on 1 April of the financial year → end of the current month (Santhosh 15-12-2026)
+function enqExpDef(){ if (F.cff_enqx === undefined && F.cft_enqx === undefined){ const d = new Date(TODAY + 'T00:00:00'), y = d.getFullYear(), m = d.getMonth(), fy = m >= 3 ? y : y - 1;
+  F.cff_enqx = `${fy}-04-01`; F.cft_enqx = `${y}-${String(m + 1).padStart(2, '0')}-${String(new Date(y, m + 1, 0).getDate()).padStart(2, '0')}`; } }
+function enqExpList(){ enqExpDef(); const co = curCo(), all = enqExpRows(co), q = (F.enqx_q || '').trim().toLowerCase(), fe = (F.enqx_e || '').trim().toLowerCase(), ft = F.enqx_t || '';
+  return {co, all, ft, L:all.filter(x => cfDateOk('enqx', x.date) && (!ft || x.t === ft) && (!fe || String(x.enq).toLowerCase().includes(fe)) && (!q || [x.no, x.led, x.enq, x.rmk].join(' ').toLowerCase().includes(q)))}; }
+const ENQXACT = { xEnqExp:() => { const {co, L} = enqExpList(); if (!L.length) return toast('Nothing to export for these filters.');
+  exportSheet('Enquiry_wise_Expense_' + COS[co].name, 'Enquiry-wise Expense', ['Date', 'Vch No', 'Vch Type', 'Particulars (Ledger)', 'Order / Enq No', 'Amount', 'Remarks'],
+    L.map(x => [fmtD(x.date), x.no, x.nm, x.led, x.enq, x.amt, x.rmk]), [13, 10, 10, 30, 14, 13, 44]); } };
 function viewEnqExp(){
+  enqExpDef();
   const co = curCo(), all = enqExpRows(co), q = (F.enqx_q || '').trim().toLowerCase(), fe = (F.enqx_e || '').trim().toLowerCase(), ft = F.enqx_t || '';
   const L = all.filter(x => cfDateOk('enqx', x.date) && (!ft || x.t === ft) && (!fe || String(x.enq).toLowerCase().includes(fe)) && (!q || [x.no, x.led, x.enq, x.rmk].join(' ').toLowerCase().includes(q)));
   const P = pg(L, 'enqx', 50), tot = r2(L.reduce((a, x) => a + x.amt, 0)), nEnq = new Set(L.map(x => pkc(x.enq))).size;
   const body = P.items.map(x => `<tr class="clk" data-act="ledVch" data-a="${x.t}" data-id="${esc(x.id)}" tabindex="0"><td>${fmtD(x.date)}</td><td class="mono"><b>${esc(x.no)}</b></td><td>${x.nm}</td><td class="wrap">${esc(x.led)}</td><td class="mono"><b>${esc(x.enq)}</b></td><td class="r num">${inr(x.amt)}</td><td class="wrap">${esc(x.rmk)}</td></tr>`).join('');
-  return `<div class="head"><div><h1>Enquiry-wise Expense</h1><p class="sub">${COS[co].name} · Payment and Journal entries with an Order / Enquiry No (Tally Additional Details) · click a row to open its voucher</p></div></div>
+  return `<div class="head"><div><h1>Enquiry-wise Expense</h1><p class="sub">${COS[co].name} · Payment and Journal entries with an Order / Enquiry No (Tally Additional Details) · click a row to open its voucher</p></div><button class="btn" data-act="xEnqExp">Export Excel</button></div>
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="enqx_q" data-f="enqx_q" type="search" placeholder="Vch no, ledger, remarks" value="${esc(F.enqx_q || '')}" autocomplete="off"></label>
    <label class="sf"><span>Order / Enq No</span><input id="enqx_e" data-f="enqx_e" type="search" placeholder="e.g. 7271" value="${esc(F.enqx_e || '')}" autocomplete="off"></label>
    <label class="sf"><span>Vch type</span><select data-f="enqx_t"><option value="">All</option><option value="pay" ${ft === 'pay' ? 'selected' : ''}>Payment</option><option value="jv" ${ft === 'jv' ? 'selected' : ''}>Journal</option></select></label>
@@ -7646,7 +7655,7 @@ const INWACT = {
     if (!await dlvAsk('Cancel this inward request?', `${r.no}: its quantity goes back to pending on ${r.poNo}. The request stays in the records as Cancelled.`, 'Cancel request', 'Keep it', true)) return;
     try { await Store.set('inw', r.id, {...r, status:'Cancelled', log:[...(r.log || []), {at:nowISO(), by:S.me, what:'Cancelled'}]}); } catch(e){ toast('Could not cancel: ' + (e.message || e)); return; } forceRender = true; render(); }
 };
-Object.assign(ACT, MATACT); Object.assign(ACT, SMACT); Object.assign(ACT, INWACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, PDACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
+Object.assign(ACT, MATACT, ENQXACT); Object.assign(ACT, SMACT); Object.assign(ACT, INWACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, PDACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
 let armed = null;
 function confirmDel(t, text){ if (armed === t.dataset.id){ armed = null; return true; } armed = t.dataset.id; t.textContent = 'Click again to confirm'; setTimeout(() => { if (armed === t.dataset.id){ armed = null; if (t.isConnected) t.textContent = 'Delete'; } }, 4000); return false; }
 document.addEventListener('click', ev => {
