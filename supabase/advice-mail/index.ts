@@ -16,7 +16,8 @@ const FROM = Deno.env.get('ACCOUNTS_MAIL_USER') || 'accounts@expertcorporatesolu
 const PASS = (Deno.env.get('ACCOUNTS_APP_PASSWORD') || '').replace(/\s+/g, '');
 const FIXED_CC = ['bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com', 'shanmugam@expertcorporatesolutions.com'];
 // purchase team heads in CC on customer receipt mails: Vignesh, Karthik, Sundar (Santhosh, 05-12-2026)
-const RCPT_PUR_CC = ['vr@expertcorporatesolutions.com', 'karthik@expertcorporatesolutions.com', 'sundar@branditude.in'];
+// receipt mails CC (Santhosh 15-12-2026: karthik@expert… → Karthik's karthikm@branditude.in, Prabu added)
+const RCPT_PUR_CC = ['vr@expertcorporatesolutions.com', 'karthikm@branditude.in', 'sundar@branditude.in', 'prabu@expertcorporatesolutions.com'];
 // Hariharan (accounts3@) gets every advice; management (Bala, Sam, Shanmugam) only the supplier ones, not expenses
 const SUP_CC = ['accounts3@expertcorporatesolutions.com'];
 // purchase mails (purchase orders, purchase invoices) go from Hariharan's ID accounts3@; where accounts3@ would be in CC, accounts@ goes instead
