@@ -1995,16 +1995,20 @@ function egmAll(){
       const pk = normName(l.name); g.prod.set(pk, (g.prod.get(pk) || l.name));
       g.qty += +l.qty || 0; g.sale += l.sale; if (l.cost != null){ g.saleOk += l.sale; g.cost += l.cost; } else g.miss++; g.exp += +l.exp || 0;
       const d = String(x.date || ''); if (!g.d1 || d < g.d1) g.d1 = d; if (!g.d2 || d > g.d2) g.d2 = d; }); });
+  // a line typed with only the number (8060) joins its lettered ENQ when there is just one (8060-A): same order
+  [...G.keys()].filter(k => /^\d{3,6}$/.test(k)).forEach(k => { const L = [...G.keys()].filter(x => x.startsWith(k + '-')); if (L.length !== 1) return; const a = G.get(L[0]), b = G.get(k);
+    b.inv.forEach(v => a.inv.add(v)); b.cust.forEach(v => a.cust.add(v)); b.ar.forEach(v => a.ar.add(v)); b.px.forEach(v => a.px.add(v)); b.prod.forEach((v, kk) => a.prod.set(kk, v));
+    ['qty', 'sale', 'saleOk', 'cost', 'exp', 'miss'].forEach(f => { a[f] += b[f]; }); if (b.d1 < a.d1) a.d1 = b.d1; if (b.d2 > a.d2) a.d2 = b.d2; G.delete(k); });
   const R = [...G.values()].map(g => { const m = r2(g.saleOk - g.cost), ex = r2(g.exp), net = r2(m - ex);
-    return {enq:g.enq, inv:[...g.inv], cust:[...g.cust].join(', '), prod:[...g.prod.values()].join(', '), ar:[...g.ar].join(', '), px:[...g.px].join(', '), qty:r2(g.qty), sale:r2(g.sale), saleOk:r2(g.saleOk), cost:r2(g.cost), m, ex, net, pct:g.saleOk ? net / g.saleOk * 100 : 0, miss:g.miss, d1:g.d1, d2:g.d2}; })
+    return {enq:g.enq, inv:[...g.inv], cust:[...g.cust].join(', '), prod:[...g.prod.values()].join(', '), np:g.prod.size, ar:[...g.ar].join(', '), px:[...g.px].join(', '), qty:r2(g.qty), sale:r2(g.sale), saleOk:r2(g.saleOk), cost:r2(g.cost), m, ex, net, pct:g.saleOk ? net / g.saleOk * 100 : 0, miss:g.miss, d1:g.d1, d2:g.d2}; })
     .sort((a, b) => String(b.d2).localeCompare(String(a.d2)) || String(b.enq).localeCompare(String(a.enq), undefined, {numeric:true}));
   EGM_C = {sig, R}; return R;
 }
-const egmCells = r => [(r.enq || 'No ENQ') + ' ' + r.inv.join(' '), r.cust, r.prod, r.ar, r.px, String(r.qty), inr(r.sale) + ' ' + r.sale, inr(r.cost) + ' ' + r.cost, inr(r.m) + ' ' + r.m, inr(r.ex) + ' ' + r.ex, inr(r.net) + ' ' + r.net, r.pct.toFixed(1) + '%'];
+const egmCells = r => [(r.enq || 'No ENQ') + ' ' + r.inv.join(' '), r.cust, (r.np > 1 ? 'Multi products ' : '') + r.prod, r.ar, r.px, String(r.qty), inr(r.sale) + ' ' + r.sale, inr(r.cost) + ' ' + r.cost, inr(r.m) + ' ' + r.m, inr(r.ex) + ' ' + r.ex, inr(r.net) + ' ' + r.net, r.pct.toFixed(1) + '%'];
 const egmRows = () => egmAll().filter(r => cfOk('egm', egmCells(r)));
 function viewEnqGM(){
   const R = egmRows(), P = pg(R, 'egm', 50), T = k => r2(R.reduce((a, r) => a + r[k], 0)), tOk = T('saleOk'), tNet = T('net');
-  const body = P.items.map(r => `<tr><td class="mono nowrap"><b>${esc(r.enq || 'No ENQ')}</b><div class="mut" style="font-size:11.5px;white-space:normal;max-width:150px">${r.inv.map(esc).join(', ')}</div></td><td class="wrap">${esc(r.cust)}</td><td class="wrap" style="max-width:260px">${esc(r.prod)}</td><td class="wrap">${esc(r.ar || '—')}</td><td class="wrap">${esc(r.px || '—')}</td>
+  const body = P.items.map(r => `<tr><td class="mono nowrap" title="${esc(r.inv.join(', '))}"><b>${esc(r.enq || 'No ENQ')}</b></td><td class="wrap">${esc(r.cust)}</td><td class="wrap" style="max-width:260px"${r.np > 1 ? ` title="${esc(r.prod)}"` : ''}>${r.np > 1 ? `Multi products <span class="mut">(${r.np})</span>` : esc(r.prod)}</td><td class="wrap">${esc(r.ar || '—')}</td><td class="wrap">${esc(r.px || '—')}</td>
     <td class="r num">${r.qty}</td><td class="r num">${inr(r.sale)}</td><td class="r num">${r.miss ? `${r.cost ? inr(r.cost) : '—'}<div class="mut" style="font-size:11px">${r.miss} line${r.miss === 1 ? '' : 's'} without cost</div>` : inr(r.cost)}</td>
     <td class="r num"><b class="${r.m < 0 ? 'neg' : ''}">${inr(r.m)}</b></td><td class="r num">${r.ex ? inr(r.ex) : '—'}</td><td class="r num"><b class="${r.net < 0 ? 'neg' : ''}">${inr(r.net)}</b></td><td class="r num">${r.saleOk ? gmPct(r.pct) : '—'}</td></tr>`).join('');
   return `<div class="head"><div><h1>Enquiry-wise Margin</h1><p class="sub">${COS[gmCo()].name} · one row per ENQ (all its invoices together) · margin on the lines with a purchase cost; expenses as in Gross Margin</p></div><button class="btn" data-act="xEnqGM">Export Excel</button></div>
