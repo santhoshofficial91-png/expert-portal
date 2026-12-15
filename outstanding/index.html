@@ -1814,15 +1814,23 @@ function gmExpIdx(){
   const co = gmCo(); if (GM_EXI && GM_EXI.v === DV && GM_EXI.co === co) return GM_EXI;
   const G = new Map(), A = new Map(), IV = new Map(), at = k => G.get(k) || G.set(k, []).get(k);
   [...D.mat_si.values()].filter(inCo('mat_si', co)).forEach(x => (x.lines || []).forEach((l, i) => { const e = gmEnq(l.name, l.enq), q = +l.qty || 0; if (!e || !(q > 0)) return;
-    const o = {k:x.id + '|' + i, inv:x.id, date:String(x.date || ''), q}; (IV.get(x.id) || IV.set(x.id, []).get(x.id)).push(o); if (/-[A-Z]{1,3}$/.test(e)) at('E' + e).push(o); at('B' + enqBase(e)).push(o); }));
-  const X = new Map(); ((GM_EXP && GM_EXP.L) || []).forEach(e => (X.get(e.key) || X.set(e.key, []).get(e.key)).push(e));
+    const o = {k:x.id + '|' + i, inv:x.id, date:String(x.date || ''), q, b:String(enqBase(e)).replace(/\D.*$/, '')}; (IV.get(x.id) || IV.set(x.id, []).get(x.id)).push(o); if (/-[A-Z]{1,3}$/.test(e)) at('E' + e).push(o); at('B' + enqBase(e)).push(o); }));
+  // Tally Payment / Journal vouchers: the Order / Enquiry No + amount typed under each expense ledger (Additional Details), both
+  // companies (Santhosh 15-12-2026). An ENQ that has these Tally entries takes its expenses only from Tally; the app's own records
+  // (expense / sample requests, trip sheets, inward charges) are used only for ENQs with no Tally entry, so nothing is counted twice.
+  const TX = [], TB = new Set();
+  [['mat_pay', 'Payment'], ['mat_jv', 'Journal']].forEach(([c, nm]) => D[c].forEach(x => (x.lines || []).forEach(l => { if (l.bank) return; (l.enq || []).forEach(q => {
+    const e = String(q.no || '').toUpperCase().replace(/\s+/g, '').replace(/^ENQ[-:#]*/, ''), m = e.match(/^(\d{3,6})(?:-([A-Z]{1,3}))?$/), amt = +q.amt || 0; if (!m || !amt) return;
+    TB.add(m[1]); TX.push({key:m[2] ? 'E' + e : 'B' + m[1], amt, date:String(x.date || '').slice(0, 10), src:nm + ' ' + (x.no || '')}); }); })));
+  const X = new Map(), push = e => { const b = String(e.key).slice(1).split('-')[0]; if (!TX.includes(e) && TB.has(b)) return; (X.get(e.key) || X.set(e.key, []).get(e.key)).push(e); };
+  TX.forEach(push); ((GM_EXP && GM_EXP.L) || []).forEach(push);
   const give = (LL, amt) => { const tq = LL.reduce((s, o) => s + o.q, 0); if (tq > 0) LL.forEach(o => A.set(o.k, (A.get(o.k) || 0) + amt * o.q / tq)); };
   // delivery trip sheets: a row with an invoice goes to that invoice; a row with only an ENQ is treated like an expense of that ENQ
-  D.dtrip.forEach(t => (t.rows || []).forEach(r => { const amt = +r.charge || 0; if (!(amt > 0)) return; const L = r.siId && IV.get(r.siId); if (L && L.length){ give(L, amt); return; }
-    String(r.enq || '').split(/[,\s]+/).filter(Boolean).slice(0, 1).forEach(e => { const m = e.toUpperCase().match(/^(\d{3,6})(?:-([A-Z]{1,3}))?$/); if (!m) return; const key = m[2] ? 'E' + e.toUpperCase() : 'B' + m[1]; (X.get(key) || X.set(key, []).get(key)).push({key, amt, date:String(r.date || t.at || '').slice(0, 10), src:'Trip ' + t.no}); }); }));
+  D.dtrip.forEach(t => (t.rows || []).forEach(r => { const amt = +r.charge || 0; if (!(amt > 0)) return; const L = r.siId && IV.get(r.siId); if (L && L.length){ if (L.some(o => TB.has(o.b))) return; give(L, amt); return; }   // ENQ with Tally entries: Tally only
+    String(r.enq || '').split(/[,\s]+/).filter(Boolean).slice(0, 1).forEach(e => { const m = e.toUpperCase().match(/^(\d{3,6})(?:-([A-Z]{1,3}))?$/); if (!m) return; const key = m[2] ? 'E' + e.toUpperCase() : 'B' + m[1]; push({key, amt, date:String(r.date || t.at || '').slice(0, 10), src:'Trip ' + t.no}); }); }));
   // inward request charges (door delivery / transport / other): against the ENQ of each product, split by the received qty
   D.inw.forEach(r => { const tot = r.status === 'Received' ? inwChgTot(r) : 0; if (!(tot > 0)) return; const LL = (r.lines || []).map(l => ({e:String(gmEnq(l.name, l.enq) || l.enq || '').toUpperCase().split(/[,\s]+/)[0], q:+l.rcvQty || +l.qty || 0})).filter(o => o.e && o.q > 0), tq = LL.reduce((a, o) => a + o.q, 0);
-    LL.forEach(o => { const m = o.e.match(/^(\d{3,6})(?:-([A-Z]{1,3}))?$/); if (!m) return; const key = m[2] ? 'E' + o.e : 'B' + m[1]; (X.get(key) || X.set(key, []).get(key)).push({key, amt:tot * o.q / tq, date:String((r.rcv || {}).at || r.at || '').slice(0, 10), src:'Inward ' + r.no}); }); });
+    LL.forEach(o => { const m = o.e.match(/^(\d{3,6})(?:-([A-Z]{1,3}))?$/); if (!m) return; const key = m[2] ? 'E' + o.e : 'B' + m[1]; push({key, amt:tot * o.q / tq, date:String((r.rcv || {}).at || r.at || '').slice(0, 10), src:'Inward ' + r.no}); }); });
   X.forEach((EE, key) => { const LL = G.get(key); if (!LL || !LL.length) return;
     const inv = [...new Map(LL.map(o => [o.inv, o.date])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
     if (EE.length === 1 || inv.length === 1){ give(LL, EE.reduce((s, e) => s + e.amt, 0)); return; }
