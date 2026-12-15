@@ -1775,13 +1775,16 @@ function gmSJ(e, k, d0){
   if (!C.length) C = GM_SJ.L.filter(x => normName(x.nm) === normName(k) || (poNameScore(k, x.nm) >= 2 && poNameScore(k, x.nm) / W >= .7));
   return C.length ? C.slice().sort((a, b) => (poNameScore(k, b.nm) - poNameScore(k, a.nm)) || (days(a) - days(b)))[0] : null; }
 const gmSJSet = (o, sj, qty) => { o.prate = sj.rate; o.cost = r2(sj.rate * qty); o.src = 'Stock Journal'; o.ref = sj.no; o.how = 'sj'; return o; };
+const gmVar = s => { const m = String(s || '').trim().match(/^([A-Za-z])(\+|-?\d{1,3})?(?=[\s-])/); return m ? m[1].toUpperCase() + (m[2] === '+' ? '+' : '') : ''; };
 function gmLine(l, inv, li){ const qty = +l.qty || 0, sale = r2(+l.value || +l.taxable || +l.amount || qty * (+l.rate || 0)), nm = String(l.name || (l.item ? itemLbl(l.item) : '')), e = gmEnq(nm, l.enq);
   const svc = GM_SVC.test(nm), o = {name:nm, enq:e, qty, unit:l.unit || '', rate:+l.rate || (qty ? sale / qty : 0), sale, svc, cost:null, prate:0, src:'', ref:'', how:''};
   if (svc) return o;
   const mc = !F.gmOv && li != null && D.gm_cost.get(gmcId(inv, li)); o.li = li;
   if (mc && +mc.rate >= 0 && mc.rate !== null && mc.rate !== ''){ o.prate = +mc.rate; o.cost = r2(+mc.rate * qty); o.src = 'Manual cost'; o.ref = 'typed by ' + (userName(mc.by) || 'Admin') + (mc.note ? ' – ' + mc.note : ''); o.how = 'manual'; o.manual = true; o.pex = enqExec(e, nm) || (e && gmIndex().get('PX|' + e)) || ''; return o; }
   const I = gmIndex(), c = F.gmOv ? 'B' : coOf(inv, 'mat_si'), k = gmName(nm), d0 = Date.parse(inv.date || '') || 0, days = x => Math.abs(((Date.parse(x.date || '') || d0) - d0) / 864e5);
-  const sc = x => (l.item && x.item === l.item ? 50 : 0) + poNameScore(k, x.nm) - Math.min(days(x), 120) / 120;   // a purchase entered a few days after the sale still matches
+  // grade / variant letter at the start of the name ("A+ Cookies", "B Cookies", "A-20 cookies"): single letters are not words for the
+  // name score, so without this every variant of one ENQ looked the same and could take the dearest one's rate (8060-A, 15-12-2026)
+  const va = gmVar(nm), sc = x => (l.item && x.item === l.item ? 50 : 0) + poNameScore(k, x.nm) + (va && gmVar(x.nm) ? (va === gmVar(x.nm) ? 30 : -30) : 0) - Math.min(days(x), 120) / 120;   // a purchase entered a few days after the sale still matches
   let C = (e && I.get(c + '|' + e)) || [], how = 'ENQ ' + e; if (!C.length && e){ C = I.get(c + '|B:' + enqBase(e)) || []; how = 'ENQ ' + enqBase(e); }
   if (!C.length) o.pex = enqExec(e, nm);
   if (!C.length){ // no ENQ (or no purchase with it): the same product name bought within 60 days before or after the sale
