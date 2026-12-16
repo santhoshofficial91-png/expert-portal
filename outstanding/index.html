@@ -5244,9 +5244,11 @@ async function dlvFilesDraw(id){
   const el = document.getElementById('dlvfiles'); if (!el) return;
   let L = []; try { L = await dlvFiles(id); } catch(e){ el.textContent = 'Could not load the files: ' + e.message; return; }
   const d = D.dlv.get(id), can = !!d && isAdm(), U = {};
-  if (L.length && Store.sb){ const q = await Store.sb.storage.from(DLV_BK).createSignedUrls(L.map(f => 'dlv/' + id + '/' + f.name), 3600); (q.data || []).forEach((x, i) => U[L[i].name] = x.signedUrl); }
+  const DU = {};
+  if (L.length && Store.sb){ const ps = L.map(f => 'dlv/' + id + '/' + f.name), [q, q2] = await Promise.all([Store.sb.storage.from(DLV_BK).createSignedUrls(ps, 3600), Store.sb.storage.from(DLV_BK).createSignedUrls(ps, 3600, {download:true})]);
+    (q.data || []).forEach((x, i) => U[L[i].name] = x.signedUrl); (q2.data || []).forEach((x, i) => DU[L[i].name] = x.signedUrl); }
   const nm = n => n.replace(/^[0-9a-z]{6,12}_/, ''), pdf = n => /\.pdf$/i.test(n), ni = L.filter(f => !pdf(f.name)).length, np = L.length - ni;
-  el.className = ''; el.innerHTML = (L.length ? L.map(f => `<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)">${pdf(f.name) ? '<span style="font-size:20px">📄</span>' : `<img src="${esc(U[f.name] || '')}" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:6px">`}<a href="${esc(U[f.name] || '#')}" target="_blank" rel="noopener" style="flex:1;word-break:break-all">${esc(nm(f.name))}</a>${can ? `<button class="btn sm dng" data-act="dlvFDel" data-n="${esc(f.name)}">Delete</button>` : ''}</div>`).join('') : '<p class="mut" style="margin:0">No files yet.</p>')
+  el.className = ''; el.innerHTML = (L.length ? L.map(f => `<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)">${pdf(f.name) ? '<span style="font-size:20px">📄</span>' : `<img src="${esc(U[f.name] || '')}" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:6px">`}<a href="${esc(U[f.name] || '#')}" target="_blank" rel="noopener" style="flex:1;word-break:break-all">${esc(nm(f.name))}</a>${DU[f.name] ? `<a class="btn sm" href="${esc(DU[f.name])}" download="${esc(nm(f.name))}" aria-label="Download ${esc(nm(f.name))}">⬇ Download</a>` : ''}${can ? `<button class="btn sm dng" data-act="dlvFDel" data-n="${esc(f.name)}">Delete</button>` : ''}</div>`).join('') : '<p class="mut" style="margin:0">No files yet.</p>')
     + (can && L.some(f => !pdf(f.name)) ? `<button class="btn sm" id="dlv_clean" style="margin:8px 8px 0 0">✨ ${L.some(f => !pdf(f.name) && !/_scan\.jpg$/i.test(f.name)) ? 'Clean photos' : 'Clean photos again'}</button>` : '')
     + (can && (ni < 5 || np < 5) ? `<label class="btn sm" style="cursor:pointer;margin-top:8px;display:inline-block">⬆ Upload<input id="dlv_up" type="file" multiple accept="image/*,application/pdf,.pdf" style="position:absolute;opacity:0;width:1px;height:1px"></label>` : '');
   el.dataset.n = L.length;
@@ -5255,7 +5257,7 @@ async function dlvFilesDraw(id){
   // Admin: photos uploaded before the automatic clean-up – crop, brighten and compress them now; the cleaned photo takes the old one's place
   const cb = document.getElementById('dlv_clean');
   if (cb) cb.onclick = async () => { const old = L.filter(f => !pdf(f.name)); if (!old.length) return;
-    if (!await dlvAsk('Clean photos', `${old.length} photo${old.length === 1 ? '' : 's'} of ${d ? d.no : ''} will be cropped to the invoice, brightened and compressed. The cleaned photo replaces the original.`, 'Clean', 'Cancel', true)) return;
+    if (!await dlvAsk('Clean photos', `${old.length} photo${old.length === 1 ? '' : 's'} of ${d ? d.no : ''} will be brightened, straightened and compressed (the whole photo is kept). The cleaned photo replaces the original.`, 'Clean', 'Cancel', true)) return;
     cb.disabled = true; let done = 0; const bad = [];
     for (const f of old){ cb.textContent = `Cleaning ${done + 1} of ${old.length}…`;
       try { const path = 'dlv/' + id + '/' + f.name, q = await Store.sb.storage.from(DLV_BK).download(path); if (q.error) throw q.error;
@@ -5393,6 +5395,7 @@ async function dlvUploadFiles(id, files, after){
    our invoice / DC copy with the customer's seal, signature, name or mobile → Delivered (yellow) */
 /* photo of a paper document → cropped to the paper's printed area, even light, brighter, sharper text, smaller JPEG (Santhosh, 04-12-2026)
    used for every photo uploaded on a delivery request (signed invoice copy, courier docket) */
+const DOC_CROP = false;   // Santhosh 16-12-2026: the full invoice must show – no automatic crop; only even light, brighter text, straightened
 async function docEnhance(file){
   let bmp; try { bmp = await createImageBitmap(file, {imageOrientation:'from-image'}); } catch(e){ return file; }
   const MAXP = 2400, sc = Math.min(1, MAXP / Math.max(bmp.width, bmp.height)), W = Math.round(bmp.width * sc), H = Math.round(bmp.height * sc);
@@ -5423,8 +5426,8 @@ async function docEnhance(file){
     return (bs[y0 * bw + x0] * (1 - tx) + bs[y0 * bw + x0 + 1] * tx) * (1 - ty) + (bs[(y0 + 1) * bw + x0] * (1 - tx) + bs[(y0 + 1) * bw + x0 + 1] * tx) * ty; };
   const LUT = new Uint8ClampedArray(512); for (let v = 0; v < 512; v++){ const t = Math.min(1, Math.max(0, (v - 70) / (235 - 70))); LUT[v] = 255 * Math.pow(t, 1.25); }
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){ const j = (y * W + x) * 4, k = 255 / Math.max(40, bgAt(x, y)); p[j] = LUT[Math.min(511, p[j] * k | 0)]; p[j + 1] = LUT[Math.min(511, p[j + 1] * k | 0)]; p[j + 2] = LUT[Math.min(511, p[j + 2] * k | 0)]; }
-  // 4. what is not paper (table, wheel, hand, deep shadow) is painted white, then the photo is turned straight
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){ if (x >= px0 && x < px1 && y >= py0 && y < py1 && bm[((y / B) | 0) * bw + ((x / B) | 0)] > thr) continue; const j = (y * W + x) * 4; p[j] = p[j + 1] = p[j + 2] = 255; }
+  // 4. (off since 16-12-2026) painting what is not paper white sometimes ate part of the invoice – the whole photo is kept; then the photo is turned straight
+  if (DOC_CROP) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){ if (x >= px0 && x < px1 && y >= py0 && y < py1 && bm[((y / B) | 0) * bw + ((x / B) | 0)] > thr) continue; const j = (y * W + x) * 4; p[j] = p[j + 1] = p[j + 2] = 255; }
   cx.putImageData(img, 0, 0);
   const darkMask = (d, w, h) => { const m = new Uint8Array(w * h); for (let i = 0, j = 0; i < w * h; i++, j += 4) m[i] = d[j] + d[j + 1] + d[j + 2] < 450 ? 1 : 0; return m; };
   { // tilt: the angle at which the printed rows line up best
@@ -5479,9 +5482,10 @@ async function docEnhance(file){
     [cx0, cx1] = bestRun(colC, 0, W, Math.max(2, (cy1 - cy0) * 0.004, med(colC) * 2.5), Math.round(W * 0.08));
   }
   if (cx1 - cx0 < W * 0.25 || cy1 - cy0 < H * 0.25){ cx0 = px0; cx1 = px1; cy0 = py0; cy1 = py1; }
+  if (!DOC_CROP){ cx0 = 0; cy0 = 0; cx1 = W; cy1 = H; }   // full photo – the crop cut away half of a signed invoice (Santhosh 16-12-2026)
   const mg = Math.round(Math.max(cx1 - cx0, cy1 - cy0) * 0.012);
   cx0 = Math.max(0, cx0 - mg); cy0 = Math.max(0, cy0 - mg); cx1 = Math.min(W, cx1 + mg); cy1 = Math.min(H, cy1 + mg);
-  const OUT = 1800, cw = cx1 - cx0, ch = cy1 - cy0, os = Math.min(1, OUT / Math.max(cw, ch)), o = document.createElement('canvas'); o.width = Math.round(cw * os); o.height = Math.round(ch * os);
+  const OUT = DOC_CROP ? 1800 : 2400, cw = cx1 - cx0, ch = cy1 - cy0, os = Math.min(1, OUT / Math.max(cw, ch)), o = document.createElement('canvas'); o.width = Math.round(cw * os); o.height = Math.round(ch * os);
   const oc = o.getContext('2d'); oc.fillStyle = '#fff'; oc.fillRect(0, 0, o.width, o.height); oc.imageSmoothingQuality = 'high'; oc.drawImage(cv, cx0, cy0, cw, ch, 0, 0, o.width, o.height);
   const blob = await new Promise(r => o.toBlob(r, 'image/jpeg', 0.85)); if (!blob) return file;
   return new File([blob], String(file.name || 'photo').replace(/\.[^.]+$/, '').replace(/_scan$/, '') + '_scan.jpg', {type:'image/jpeg'});
