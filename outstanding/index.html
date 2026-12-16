@@ -4627,8 +4627,34 @@ function enqOfInv(ref){
       ENQ_INV.set(k, [...new Set([...(ENQ_INV.get(k) || []), ...E2])]); } }
   return ENQ_INV.get(String(ref || '').trim().toUpperCase()) || [];
 }
+/* Customer payment mails per invoice (Santhosh 16-12-2026): from the open mail threads' logs, the last mail of each kind that
+   carried the invoice – Acknowledgement (Invoice mail / Follow-up N / Reminder N), Payment follow-up N (before the due date),
+   Reminder N (after the due date) – with its date and time. Admin and Sub Admins (who send these mails) see the 3 columns. */
+let PM_IDX = null;
+function pmIdx(){
+  if (PM_IDX && PM_IDX.v === DV) return PM_IDX.m;
+  const m = new Map();
+  [...D.mailthread.values()].forEach(t => { let na = 0, nf = 0, nr = 0;
+    [...(t.log || [])].sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))).forEach(l => {
+      let col = '', lbl = '';
+      if (l.kind === 'inv'){ col = 'a'; lbl = 'Invoice mail'; }
+      else if (l.kind === 'ack'){ na++; col = 'a'; lbl = ackLabel(na); }
+      else if (l.kind === 'fu'){ nf++; col = 'f'; lbl = 'Follow-up ' + nf; }
+      else if (l.kind === 'rem'){ nr++; col = 'r'; lbl = 'Reminder ' + nr; }
+      else if (l.kind === 'out'){ col = 'r'; lbl = 'Outstanding mail'; }
+      if (!col) return;
+      (l.inv || []).forEach(ref => { const k = String(t.party || '').trim().toLowerCase() + '|' + String(ref || '').trim().toUpperCase(), o = m.get(k) || m.set(k, {}).get(k);
+        if (!o[col] || String(l.at) >= String(o[col].at)) o[col] = {lbl, at:l.at, auto:!!l.auto}; });
+    }); });
+  PM_IDX = {v:DV, m}; return m;
+}
+const pmOf = e => pmIdx().get(String(e.party || '').trim().toLowerCase() + '|' + String(e.ref || '').trim().toUpperCase()) || {};
+const pmCell = (e, c) => { const x = pmOf(e)[c]; return x ? `<span style="display:inline-block;line-height:1.3;font-size:12.5px;white-space:nowrap"><b>${esc(x.lbl)}</b><br><span class="mut">${esc(atTxt(x.at))}</span></span>` : '<span class="mut">—</span>'; };
 /* ---------- table ---------- */
 const COLS = {
+  pma:{h:'Acknowledgement mail', s:e=>(pmOf(e).a || {}).at || '', c:e=>pmCell(e, 'a')},
+  pmf:{h:'Payment follow-up', s:e=>(pmOf(e).f || {}).at || '', c:e=>pmCell(e, 'f')},
+  pmr:{h:'Reminder mail', s:e=>(pmOf(e).r || {}).at || '', c:e=>pmCell(e, 'r')},
   tk:{h:'<input type="checkbox" class="iselall" aria-label="Tick all invoices on this page" title="Tick all on this page">', s:e=>(F.invSel && F.invSel.has(e.id)) ? 0 : 1, c:e=>`<input type="checkbox" class="isel" data-id="${esc(e.id)}" ${F.invSel && F.invSel.has(e.id) ? 'checked' : ''} aria-label="Tick ${esc(e.ref || e.party)} for mail">`},
   sub:{h:'Area', s:e=>e.sub, c:e=>S.editRow === e.id && isTop() ? `<select class="ie" data-ie="sub" aria-label="Area">${allSubs().map(s => `<option ${e.sub === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>` : esc(e.sub)},
   date:{h:'Date', s:e=>e.date||'', c:e=>S.editRow === e.id && isTop() ? `<input class="ie" type="date" data-ie="date" value="${e.date || ''}" aria-label="Date">` : fmtD(e.date)},
@@ -4874,7 +4900,7 @@ function viewOutstanding(){
       ${S.hideAreas ? `<label class="sf"><span>Area list</span><select data-f="sub" aria-label="Area"><option value="All">All areas</option>${subs.map(s => `<option ${F.sub === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>` : ''}
       </div>
     ${anyFilter() ? `<div class="sfon" role="status">🔎 Search is ON — showing only matching invoices: <span>${[...SF.filter(([k]) => !DRS[k] && (F['c_' + k] || '').trim()).map(([k, h]) => h + ' = "' + esc(F['c_' + k].trim()) + '"'), ...DRK.filter(k => F[DRS[k][1]] || F[DRS[k][2]]).map(k => (k === 'exp' && F.fromWeek ? 'Expected this week' : DRS[k][0]) + ' = ' + drTxt(F[DRS[k][1]], F[DRS[k][2]]))].join(' · ')}</span><button class="btn sm" data-act="clearF">Clear search</button></div>` : ''}
-    ${table(rows, [...(tk ? ['tk'] : []), ...(F.sub === 'All' ? [...['sub','date','ref','enq','party','amount','due','od','status','exp','rem'], ...(isAdm() ? ['del'] : [])] : [...['sub','date','ref','party','amount','due','od','status', 'act', 'exp', 'rem'], ...(isAdm() ? ['del'] : [])])], {page:true})}`;
+    ${table(rows, [...(tk ? ['tk'] : []), ...(F.sub === 'All' ? [...['sub','date','ref','enq','party','amount','due','od','status', ...(tk ? ['pma','pmf','pmr'] : []),'exp','rem'], ...(isAdm() ? ['del'] : [])] : [...['sub','date','ref','party','amount','due','od','status', ...(tk ? ['pma','pmf','pmr'] : []), 'act', 'exp', 'rem'], ...(isAdm() ? ['del'] : [])])], {page:true})}`;
 }
 function viewParties(){
   const rows = active(scoped()); const m = {};
