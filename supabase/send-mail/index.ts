@@ -392,7 +392,9 @@ Deno.serve(async (req) => {
       const html = txt.split(/\n{2,}/).map((x) => `<p style="margin:0 0 12px">${esc(x).replace(/\n/g, '<br>')}</p>`).join('') + `<p style="margin:0">Best Regards,<br>Accounts Department<br>Expert Corporate Solutions</p>`;
       const files = (Array.isArray(body.files) ? body.files : []).filter((f: any) => f && f.filename && f.content).slice(0, 5).map((f: any) => ({ filename: String(f.filename).slice(0, 150), content: String(f.content), contentType: f.contentType ? String(f.contentType) : undefined }));
       const nt = await sendInThread({ t, id: threadId, party: t.party, to: emails(t.to), cc: emails(t.cc), html, n: t.count || 0, inv: [], ids: [], amount: 0, by: user.id, byName: me?.name ?? '', kind: 'answer', files });
-      await putDoc('mailthread', threadId, { ...nt, askAt: null, askDoneAt: new Date().toISOString(), askDoneBy: me?.name ?? '', lastDay: TODAY() });
+      // restart: the reply also restarts the automatic mails (Santhosh 16-12-2026); the next one goes from tomorrow (lastDay = today)
+      const rs = body.restart === true ? { repliedAt: null, replyFrom: null, replySubject: null, lastSeen: new Date().toISOString(), replyIgnoredAt: new Date().toISOString(), autoErr: null } : {};
+      await putDoc('mailthread', threadId, { ...nt, askAt: null, askDoneAt: new Date().toISOString(), askDoneBy: me?.name ?? '', lastDay: TODAY(), ...rs });
       return json({ ok: true, count: nt.count });
     }
     if (body.action === 'askSkip') {
