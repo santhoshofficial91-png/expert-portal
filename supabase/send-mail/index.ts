@@ -142,7 +142,7 @@ async function sendInThread(o: { snd?: string; as?: string; t: any; id: string; 
   });
   const log = [...(t?.log ?? []), { n: o.n, at: now.toISOString(), by: o.by, byName: o.byName, inv: o.inv, amount: o.amount, to: o.to, cc: o.cc, auto: !!o.auto, kind: o.kind, files: (o.files ?? []).map((f) => f.filename) }];
   const nt = { ...(t ?? {}), party: o.party, subject: baseSubject, count: (t?.count ?? 0) + 1, refs: [...refs, msgId].slice(-30), lastId: msgId, lastAt: now.toISOString(),
-    lastHtml: full.length > 300000 ? o.html : full, to: o.to, cc: o.cc, log, startedAt: t?.startedAt ?? now.toISOString(), from: o.as && t ? sndOf(t).user : S.user,
+    lastHtml: full.length > 300000 ? o.html : full, to: o.to, cc: o.cc, log, startedAt: t?.startedAt ?? now.toISOString(), from: o.as ? (t ? sndOf(t).user : SND[o.snd || 'finance'].user) : S.user, accUsed: !!(t?.accUsed) || S.key === 'accounts',
     contactId: t ? (t.contactId ?? '') : (o.contactId || ''), contactName: t ? (t.contactName ?? 'Main contact') : (o.contactName || 'Main contact'),
     ids: t?.ids ?? o.ids, invs: t?.invs ?? o.inv, type: t ? (t.type ?? 'out') : (o.type || o.kind || 'out'),
     remCount: (t ? (t.remCount ?? Math.max(0, (t.count ?? 1) - 1)) : 0) + (o.kind === 'rem' ? 1 : 0), ackCount: (t?.ackCount ?? 0) + (t && o.kind === 'ack' ? 1 : 0), lastDay: TODAY() };
@@ -206,9 +206,15 @@ async function notifyTeam(title: string, body: string) {
   if (ex && ex.length) return;
   if (ids.length) await admin.from('portal_notes').insert({ sender: null, sender_name: 'Payment mails', kind: 'event', title, body, audience: 'users', target: ids, link: 'out:mail' });
 }
+// 16-12-2026: a thread can send one mail from accounts@ (its first mail or a reply) and the rest from finance@ – such a thread
+// (accUsed) is read in the accounts@ mailbox too, so a reply sent only to accounts@ is still seen.
 async function checkReplies(list: { id: string; t: any }[]) {
   let n = 0;
-  for (const S of [SND.finance, SND.accounts]) { const L = list.filter((x) => sndOf(x.t).key === S.key); if (L.length && S.pass) n += await checkRepliesIn(S, L); }
+  for (const S of [SND.finance, SND.accounts]) {
+    let L = list.filter((x) => sndOf(x.t).key === S.key || (S.key === 'accounts' && x.t.accUsed));
+    if (S.key === 'accounts') L = await Promise.all(L.map(async (x) => ({ id: x.id, t: (await getDoc('mailthread', x.id)) || x.t })));
+    if (L.length && S.pass) n += await checkRepliesIn(S, L);
+  }
   return n;
 }
 async function checkRepliesIn(S: Snd, list: { id: string; t: any }[]) {
@@ -222,14 +228,15 @@ async function checkRepliesIn(S: Snd, list: { id: string; t: any }[]) {
     const lock = await cl.getMailboxLock(all);
     try {
       for (const { id, t } of list) {
-        let thr = t.gmThread;
+        const gk = sndOf(t).key === S.key ? 'gmThread' : 'gmThread_' + S.key;   // Gmail thread ids differ per mailbox
+        let thr = t[gk];
         if (!thr && (t.refs ?? []).length) {
           const uids = await cl.search({ header: { 'message-id': t.refs[0] } }, { uid: true });
           if (uids && uids.length) { for await (const m of cl.fetch(uids.slice(-1), { threadId: true }, { uid: true })) thr = m.threadId; }
         }
         let upd: any = { ...t, lastCheck: new Date().toISOString() };
         if (thr) {
-          upd.gmThread = thr;
+          upd[gk] = thr;
           const uids = await cl.search({ threadId: thr }, { uid: true });
           const since = new Date(Math.max(Date.parse(t.lastSeen || 0) || 0, Date.parse(t.startedAt || 0) || 0, Date.parse(t.repliedAt || 0) || 0));
           const msgs: any[] = [];
@@ -436,7 +443,9 @@ Deno.serve(async (req) => {
     if (files.reduce((a: number, f: any) => a + f.content.length * 0.75, 0) > 15 * 1024 * 1024) return json({ error: 'Attachments are too big. Keep them under 15 MB in total.' }, 400);
     const id = threadId || pkey(party) + '_' + Date.now().toString(36);
     const kind = ['inv', 'out', 'fu', 'rem', 'ack'].includes(body.kind) ? body.kind : 'out';
-    const nt = await sendInThread({ snd: S0.key, files, kind, type: t ? undefined : (body.type === 'inv' ? 'inv' : body.type === 'ack' ? 'ack' : 'out'), t, id, party, to, cc, html, n, inv: (body.inv ?? []).map(String), ids: (body.ids ?? []).map(String), amount: Number(body.amount ?? 0), by: user.id, byName: me?.name ?? '', contactId: String(body.contactId || ''), contactName: String(body.contactName || '') });
+    // a new thread from accounts@: only this first mail goes from accounts@ (finance@ in CC); the thread stays on finance@,
+    // so the automatic reminders go from finance@ (Santhosh 16-12-2026)
+    const nt = await sendInThread({ snd: t ? S0.key : 'finance', as: S0.key, files, kind, type: t ? undefined : (body.type === 'inv' ? 'inv' : body.type === 'ack' ? 'ack' : 'out'), t, id, party, to, cc, html, n, inv: (body.inv ?? []).map(String), ids: (body.ids ?? []).map(String), amount: Number(body.amount ?? 0), by: user.id, byName: me?.name ?? '', contactId: String(body.contactId || ''), contactName: String(body.contactName || '') });
     const key = pkey(party), c = await getDoc('contacts', key);
     const pid = nt.contactId, ppl: any[] = c?.people ?? [];
     if (pid && ppl.some((x: any) => x.id === pid)) await putDoc('contacts', key, { ...(c ?? {}), party, people: ppl.map((x: any) => x.id === pid ? { ...x, to: to.join(', '), cc: cc.join(', ') } : x) });
