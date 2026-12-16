@@ -166,7 +166,7 @@ const fresh = (txt: string) => {
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 4000);
 };
 async function classify(purpose: 'ack' | 'pay', text: string, subject: string, today: string) {
-  if (!GKEY) return { result: 'other', payDate: '', summary: 'Reply not read (GEMINI_API_KEY missing)', err: true };
+  if (!GKEY) return { result: 'other', payDate: '', paid: false, summary: 'Reply not read (GEMINI_API_KEY missing)', err: true };
   const ask = purpose === 'ack'
     ? 'We (Expert Corporate Solutions, accounts team) mailed our customer an invoice and asked them to confirm the invoice is received and accounted (booked) in their books.'
     : 'We (Expert Corporate Solutions, accounts team) mailed our customer about an invoice payment that is due or overdue and asked for the payment date.';
@@ -175,18 +175,19 @@ async function classify(purpose: 'ack' | 'pay', text: string, subject: string, t
     `- "pay_date": they commit to a payment date or period (e.g. "15th", "next week", "by month end", "this Friday"). Put that date as YYYY-MM-DD in payDate (for a period, its last day).\n` +
     `- "question": they ask US for something or something is missing from our side (event date, PO copy, revised invoice, delivery proof, GST details, a correction …).\n` +
     `- "other": anything else (forwarded to a colleague, "will check", "noted", out-of-office, thanks, unclear).\n` +
+    `paid: true only if they say the payment is already made / released.\n` +
     `summary: one short English line (max 15 words) of what they said.`;
-  const schema = { type: 'OBJECT', properties: { result: { type: 'STRING', enum: ['done', 'pay_date', 'question', 'other'] }, payDate: { type: 'STRING' }, summary: { type: 'STRING' } }, required: ['result', 'summary'] };
+  const schema = { type: 'OBJECT', properties: { result: { type: 'STRING', enum: ['done', 'pay_date', 'question', 'other'] }, payDate: { type: 'STRING' }, paid: { type: 'BOOLEAN' }, summary: { type: 'STRING' } }, required: ['result', 'summary'] };
   for (const m of GMODELS) {
     try {
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${GKEY}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema } }), signal: AbortSignal.timeout(25000) });
       if (!r.ok) continue;
       const j = await r.json(); const x = JSON.parse(j?.candidates?.[0]?.content?.parts?.[0]?.text || '{}');
-      if (x.result) return { result: String(x.result), payDate: /^\d{4}-\d\d-\d\d$/.test(x.payDate || '') ? x.payDate : '', summary: String(x.summary || '').slice(0, 160) };
+      if (x.result) return { result: String(x.result), payDate: /^\d{4}-\d\d-\d\d$/.test(x.payDate || '') ? x.payDate : '', paid: x.paid === true, summary: String(x.summary || '').slice(0, 160) };
     } catch (_) { /* next model */ }
   }
-  return { result: 'other', payDate: '', summary: 'Reply could not be read automatically – please check it', err: true };
+  return { result: 'other', payDate: '', paid: false, summary: 'Reply could not be read automatically – please check it', err: true };
 }
 async function notifyTeam(title: string, body: string) {
   const { data } = await admin.from('docs').select('id,data').eq('col', 'users');
@@ -250,6 +251,11 @@ async function checkReplies(list: { id: string; t: any }[]) {
               upd.askAt = mm.at.toISOString(); upd.askFrom = who; upd.askText = c.summary;
               upd.repliedAt = mm.at.toISOString(); upd.replyFrom = who; upd.replySubject = mm.subject; upd.replyText = c.summary;
               await notifyTeam(`Customer question: ${upd.party}`, `${who} asked: ${c.summary}. Automatic mails are stopped for this thread. Reply to them (Send Payment Mail → open the thread → Reply), then press "Restart automatic mails" if they should go on.`);
+            } else if (purpose === 'ack' && c.result === 'done' && !c.paid && !c.payDate) {
+              // a plain acknowledgement ("received and accounted"): the acknowledgement follow-ups stop, but the automatic mails go on,
+              // so the payment follow-up 7 days before the due date and the overdue reminders still go (Santhosh 16-12-2026)
+              upd.ackAt = mm.at.toISOString(); upd.ackFrom = who; upd.ackSubject = mm.subject; upd.ackText = c.summary; upd.askAt = null;
+              await notifyTeam(`Invoice acknowledged: ${upd.party}`, `${who}: ${c.summary}. Acknowledgement mails stopped; the payment follow-up (7 days before the due date) and reminders will go automatically.`);
             } else {
               // any other customer reply (paid, payment date, "under process", forwarded, unreadable …): the automatic mails stop
               // until someone checks the reply and restarts them by hand (Santhosh 14-12-2026, KIA: "bill processing under way" got a reminder)
