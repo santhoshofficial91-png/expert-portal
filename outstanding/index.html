@@ -5739,6 +5739,8 @@ function render(){
   // typing in the Delivery Request form: a background update (someone else saving) must not redraw the form under the cursor
   if (!forceRender && /^dlv_/.test(S.view) && document.activeElement && document.activeElement.matches && document.activeElement.matches('#main input:not([type=checkbox]):not([type=file]), #main textarea, #main select')) return;
   if (!forceRender && /^inv_/.test(SV()) && document.activeElement && document.activeElement.matches && document.activeElement.matches('#main .card input, #main .card select')) return;
+  // Send Payment Mail: no background redraw while typing in its boxes (it closed the customer list and mixed up the letters)
+  if (!forceRender && S.view === 'mail' && document.activeElement && document.activeElement.matches && document.activeElement.matches('#mparty,#mto,#mcc,#mansw,#mailbody,#main textarea')) return;
   if (!forceRender && S.view === 'contacts' && document.activeElement && document.activeElement.matches && document.activeElement.matches('.ctto,.ctcc,.ctpn,.ctpto,.ctpcc')) return;
   if (S.view !== 'chat'){ S.chatWith = null; S.chatTab = 'all'; S.chatImg = null; }
   if (!forceRender && S.view === 'chat' && document.getElementById('chatpane')){ updateChat(); return; }
@@ -7812,9 +7814,11 @@ document.addEventListener('change', ev => { const t = ev.target; if (!t.classLis
   if (t.classList.contains('qsel')){ const S = qsel(t.dataset.m); t.checked ? S.add(t.value) : S.delete(t.value); forceRender = true; render(); }
   else if (t.classList.contains('qall')){ const S = qsel(t.dataset.m); document.querySelectorAll('.qsel[data-m="' + t.dataset.m + '"]').forEach(x => t.checked ? S.add(x.value) : S.delete(x.value)); forceRender = true; render(); } });
 document.addEventListener('input', ev => { const t = ev.target; if (t.classList && t.classList.contains('qrn') && F.qr){ const st = qrSet(); let tot = 0; document.querySelectorAll('.qrn').forEach(e => tot += Math.max(0, Math.round(+e.value || 0))); const left = tot % st.cols ? st.cols - tot % st.cols : 0, el = document.getElementById('qrtot'); if (el) el.innerHTML = `<b>${tot} labels</b>${left ? ` · last row has ${left} blank` : ''}`; } });
-document.addEventListener('input', ev => { const t = ev.target; if (t.id === 'mto') F.mto = t.value; else if (t.id === 'mcc') F.mcc = t.value; });
+// the typed customer name is kept while typing, so a page refresh in the background (live updates) does not wipe or scramble it (Santhosh 16-12-2026: "hyundai" became "yndauh")
+document.addEventListener('input', ev => { const t = ev.target; if (t.id === 'mto') F.mto = t.value; else if (t.id === 'mcc') F.mcc = t.value; else if (t.id === 'mparty' && !F.mparty) F.mpq = t.value; });
 document.addEventListener('change', ev => { const t = ev.target;
-  if (t.id === 'mparty'){ const v = t.value.trim(); const hit = custParties().find(x => x.toLowerCase() === v.toLowerCase()); F.matt = []; F.mperson = null; F.mparty = hit || ''; F.mpq = hit ? '' : v; F.msel = null; F.mthread = ''; F.mto = F.mcc = undefined; if (v && !hit) toast('Customer not found. Pick a name from the list.'); setTimeout(() => { forceRender = true; render(); }, 0); return; }
+  if (t.id === 'mparty'){ if (!t.isConnected) return;   // the box was redrawn while typing: not a real pick
+    const v = t.value.trim(); const hit = custParties().find(x => x.toLowerCase() === v.toLowerCase()); F.matt = []; F.mperson = null; F.mparty = hit || ''; F.mpq = hit ? '' : v; F.msel = null; F.mthread = ''; F.mto = F.mcc = undefined; if (v && !hit) toast('Customer not found. Pick a name from the list.'); setTimeout(() => { forceRender = true; render(); }, 0); return; }
   if (t.id === 'mansf'){ const files = [...t.files]; Promise.all(files.map(f => new Promise(res => { const r = new FileReader(); r.onload = () => res({name:f.name, size:f.size, type:f.type || 'application/pdf', b64:String(r.result).split(',')[1] || ''}); r.onerror = () => res(null); r.readAsDataURL(f); }))).then(x => { F.mansFiles = [...(F.mansFiles || []), ...x.filter(Boolean)].slice(0, 5); forceRender = true; render(); }); t.value = ''; return; }
   if (t.id === 'matt'){ const files = [...t.files]; Promise.all(files.map(f => new Promise(res => { const r = new FileReader(); r.onload = () => res({name:f.name, size:f.size, type:f.type || 'application/pdf', b64:String(r.result).split(',')[1] || ''}); r.onerror = () => res(null); r.readAsDataURL(f); })))
       .then(list => { F.matt = [...(F.matt || []), ...list.filter(Boolean)]; forceRender = true; render(); }); return; }
