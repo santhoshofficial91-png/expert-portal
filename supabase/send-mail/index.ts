@@ -18,6 +18,13 @@ const esc = (s: string) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&a
 
 const MAIL_USER = Deno.env.get('GMAIL_USER') || 'finance@expertcorporatesolutions.com';
 const MAIL_PASS = (Deno.env.get('GMAIL_APP_PASSWORD') || '').replace(/\s+/g, '');
+// From ID per thread (Santhosh 16-12-2026): finance@ by default; accounts@ can be picked for a new thread, and then finance@ is in CC.
+// Every later mail of that thread (automatic, reply) goes from the same ID, and its replies are read from that mailbox.
+const ACC_USER = 'accounts@expertcorporatesolutions.com';
+const ACC_PASS = (Deno.env.get('ACCOUNTS_APP_PASSWORD') || '').replace(/\s+/g, '');
+type Snd = { key: 'finance' | 'accounts'; user: string; pass: string };
+const SND: Record<string, Snd> = { finance: { key: 'finance', user: MAIL_USER, pass: MAIL_PASS }, accounts: { key: 'accounts', user: ACC_USER, pass: ACC_PASS } };
+const sndOf = (t: any, pick?: string): Snd => t ? (String(t.from || '').toLowerCase() === ACC_USER ? SND.accounts : SND.finance) : (pick === 'accounts' ? SND.accounts : SND.finance);
 // every mail from the team: accounts@ and bala@ are always in CC (left out only when they are the sender or already in To)
 const MUST_CC = ['accounts@expertcorporatesolutions.com', 'bala@expertcorporatesolutions.com'];
 const withMust = (to: string[], cc: string[], from: string) => { const skip = new Set([...to, from].map((x) => x.toLowerCase())); return [...new Map([...cc, ...MUST_CC].filter((x) => !skip.has(x.toLowerCase())).map((x) => [x.toLowerCase(), x])).values()]; };
@@ -114,26 +121,27 @@ async function threadRows(t: any) {
 }
 const when = (d: Date) => d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
 
-async function sendInThread(o: { t: any; id: string; party: string; to: string[]; cc: string[]; html: string; n: number; inv: string[]; ids: string[]; amount: number; by: string; byName: string; auto?: boolean; kind?: string; type?: string; contactId?: string; contactName?: string; files?: { filename: string; content: string; contentType?: string }[] }) {
-  const t = o.t, now = new Date();
-  o.cc = withMust(o.to, o.cc, MAIL_USER);
+async function sendInThread(o: { snd?: string; t: any; id: string; party: string; to: string[]; cc: string[]; html: string; n: number; inv: string[]; ids: string[]; amount: number; by: string; byName: string; auto?: boolean; kind?: string; type?: string; contactId?: string; contactName?: string; files?: { filename: string; content: string; contentType?: string }[] }) {
+  const t = o.t, now = new Date(), S = sndOf(t, o.snd);
+  if (!S.pass) throw new Error('Mail is not set up for ' + S.user + ' (Supabase secret ' + (S.key === 'accounts' ? 'ACCOUNTS_APP_PASSWORD' : 'GMAIL_APP_PASSWORD') + ').');
+  o.cc = withMust(o.to, S.key === 'accounts' ? [...o.cc, MAIL_USER] : o.cc, S.user);
   const firstSubject = (o.type === 'inv' ? 'Invoice - ' : o.type === 'ack' ? 'Invoice Acknowledgement - ' : 'Payment Reminder - ') + o.party + (o.inv.length ? ' - ' + o.inv[0] + (o.inv.length > 1 ? ' & ' + (o.inv.length - 1) + ' more' : '') : '');
   const baseSubject = t ? String(t.subject).replace(/^Re: /, '') : firstSubject;
   const msgId = `<${crypto.randomUUID()}@expertone.org>`;
   // earlier mail quoted the way Gmail's own Reply All does it (gmail_quote), so Gmail folds it behind the "…" button
-  const quoted = t?.lastHtml ? `<br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On ${esc(when(new Date(t.lastAt)))}, Accounts Department &lt;${esc(MAIL_USER)}&gt; wrote:<br></div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">${t.lastHtml}</blockquote></div>` : '';
+  const quoted = t?.lastHtml ? `<br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On ${esc(when(new Date(t.lastAt)))}, Accounts Department &lt;${esc(S.user)}&gt; wrote:<br></div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">${t.lastHtml}</blockquote></div>` : '';
   const full = `<div dir="ltr"><div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">${o.html}</div></div>${quoted}`;
   const refs: string[] = t?.refs ?? [];
-  const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: MAIL_USER, pass: MAIL_PASS } });
+  const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: S.user, pass: S.pass } });
   await tr.sendMail({
-    from: { name: 'Accounts Department - Expert Corporate Solutions', address: MAIL_USER },
+    from: { name: 'Accounts Department - Expert Corporate Solutions', address: S.user },
     to: o.to, cc: o.cc.length ? o.cc : undefined, subject: t ? 'Re: ' + baseSubject : baseSubject, html: full, messageId: msgId,
     inReplyTo: t?.lastId || undefined, references: refs.length ? refs.join(' ') : undefined,
     attachments: (o.files ?? []).map((f) => ({ filename: f.filename, content: f.content, encoding: 'base64', contentType: f.contentType || undefined })),
   });
   const log = [...(t?.log ?? []), { n: o.n, at: now.toISOString(), by: o.by, byName: o.byName, inv: o.inv, amount: o.amount, to: o.to, cc: o.cc, auto: !!o.auto, kind: o.kind, files: (o.files ?? []).map((f) => f.filename) }];
   const nt = { ...(t ?? {}), party: o.party, subject: baseSubject, count: (t?.count ?? 0) + 1, refs: [...refs, msgId].slice(-30), lastId: msgId, lastAt: now.toISOString(),
-    lastHtml: full.length > 300000 ? o.html : full, to: o.to, cc: o.cc, log, startedAt: t?.startedAt ?? now.toISOString(), from: MAIL_USER,
+    lastHtml: full.length > 300000 ? o.html : full, to: o.to, cc: o.cc, log, startedAt: t?.startedAt ?? now.toISOString(), from: S.user,
     contactId: t ? (t.contactId ?? '') : (o.contactId || ''), contactName: t ? (t.contactName ?? 'Main contact') : (o.contactName || 'Main contact'),
     ids: t?.ids ?? o.ids, invs: t?.invs ?? o.inv, type: t ? (t.type ?? 'out') : (o.type || o.kind || 'out'),
     remCount: (t ? (t.remCount ?? Math.max(0, (t.count ?? 1) - 1)) : 0) + (o.kind === 'rem' ? 1 : 0), ackCount: (t?.ackCount ?? 0) + (t && o.kind === 'ack' ? 1 : 0), lastDay: TODAY() };
@@ -198,8 +206,13 @@ async function notifyTeam(title: string, body: string) {
   if (ids.length) await admin.from('portal_notes').insert({ sender: null, sender_name: 'Payment mails', kind: 'event', title, body, audience: 'users', target: ids, link: 'out:mail' });
 }
 async function checkReplies(list: { id: string; t: any }[]) {
-  if (!list.length || !MAIL_PASS) return 0;
-  const cl = new ImapFlow({ host: 'imap.gmail.com', port: 993, secure: true, auth: { user: MAIL_USER, pass: MAIL_PASS }, logger: false });
+  let n = 0;
+  for (const S of [SND.finance, SND.accounts]) { const L = list.filter((x) => sndOf(x.t).key === S.key); if (L.length && S.pass) n += await checkRepliesIn(S, L); }
+  return n;
+}
+async function checkRepliesIn(S: Snd, list: { id: string; t: any }[]) {
+  const MAIL_USER = S.user;
+  const cl = new ImapFlow({ host: 'imap.gmail.com', port: 993, secure: true, auth: { user: S.user, pass: S.pass }, logger: false });
   await cl.connect();
   let found = 0;
   try {
@@ -361,7 +374,7 @@ Deno.serve(async (req) => {
     if (role !== 'Admin' && !(role === 'Sub Admin' && me?.canAlert === true)) return json({ error: 'Only the Admin and Sub Admins with alert access can send payment mails' }, 403);
     const body = await req.json();
 
-    if (body.action === 'status') return json({ ready: !!MAIL_PASS, from: MAIL_USER });
+    if (body.action === 'status') return json({ ready: !!MAIL_PASS, from: MAIL_USER, accounts: !!ACC_PASS, accountsFrom: ACC_USER });
 
     if (body.action === 'check') {
       const { data } = await admin.from('docs').select('id,data').eq('col', 'mailthread');
@@ -386,7 +399,7 @@ Deno.serve(async (req) => {
     // Admin / Sub Admin answers the customer's question from the app, in the same Gmail thread; the automatic mails start again
     if (body.action === 'answer') {
       if (!t) return json({ error: 'Thread not found' }, 404);
-      if (!MAIL_PASS) return json({ error: 'Mail is not set up' }, 400);
+      if (!sndOf(t).pass) return json({ error: 'Mail is not set up for ' + sndOf(t).user }, 400);
       const txt = String(body.text ?? '').trim(); if (!txt) return json({ error: 'Write the reply first' }, 400);
       if (Number(body.n ?? -1) !== Number(t.count || 0)) return json({ error: 'This mail thread changed (someone else just sent a mail). Refresh and try again.' }, 409);
       const html = txt.split(/\n{2,}/).map((x) => `<p style="margin:0 0 12px">${esc(x).replace(/\n/g, '<br>')}</p>`).join('') + `<p style="margin:0">Best Regards,<br>Accounts Department<br>Expert Corporate Solutions</p>`;
@@ -409,7 +422,8 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
 
-    if (!MAIL_PASS) return json({ error: 'Mail is not set up yet. Add the Gmail app password for ' + MAIL_USER + ' in Supabase (secret GMAIL_APP_PASSWORD).' }, 400);
+    const S0 = sndOf(t, body.from);
+    if (!S0.pass) return json({ error: 'Mail is not set up yet for ' + S0.user + '. Add its Gmail app password in Supabase (secret ' + (S0.key === 'accounts' ? 'ACCOUNTS_APP_PASSWORD' : 'GMAIL_APP_PASSWORD') + ').' }, 400);
     const to = emails(body.to), cc = emails(body.cc);
     if (!to.length) return json({ error: 'Add at least one valid To email ID' }, 400);
     const n = Number(body.n ?? 0), expected = t ? Number(t.count || 0) : 0;
@@ -420,7 +434,7 @@ Deno.serve(async (req) => {
     if (files.reduce((a: number, f: any) => a + f.content.length * 0.75, 0) > 15 * 1024 * 1024) return json({ error: 'Attachments are too big. Keep them under 15 MB in total.' }, 400);
     const id = threadId || pkey(party) + '_' + Date.now().toString(36);
     const kind = ['inv', 'out', 'fu', 'rem', 'ack'].includes(body.kind) ? body.kind : 'out';
-    const nt = await sendInThread({ files, kind, type: t ? undefined : (body.type === 'inv' ? 'inv' : body.type === 'ack' ? 'ack' : 'out'), t, id, party, to, cc, html, n, inv: (body.inv ?? []).map(String), ids: (body.ids ?? []).map(String), amount: Number(body.amount ?? 0), by: user.id, byName: me?.name ?? '', contactId: String(body.contactId || ''), contactName: String(body.contactName || '') });
+    const nt = await sendInThread({ snd: S0.key, files, kind, type: t ? undefined : (body.type === 'inv' ? 'inv' : body.type === 'ack' ? 'ack' : 'out'), t, id, party, to, cc, html, n, inv: (body.inv ?? []).map(String), ids: (body.ids ?? []).map(String), amount: Number(body.amount ?? 0), by: user.id, byName: me?.name ?? '', contactId: String(body.contactId || ''), contactName: String(body.contactName || '') });
     const key = pkey(party), c = await getDoc('contacts', key);
     const pid = nt.contactId, ppl: any[] = c?.people ?? [];
     if (pid && ppl.some((x: any) => x.id === pid)) await putDoc('contacts', key, { ...(c ?? {}), party, people: ppl.map((x: any) => x.id === pid ? { ...x, to: to.join(', '), cc: cc.join(', ') } : x) });

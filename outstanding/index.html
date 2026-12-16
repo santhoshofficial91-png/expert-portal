@@ -886,10 +886,12 @@ async function mailCall(body){
   if (error && error.context && error.context.json){ try { msg = (await error.context.json()).error || msg; } catch(e){} }
   return msg ? {error:msg} : data;
 }
-let MAILREADY = null, MAILFROM = 'finance@expertcorporatesolutions.com';
+let MAILREADY = null, MAILFROM = 'finance@expertcorporatesolutions.com', MAILACC = 'accounts@expertcorporatesolutions.com', MAILACCOK = true;
+// From ID (Santhosh 16-12-2026): finance@ by default; accounts@ can be picked for a new thread (finance@ then goes in CC). A thread keeps its From ID.
+const thFrom = th => th && String(th.from || '').toLowerCase() === MAILACC ? MAILACC : MAILFROM;
 function viewMail(){
   mailAutoCheck();
-  if (MAILREADY === null && SB){ MAILREADY = 'checking'; mailCall({action:'status'}).then(r => { MAILREADY = r && r.ready ? 'yes' : 'no'; if (r && r.from) MAILFROM = r.from; forceRender = true; render(); }); }
+  if (MAILREADY === null && SB){ MAILREADY = 'checking'; mailCall({action:'status'}).then(r => { MAILREADY = r && r.ready ? 'yes' : 'no'; if (r && r.from) MAILFROM = r.from; if (r && r.accountsFrom){ MAILACC = r.accountsFrom; MAILACCOK = !!r.accounts; } forceRender = true; render(); }); }
   const parties = custParties(), P = F.mparty && parties.includes(F.mparty) ? F.mparty : '';
   const pick = `<label class="sf" style="min-width:320px"><span>Customer</span><input list="mplist" id="mparty" value="${esc(P || F.mpq || '')}" placeholder="Type the customer name" autocomplete="off"></label><datalist id="mplist">${parties.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
   const warn = MAILREADY === 'no' ? `<div class="note bad" style="margin-bottom:10px">Mail is not connected yet. The Gmail app password for ${esc(MAILFROM)} must be added once (see the setup steps from Claude).</div>` : '';
@@ -906,7 +908,7 @@ function viewMail(){
   const others = th ? [] : partyThreads(P);
   const hist = th ? `<div class="note info" style="margin:0 0 10px">Mails sent in this thread: <b>${th.count}</b> · last on <b>${fmtD(th.lastAt.slice(0, 10))} ${new Date(th.lastAt).toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit', hour12:true})}</b> by ${esc((th.log || []).slice(-1)[0]?.byName || '')}. Only the invoices of this thread are shown${paidN ? ` (${paidN} already Paid)` : ''}. The next mail goes in the same thread. <button class="btn sm" data-act="mailReset" style="margin-left:6px">Customer replied – close this thread</button></div>`
     : `<div class="note info" style="margin:0 0 10px">New mail: tick the invoices, choose Invoice mail or Outstanding mail, and send. It starts a new mail thread.${others.length ? `<br>This customer already has ${others.length} open thread${others.length > 1 ? 's' : ''}: ${others.map(t => `<button class="btn sm" data-act="mailOpen" data-k="${esc(t.party)}" data-t="${esc(t.id)}" style="margin:4px 4px 0 0">${esc((t.invs || []).slice(0, 2).join(', '))}${(t.invs || []).length > 2 ? ' +' + ((t.invs || []).length - 2) : ''} · ${t.count} sent</button>`).join('')}` : ''}</div>`;
-  return `<div class="head"><div><h1>Send Payment Mail</h1><p class="sub">From ${esc(MAILFROM)} · ${th ? 'Subject: ' + esc('Re: ' + th.subject) : 'New mail thread'}</p></div><div class="bar" style="margin:0"><button class="btn" data-act="mailBack">← All customers</button></div></div>${warn}
+  return `<div class="head"><div><h1>Send Payment Mail</h1><p class="sub">From ${esc(th ? thFrom(th) : (F.mfrom === 'accounts' ? MAILACC : MAILFROM))} · ${th ? 'Subject: ' + esc('Re: ' + th.subject) : 'New mail thread'}</p></div><div class="bar" style="margin:0"><button class="btn" data-act="mailBack">← All customers</button></div></div>${warn}
   <div class="bar sfb">${pick}</div>${th ? replyNote(th) : ''}${hist}
   <div class="card"><h2 style="margin:0 0 8px">1. Tick the invoices</h2><div class="tw"><table><thead><tr><th><input type="checkbox" id="mall" ${allOn ? 'checked' : ''} ${rows.length ? '' : 'disabled'} aria-label="Tick all invoices" title="Tick / untick all"></th><th>Date</th><th>Inv Num</th><th>Area</th><th class="r">Pending Amt</th><th>Due Date</th><th class="r">Overdue</th><th>Expected</th></tr></thead><tbody>${list || '<tr><td colspan="8" class="empty">No open invoices.</td></tr>'}</tbody></table></div></div>
   <div class="card" style="margin-top:12px"><h2 style="margin:0 0 8px">2. Mail IDs</h2>${personPick(P, th)}<div class="frow"><label class="f">To (customer mail IDs, separate with comma)<input id="mto" value="${esc(F.mto ?? curContact(P, th).to ?? '')}" placeholder="accounts@customer.com"></label></div><div class="frow"><label class="f">CC<input id="mcc" value="${esc(F.mcc ?? mergeCc(defCc(), curContact(P, th).cc || ''))}" placeholder="optional"></label></div><p class="mut" style="margin:4px 0 0">CC already has the default CC IDs (set on the Send Payment Mail page). Add or remove IDs here if needed. Saved to Customer Contacts (for the chosen person) after sending.</p></div>
@@ -915,7 +917,7 @@ function viewMail(){
 
 const tm12 = x => { const [h, m] = x.split(':').map(Number); return ((h % 12) || 12) + ':' + String(m).padStart(2, '0') + (h < 12 ? ' am' : ' pm'); };
 const atTxt = iso => iso ? fmtD(new Date(new Date(iso).getTime() + 330 * 60000).toISOString().slice(0, 10)) + ' ' + new Date(iso).toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit', hour12:true, timeZone:'Asia/Kolkata'}) : '';
-const gmailLink = th => th.gmThread ? 'https://mail.google.com/mail/u/?authuser=' + encodeURIComponent(MAILFROM) + '#all/' + BigInt(th.gmThread).toString(16) : 'https://mail.google.com/mail/u/?authuser=' + encodeURIComponent(MAILFROM);
+const gmailLink = th => th.gmThread ? 'https://mail.google.com/mail/u/?authuser=' + encodeURIComponent(thFrom(th)) + '#all/' + BigInt(th.gmThread).toString(16) : 'https://mail.google.com/mail/u/?authuser=' + encodeURIComponent(thFrom(th));
 let MAILCHK = 0;
 function mailAutoCheck(force){ if (!SB || (!force && Date.now() - MAILCHK < 5 * 60000)) return Promise.resolve(); MAILCHK = Date.now(); return mailCall({action:'check'}); }
 const atIST = iso => new Date(new Date(iso || Date.now()).getTime() + 330 * 60000).toISOString().slice(0, 10);
@@ -931,7 +933,7 @@ function lastReplyHTML(th){
 function askHTML(th){
   if (!th.askAt && !th.repliedAt) return '';
   return (th.askAt ? `<div class="note" style="margin:0 0 10px;background:#fff4e5;border:1px solid #e09a3a;color:#7a3e00"><b>❓ Customer asked us:</b> “${esc(th.askText || '')}” <span class="mut">(${esc(th.askFrom || '')}, ${atTxt(th.askAt)})</span><br>Automatic mails are <b>paused</b> for this thread until we reply. <a class="btn sm" target="_blank" rel="noopener" href="${gmailLink(th)}">Read it in Gmail</a></div>` : '') + `
-    <div class="card" style="margin:0 0 12px"><h2 style="margin:0 0 6px">Reply to the customer</h2><p class="mut" style="margin:0 0 8px">Goes in the same mail thread to the same To / CC, from finance@, with the earlier mails quoted below it.</p>
+    <div class="card" style="margin:0 0 12px"><h2 style="margin:0 0 6px">Reply to the customer</h2><p class="mut" style="margin:0 0 8px">Goes in the same mail thread to the same To / CC, from ${esc(thFrom(th))}, with the earlier mails quoted below it.</p>
     <textarea id="mansw" rows="5" style="width:100%" placeholder="Dear Sir/Madam,&#10;&#10;${th.askAt ? 'Please find the event date …' : 'As per your mail, the payment was to be released by … Kindly release it at the earliest.'}">${esc(F.mansw || '')}</textarea>
     <label style="display:flex;gap:8px;align-items:center;margin:8px 0 0"><input type="checkbox" id="mansr" ${F.mansr === false ? '' : 'checked'} style="width:18px;height:18px"> Restart automatic mails after this reply</label>
     <div style="margin:8px 0 0"><label class="btn" for="mansf" style="cursor:pointer">📎 Attach file</label><input id="mansf" type="file" multiple accept=".pdf,image/*,.xlsx,.xls,.doc,.docx" style="position:absolute;opacity:0;width:1px;height:1px"> <span class="mut">${(F.mansFiles || []).map(f => esc(f.name)).join(', ') || 'optional'}</span></div>
@@ -958,7 +960,9 @@ function mailStep3(P, th, rows, picked){
   const prev = !use.length ? '<p class="mut">No open invoices for this customer.</p>'
     : (picked.length ? '' : `<div class="note" style="margin:0 0 8px;background:#fff7e0;border:1px solid #e0a800;color:#6b4e00">No invoice ticked yet. This preview shows all the invoices above — tick the ones you want to send.</div>`) +
       `<div class="mprev" style="${picked.length ? '' : 'opacity:.75'}">${mailBody(P, use, pl.kind, pl.remN, TODAY)}</div>`;
-  return pickType + prev + (th ? '' : attachHTML()) + `<div class="err" id="merr"></div><div class="acts" style="justify-content:flex-start"><button class="btn pri" data-act="mailSend" ${picked.length && MAILREADY !== 'no' ? '' : 'disabled'}>${pl.label}</button></div>`;
+  const fromPick = th ? `<p class="mut" style="margin:0 0 8px">From: <b>${esc(thFrom(th))}</b> (same ID for every mail of this thread)</p>`
+    : `<div class="frow" style="margin:0 0 10px"><label class="f" style="max-width:420px">From<select id="mfrom"><option value="finance" ${F.mfrom === 'accounts' ? '' : 'selected'}>${esc(MAILFROM)} (default)</option><option value="accounts" ${F.mfrom === 'accounts' ? 'selected' : ''} ${MAILACCOK ? '' : 'disabled'}>${esc(MAILACC)}${MAILACCOK ? '' : ' – not set up'}</option></select></label></div>${F.mfrom === 'accounts' ? `<p class="mut" style="margin:-4px 0 10px">${esc(MAILFROM)} is added to CC. Every later mail of this thread (automatic too) goes from ${esc(MAILACC)}.</p>` : ''}`;
+  return fromPick + pickType + prev + (th ? '' : attachHTML()) + `<div class="err" id="merr"></div><div class="acts" style="justify-content:flex-start"><button class="btn pri" data-act="mailSend" ${picked.length && MAILREADY !== 'no' ? '' : 'disabled'}>${pl.label}</button></div>`;
 }
 function autoCard(th, rows){
   const A = D.meta.get('mailauto') || {}, on = A.on !== false, time = A.time || '10:00', c = contactOf(th.party), paused = !!c.autoPaused;
@@ -5612,10 +5616,10 @@ const DLVACT = {
     if (!await dlvAsk('Delivery completed?', `${d.no} (${d.party}) is delivered and everything is done. Move it to Delivered?`, 'Yes', 'No', true)) return;
     await Store.set('dlv', d.id, {...d, closed:true, closedAt:nowISO(), closedBy:S.me, log:[...(d.log || []), {at:nowISO(), by:S.me, what:'Completed – moved to Delivered'}]});
     if (d.by && d.by !== S.me) Store.set('chats', uid('c'), {from:S.me, to:d.by, text:`✅ ${d.no} (${d.party}) is delivered and completed.`, at:nowISO()}).catch(() => {});
-document.addEventListener('change', ev => { if (ev.target.id === 'mansr') F.mansr = ev.target.checked; });
     toastOk(`${d.no} moved to Delivered.`); if (F.dlvI === d.id){ F.dlvI = null; F.dlvX = null; } forceRender = true; render(); },
 };
 document.addEventListener('input', ev => { if (ev.target.id === 'mansw') F.mansw = ev.target.value; });
+document.addEventListener('change', ev => { if (ev.target.id === 'mansr') F.mansr = ev.target.checked; if (ev.target.id === 'mfrom'){ F.mfrom = ev.target.value; forceRender = true; render(); } });
 document.addEventListener('input', ev => { const t = ev.target;
   if (t.dataset && t.dataset.dl != null && F.dlv){ if (t.type === 'checkbox') return; F.dlv[t.dataset.dl] = t.value; return; }
   if (t.dataset && t.dataset.dll != null && F.dlv){ const l = F.dlv.lines[+t.dataset.dll]; if (l) l[t.dataset.k] = t.value; const sm = document.getElementById('dlv_sum'); if (sm) sm.innerHTML = dlvSumHTML(F.dlv); return; }
@@ -6403,7 +6407,7 @@ const ACT = {
     const r = await mailCall({action:'askSkip', party:th.party, threadId:id}); if (r.error){ toast(r.error); return; } await logAct('Payment mail automatic', th.party + ' · question marked as no reply needed'); forceRender = true; render(); },
   mailResume:async () => { const id = F.mthread, th = threadOf(id); if (!th || !confirm('Continue automatic mails in this thread even though the customer replied?')) return;
     const r = await mailCall({action:'resume', party:th.party, threadId:id}); if (r.error){ toast(r.error); return; } await logAct('Payment mail automatic', th.party + ' · restarted after customer reply'); toastOk('Automatic mails restarted'); forceRender = true; render(); },
-  mailBack:() => { F.matt = []; F.mperson = null; F.mparty = ''; F.mpq = ''; F.msel = null; F.mthread = ''; F.mto = F.mcc = undefined; forceRender = true; render(); },
+  mailBack:() => { F.matt = []; F.mfrom = ''; F.mperson = null; F.mparty = ''; F.mpq = ''; F.msel = null; F.mthread = ''; F.mto = F.mcc = undefined; forceRender = true; render(); },
   mailOpen:t => { F.matt = []; F.mperson = null; F.mparty = t.dataset.k; F.mthread = t.dataset.t || ''; F.msel = null; F.mto = F.mcc = undefined; forceRender = true; render(); },
   mailReset:async () => { const P = F.mparty, id = F.mthread; if (!P || !id || !confirm('Did the customer reply? This mail thread will be closed. A later mail for these invoices starts a fresh thread.')) return;
     const r = await mailCall({action:'reset', party:P, threadId:id}); if (r.error){ toast(r.error); return; } await logAct('Payment mail thread closed', P + ' · ' + (threadOf(id)?.invs || []).join(', ')); D.mailthread.delete(id); F.mthread = ''; F.msel = null; forceRender = true; render(); },
@@ -6419,11 +6423,11 @@ const ACT = {
     const th = threadOf(tid), n = th ? th.count : 0, pl = mailPlan(th, rows);
     if (th && th.repliedAt && !confirm('The customer has already replied in this thread (' + atTxt(th.repliedAt) + '). Send this mail anyway?')) return;
     t.disabled = true; t.textContent = 'Sending…'; err.textContent = '';
-    const r = await mailCall({action:'send', party:P, threadId:tid || undefined, to, cc, n, kind:pl.kind, type:th ? undefined : pl.kind, html:mailBody(P, rows, pl.kind, pl.remN, TODAY), inv:rows.map(e => e.ref), ids:rows.map(e => e.id), contactId:th ? (th.contactId || '') : (F.mperson || ''), contactName:curContact(P, th).name, amount:sum(rows), files:att.map(f => ({filename:f.name, content:f.b64, contentType:f.type}))});
+    const r = await mailCall({action:'send', from:tid ? undefined : (F.mfrom === 'accounts' ? 'accounts' : 'finance'), party:P, threadId:tid || undefined, to, cc, n, kind:pl.kind, type:th ? undefined : pl.kind, html:mailBody(P, rows, pl.kind, pl.remN, TODAY), inv:rows.map(e => e.ref), ids:rows.map(e => e.id), contactId:th ? (th.contactId || '') : (F.mperson || ''), contactName:curContact(P, th).name, amount:sum(rows), files:att.map(f => ({filename:f.name, content:f.b64, contentType:f.type}))});
     if (r.error){ err.textContent = r.error; t.disabled = false; t.textContent = pl.label; return; }
     await logAct('Payment mail', `${P} · ${pl.kind === 'rem' ? 'Reminder ' + pl.remN : pl.kind === 'fu' ? 'Follow-up' : pl.kind === 'inv' ? 'Invoice mail' : pl.kind === 'ack' ? 'Invoice acknowledgement' + (pl.remN ? ' ' + ackLabel(pl.remN) : '') : 'Outstanding mail'} · ${rows.length} invoice(s) ${money(sum(rows))} · to ${to}${att.length ? ' · ' + att.length + ' attachment(s)' : ''}`);
     toastOk((pl.kind === 'rem' ? 'Reminder ' + pl.remN : 'Mail') + ' sent to ' + P);
-    if (r.threadId) F.mthread = r.threadId; F.msel = null; F.matt = []; F.mperson = null; F.mto = F.mcc = undefined; forceRender = true; render();
+    if (r.threadId) F.mthread = r.threadId; F.mfrom = ''; F.msel = null; F.matt = []; F.mperson = null; F.mto = F.mcc = undefined; forceRender = true; render();
   },
   ctPeople:t => { F.ctOpen = F.ctOpen === t.dataset.k ? '' : t.dataset.k; forceRender = true; render(); },
   ctPAdd:async t => { const P = t.dataset.k, c = contactOf(P); await Store.set('contacts', pkey(P), {...c, party:P, people:[...(c.people || []), {id:uid('p'), name:'', to:'', cc:''}]}); F.ctOpen = pkey(P); forceRender = true; render(); },
