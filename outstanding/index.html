@@ -933,8 +933,10 @@ function lastReplyHTML(th){
 function askHTML(th){
   if (!th.askAt && !th.repliedAt) return '';
   return (th.askAt ? `<div class="note" style="margin:0 0 10px;background:#fff4e5;border:1px solid #e09a3a;color:#7a3e00"><b>❓ Customer asked us:</b> “${esc(th.askText || '')}” <span class="mut">(${esc(th.askFrom || '')}, ${atTxt(th.askAt)})</span><br>Automatic mails are <b>paused</b> for this thread until we reply. <a class="btn sm" target="_blank" rel="noopener" href="${gmailLink(th)}">Read it in Gmail</a></div>` : '') + `
-    <div class="card" style="margin:0 0 12px"><h2 style="margin:0 0 6px">Reply to the customer</h2><p class="mut" style="margin:0 0 8px">Goes in the same mail thread to the same To / CC, from ${esc(thFrom(th))}, with the earlier mails quoted below it.</p>
+    <div class="card" style="margin:0 0 12px"><h2 style="margin:0 0 6px">Reply to the customer</h2><p class="mut" style="margin:0 0 8px">Goes in the same mail thread to the same To / CC, with the earlier mails quoted below it.</p>
     <textarea id="mansw" rows="5" style="width:100%" placeholder="Dear Sir/Madam,&#10;&#10;${th.askAt ? 'Please find the event date …' : 'As per your mail, the payment was to be released by … Kindly release it at the earliest.'}">${esc(F.mansw || '')}</textarea>
+    <div class="frow" style="margin:8px 0 0"><label class="f" style="max-width:420px">Send this reply from<select id="mansfrom"><option value="finance" ${(F.mansfrom || (thFrom(th) === MAILACC ? 'accounts' : 'finance')) === 'finance' ? 'selected' : ''}>${esc(MAILFROM)}</option><option value="accounts" ${(F.mansfrom || (thFrom(th) === MAILACC ? 'accounts' : 'finance')) === 'accounts' ? 'selected' : ''} ${MAILACCOK ? '' : 'disabled'}>${esc(MAILACC)}${MAILACCOK ? '' : ' – not set up'}</option></select></label></div>
+    <p class="mut" style="margin:4px 0 0">Only this reply. The other ID is added to CC, so the customer's answer still reaches both. Automatic mails stay from ${esc(thFrom(th))}.</p>
     <label style="display:flex;gap:8px;align-items:center;margin:8px 0 0"><input type="checkbox" id="mansr" ${F.mansr === false ? '' : 'checked'} style="width:18px;height:18px"> Restart automatic mails after this reply</label>
     <div style="margin:8px 0 0"><label class="btn" for="mansf" style="cursor:pointer">📎 Attach file</label><input id="mansf" type="file" multiple accept=".pdf,image/*,.xlsx,.xls,.doc,.docx" style="position:absolute;opacity:0;width:1px;height:1px"> <span class="mut">${(F.mansFiles || []).map(f => esc(f.name)).join(', ') || 'optional'}</span></div>
     <div class="err" id="manserr"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn pri" data-act="mailAnswer">Send reply</button>${th.askAt ? '<button class="btn" data-act="mailAskSkip">No reply needed – continue mails</button>' : ''}</div></div>`;
@@ -5623,7 +5625,7 @@ const DLVACT = {
     toastOk(`${d.no} moved to Delivered.`); if (F.dlvI === d.id){ F.dlvI = null; F.dlvX = null; } forceRender = true; render(); },
 };
 document.addEventListener('input', ev => { if (ev.target.id === 'mansw') F.mansw = ev.target.value; });
-document.addEventListener('change', ev => { if (ev.target.id === 'mansr') F.mansr = ev.target.checked; if (ev.target.id === 'mfrom'){ F.mfrom = ev.target.value; forceRender = true; render(); } });
+document.addEventListener('change', ev => { if (ev.target.id === 'mansr') F.mansr = ev.target.checked; if (ev.target.id === 'mansfrom') F.mansfrom = ev.target.value; if (ev.target.id === 'mfrom'){ F.mfrom = ev.target.value; forceRender = true; render(); } });
 document.addEventListener('input', ev => { const t = ev.target;
   if (t.dataset && t.dataset.dl != null && F.dlv){ if (t.type === 'checkbox') return; F.dlv[t.dataset.dl] = t.value; return; }
   if (t.dataset && t.dataset.dll != null && F.dlv){ const l = F.dlv.lines[+t.dataset.dll]; if (l) l[t.dataset.k] = t.value; const sm = document.getElementById('dlv_sum'); if (sm) sm.innerHTML = dlvSumHTML(F.dlv); return; }
@@ -6404,14 +6406,15 @@ const ACT = {
   mailAnswer:async t => { const id = F.mthread, th = threadOf(id), txt = (val('mansw') || '').trim(), err = $('#manserr'); if (!th) return; if (!txt){ err.textContent = 'Write the reply first.'; return; }
     t.disabled = true; t.textContent = 'Sending…';
     const rs = !!($('#mansr') || {}).checked; F.mansr = rs;
-    const r = await mailCall({action:'answer', restart:rs, party:th.party, threadId:id, n:th.count || 0, text:txt, files:(F.mansFiles || []).map(f => ({filename:f.name, content:f.b64, contentType:f.type}))});
+    const fsel = $('#mansfrom'), frm = fsel ? fsel.value : undefined;
+    const r = await mailCall({action:'answer', restart:rs, from:frm, party:th.party, threadId:id, n:th.count || 0, text:txt, files:(F.mansFiles || []).map(f => ({filename:f.name, content:f.b64, contentType:f.type}))});
     if (r.error){ err.textContent = r.error; t.disabled = false; t.textContent = 'Send reply'; return; }
-    await logAct('Payment mail', `${th.party} · reply sent to the customer${rs ? ', automatic mails restarted' : ''}`); F.mansw = ''; F.mansFiles = []; toastOk(rs ? 'Reply sent. Automatic mails restarted (next one from tomorrow).' : 'Reply sent. Automatic mails stay stopped.'); forceRender = true; render(); },
+    await logAct('Payment mail', `${th.party} · reply sent to the customer${rs ? ', automatic mails restarted' : ''}`); F.mansw = ''; F.mansFiles = []; F.mansfrom = ''; toastOk(rs ? 'Reply sent. Automatic mails restarted (next one from tomorrow).' : 'Reply sent. Automatic mails stay stopped.'); forceRender = true; render(); },
   mailAskSkip:async () => { const id = F.mthread, th = threadOf(id); if (!th || !confirm('Continue the automatic mails without replying to the customer?')) return;
     const r = await mailCall({action:'askSkip', party:th.party, threadId:id}); if (r.error){ toast(r.error); return; } await logAct('Payment mail automatic', th.party + ' · question marked as no reply needed'); forceRender = true; render(); },
   mailResume:async () => { const id = F.mthread, th = threadOf(id); if (!th || !confirm('Continue automatic mails in this thread even though the customer replied?')) return;
     const r = await mailCall({action:'resume', party:th.party, threadId:id}); if (r.error){ toast(r.error); return; } await logAct('Payment mail automatic', th.party + ' · restarted after customer reply'); toastOk('Automatic mails restarted'); forceRender = true; render(); },
-  mailBack:() => { F.matt = []; F.mfrom = ''; F.mperson = null; F.mparty = ''; F.mpq = ''; F.msel = null; F.mthread = ''; F.mto = F.mcc = undefined; forceRender = true; render(); },
+  mailBack:() => { F.matt = []; F.mfrom = ''; F.mansfrom = ''; F.mperson = null; F.mparty = ''; F.mpq = ''; F.msel = null; F.mthread = ''; F.mto = F.mcc = undefined; forceRender = true; render(); },
   mailOpen:t => { F.matt = []; F.mperson = null; F.mparty = t.dataset.k; F.mthread = t.dataset.t || ''; F.msel = null; F.mto = F.mcc = undefined; forceRender = true; render(); },
   mailReset:async () => { const P = F.mparty, id = F.mthread; if (!P || !id || !confirm('Did the customer reply? This mail thread will be closed. A later mail for these invoices starts a fresh thread.')) return;
     const r = await mailCall({action:'reset', party:P, threadId:id}); if (r.error){ toast(r.error); return; } await logAct('Payment mail thread closed', P + ' · ' + (threadOf(id)?.invs || []).join(', ')); D.mailthread.delete(id); F.mthread = ''; F.msel = null; forceRender = true; render(); },

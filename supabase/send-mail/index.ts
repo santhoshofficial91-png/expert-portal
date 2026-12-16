@@ -121,10 +121,11 @@ async function threadRows(t: any) {
 }
 const when = (d: Date) => d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
 
-async function sendInThread(o: { snd?: string; t: any; id: string; party: string; to: string[]; cc: string[]; html: string; n: number; inv: string[]; ids: string[]; amount: number; by: string; byName: string; auto?: boolean; kind?: string; type?: string; contactId?: string; contactName?: string; files?: { filename: string; content: string; contentType?: string }[] }) {
-  const t = o.t, now = new Date(), S = sndOf(t, o.snd);
+async function sendInThread(o: { snd?: string; as?: string; t: any; id: string; party: string; to: string[]; cc: string[]; html: string; n: number; inv: string[]; ids: string[]; amount: number; by: string; byName: string; auto?: boolean; kind?: string; type?: string; contactId?: string; contactName?: string; files?: { filename: string; content: string; contentType?: string }[] }) {
+  // o.as: one manual reply from another ID (Santhosh 16-12-2026); the thread keeps its own From for the automatic mails
+  const t = o.t, now = new Date(), S = o.as && SND[o.as] ? SND[o.as] : sndOf(t, o.snd);
   if (!S.pass) throw new Error('Mail is not set up for ' + S.user + ' (Supabase secret ' + (S.key === 'accounts' ? 'ACCOUNTS_APP_PASSWORD' : 'GMAIL_APP_PASSWORD') + ').');
-  o.cc = withMust(o.to, S.key === 'accounts' ? [...o.cc, MAIL_USER] : o.cc, S.user);
+  o.cc = withMust(o.to, S.key === 'accounts' ? [...o.cc, MAIL_USER] : (t && sndOf(t).key === 'accounts' ? [...o.cc, ACC_USER] : o.cc), S.user);
   const firstSubject = (o.type === 'inv' ? 'Invoice - ' : o.type === 'ack' ? 'Invoice Acknowledgement - ' : 'Payment Reminder - ') + o.party + (o.inv.length ? ' - ' + o.inv[0] + (o.inv.length > 1 ? ' & ' + (o.inv.length - 1) + ' more' : '') : '');
   const baseSubject = t ? String(t.subject).replace(/^Re: /, '') : firstSubject;
   const msgId = `<${crypto.randomUUID()}@expertone.org>`;
@@ -141,7 +142,7 @@ async function sendInThread(o: { snd?: string; t: any; id: string; party: string
   });
   const log = [...(t?.log ?? []), { n: o.n, at: now.toISOString(), by: o.by, byName: o.byName, inv: o.inv, amount: o.amount, to: o.to, cc: o.cc, auto: !!o.auto, kind: o.kind, files: (o.files ?? []).map((f) => f.filename) }];
   const nt = { ...(t ?? {}), party: o.party, subject: baseSubject, count: (t?.count ?? 0) + 1, refs: [...refs, msgId].slice(-30), lastId: msgId, lastAt: now.toISOString(),
-    lastHtml: full.length > 300000 ? o.html : full, to: o.to, cc: o.cc, log, startedAt: t?.startedAt ?? now.toISOString(), from: S.user,
+    lastHtml: full.length > 300000 ? o.html : full, to: o.to, cc: o.cc, log, startedAt: t?.startedAt ?? now.toISOString(), from: o.as && t ? sndOf(t).user : S.user,
     contactId: t ? (t.contactId ?? '') : (o.contactId || ''), contactName: t ? (t.contactName ?? 'Main contact') : (o.contactName || 'Main contact'),
     ids: t?.ids ?? o.ids, invs: t?.invs ?? o.inv, type: t ? (t.type ?? 'out') : (o.type || o.kind || 'out'),
     remCount: (t ? (t.remCount ?? Math.max(0, (t.count ?? 1) - 1)) : 0) + (o.kind === 'rem' ? 1 : 0), ackCount: (t?.ackCount ?? 0) + (t && o.kind === 'ack' ? 1 : 0), lastDay: TODAY() };
@@ -399,12 +400,13 @@ Deno.serve(async (req) => {
     // Admin / Sub Admin answers the customer's question from the app, in the same Gmail thread; the automatic mails start again
     if (body.action === 'answer') {
       if (!t) return json({ error: 'Thread not found' }, 404);
-      if (!sndOf(t).pass) return json({ error: 'Mail is not set up for ' + sndOf(t).user }, 400);
+      const SA = body.from === 'accounts' || body.from === 'finance' ? SND[body.from] : sndOf(t);
+      if (!SA.pass) return json({ error: 'Mail is not set up for ' + SA.user }, 400);
       const txt = String(body.text ?? '').trim(); if (!txt) return json({ error: 'Write the reply first' }, 400);
       if (Number(body.n ?? -1) !== Number(t.count || 0)) return json({ error: 'This mail thread changed (someone else just sent a mail). Refresh and try again.' }, 409);
       const html = txt.split(/\n{2,}/).map((x) => `<p style="margin:0 0 12px">${esc(x).replace(/\n/g, '<br>')}</p>`).join('') + `<p style="margin:0">Best Regards,<br>Accounts Department<br>Expert Corporate Solutions</p>`;
       const files = (Array.isArray(body.files) ? body.files : []).filter((f: any) => f && f.filename && f.content).slice(0, 5).map((f: any) => ({ filename: String(f.filename).slice(0, 150), content: String(f.content), contentType: f.contentType ? String(f.contentType) : undefined }));
-      const nt = await sendInThread({ t, id: threadId, party: t.party, to: emails(t.to), cc: emails(t.cc), html, n: t.count || 0, inv: [], ids: [], amount: 0, by: user.id, byName: me?.name ?? '', kind: 'answer', files });
+      const nt = await sendInThread({ t, id: threadId, party: t.party, to: emails(t.to), cc: emails(t.cc), html, n: t.count || 0, inv: [], ids: [], amount: 0, by: user.id, byName: me?.name ?? '', kind: 'answer', files, as: SA.key });
       // restart: the reply also restarts the automatic mails (Santhosh 16-12-2026); the next one goes from tomorrow (lastDay = today)
       const rs = body.restart === true ? { repliedAt: null, replyFrom: null, replySubject: null, lastSeen: new Date().toISOString(), replyIgnoredAt: new Date().toISOString(), autoErr: null } : {};
       await putDoc('mailthread', threadId, { ...nt, askAt: null, askDoneAt: new Date().toISOString(), askDoneBy: me?.name ?? '', lastDay: TODAY(), ...rs });
