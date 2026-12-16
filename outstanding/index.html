@@ -244,8 +244,11 @@ tbody tr[data-act]:hover{background:var(--info-bg)}
 .tw tr.editing{background:#f4f2ff}.ie{height:30px;font:inherit;font-size:12.5px;border:1.5px solid #8b8fd8;border-radius:6px;padding:0 6px;background:var(--surface);color:var(--ink);max-width:100%}
 .btn.sv{background:linear-gradient(135deg,#12a594,#0e8a7d);color:#fff;border:0;font-weight:700}
 
+.outt tr.odue td{background:#f3e2cc}.outt tr.odue td:first-child{box-shadow:inset 4px 0 0 #b7793f}
 .tw tr.rshort td{background:#fff4d6}.tw tr.rshort td:first-child{box-shadow:inset 4px 0 0 #f59e0b}.rcs{font-size:11px;color:#92400e;font-weight:600;white-space:normal;max-width:220px;margin-left:auto}
 .tw tr.miss td{background:#fde8ea}.tw tr.miss:hover td{background:#fbd9dd}.tw tr.miss td:first-child{box-shadow:inset 4px 0 0 #e5484d}
+/* Outstanding: overdue rows light brown, the row under the mouse light yellow (Santhosh 16-12-2026) */
+.outt tbody tr:hover td{background:#fff3b0}
 .tw tr.editing td{background:#f4f2ff}.mm{color:#c0262d;font-weight:700}
 .mcard{border:1.5px solid #f4b3b8;background:linear-gradient(135deg,#fff5f6,#ffe9ec);margin-bottom:14px}.mcard h2{color:#a31d25;margin:0 0 4px}
 .impbox{margin-top:16px;padding-top:14px;border-top:1px dashed var(--line)}.impbox h3{margin:0 0 4px;font-size:15px}
@@ -4697,13 +4700,13 @@ function table(rows, keys, opts = {}){
   const cap = 400;
   const PG = 10, pages = Math.max(1, Math.ceil(sorted.length / PG)); if (opts.page){ F.page = Math.min(Math.max(1, F.page || 1), pages); }
   const shown = opts.page ? sorted.slice((F.page - 1) * PG, F.page * PG) : sorted.slice(0, cap);
-  const body = shown.map(e => `<tr class="${S.editRow === e.id ? 'editing' : ''}${missed(e) ? ' miss' : ''}${rcShort(e) ? ' rshort' : ''}">${keys.map(k => `<td class="${COLS[k].r ? 'r' : ''}${k === 'party' || k === 'remark' ? ' wrap' : ''}">${COLS[k].c(e)}</td>`).join('')}</tr>`).join('');
+  const body = shown.map(e => `<tr class="${S.editRow === e.id ? 'editing' : ''}${e.status !== 'Paid' && od(e) > 0 ? ' odue' : ''}${missed(e) ? ' miss' : ''}${rcShort(e) ? ' rshort' : ''}">${keys.map(k => `<td class="${COLS[k].r ? 'r' : ''}${k === 'party' || k === 'remark' ? ' wrap' : ''}">${COLS[k].c(e)}</td>`).join('')}</tr>`).join('');
   const total = sum(rows);
   const ai = keys.indexOf('amount');
   const foot = opts.foot === false ? '' : `<tfoot><tr>${keys.map((k,i) => k === (keys.includes('party') ? 'party' : keys[0]) ? `<td>${rows.length} invoice${rows.length === 1 ? '' : 's'}</td>` : (k === 'amount' ? `<td class="r num">${money(total)}</td>` : '<td></td>')).join('')}</tr></tfoot>`;
   if (!rows.length) return `<div class="tw"><div class="empty">${opts.empty || 'No invoices match.'}</div></div>`;
   const ttop = ai >= 0 && opts.foot !== false ? `<tr class="ttop">${keys.map((k,i) => k === 'amount' ? `<td class="r num">${money(total)}</td>` : (i === ai - 1 ? `<td class="r">Total (${rows.length})</td>` : '<td></td>')).join('')}</tr>` : '';
-  return `<div class="tw"><table class="nosort"><thead>${ttop}<tr>${keys.map(k => `<th class="${COLS[k].r ? 'r' : ''}" ${k === 'act' || k === 'tk' ? '' : `data-act="sort" data-k="${k}"`}>${k === 'tk' && shown.length && shown.every(e => F.invSel && F.invSel.has(e.id)) ? COLS[k].h.replace('<input ', '<input checked ') : COLS[k].h}${F.sort === k ? (F.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>${body}</tbody>${ai >= 0 ? foot : ''}</table></div>${opts.page ? pager(F.page, pages, sorted.length, PG) : (sorted.length > cap ? `<p class="mut">Showing first ${cap} of ${sorted.length}. Narrow the filters to see the rest.</p>` : '')}`;
+  return `<div class="tw"><table class="nosort outt"><thead>${ttop}<tr>${keys.map(k => `<th class="${COLS[k].r ? 'r' : ''}" ${k === 'act' || k === 'tk' ? '' : `data-act="sort" data-k="${k}"`}>${k === 'tk' && shown.length && shown.every(e => F.invSel && F.invSel.has(e.id)) ? COLS[k].h.replace('<input ', '<input checked ') : COLS[k].h}${F.sort === k ? (F.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>${body}</tbody>${ai >= 0 ? foot : ''}</table></div>${opts.page ? pager(F.page, pages, sorted.length, PG) : (sorted.length > cap ? `<p class="mut">Showing first ${cap} of ${sorted.length}. Narrow the filters to see the rest.</p>` : '')}`;
 }
 
 /* ---------- views ---------- */
