@@ -870,7 +870,7 @@ function mailBody(party, rows, kind, remN, today){
   // payment follow-up before the due date: polite requests, asks for the payment release date (Santhosh, 06-12-2026)
   return `<div style="text-align:center;font-weight:bold;font-size:15px;margin:0 0 12px">Payment Follow-up</div>` + p('Dear Sir/Madam,') +
     p('Greetings from Expert Corporate Solutions.') +
-    p(`This is a gentle reminder that the payment against the ${inv} listed below will become due ${dmin === 0 ? 'today' : dmin == null ? 'soon' : 'in ' + dmin + ' day' + (dmin === 1 ? '' : 's')}, as per the agreed payment terms.`) + table +
+    p(`This is a gentle reminder that the payment against the ${inv} listed below will become due.`) + table +
     p(`We kindly request you to arrange the payment of ${RS(total)} on or before the ${rows.length > 1 ? 'respective due dates' : 'due date'}, as per the agreed payment terms.`) +
     p('We also request you to kindly share the expected date of payment release, so that we may update our records accordingly.') +
     p('In case the payment is handled by another person or team at your end, we request you to kindly share their email ID, so that we may coordinate with them directly.') +
