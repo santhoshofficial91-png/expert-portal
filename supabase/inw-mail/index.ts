@@ -40,13 +40,16 @@ const table = (head: string[], rows: string[][], right: number[]) => `<table cel
   rows.map((r) => `<tr>${r.map((c, i) => `<td style="${TD}${right.includes(i) ? ';text-align:right' : ''}">${c}</td>`).join('')}</tr>`).join('') + '</table>';
 
 /* 3. Inward request raised (Santhosh 16-12-2026): as soon as the purchase executive sends an inward request, a mail goes
-   To saikaran@, CC jayaraj.scm@, the executive's manager, the sales executive's manager (Divakar / Shankar), bala@, sam@,
-   accounts3@ (Hariharan), accounts@. From the executive's own mail ID when its Gmail app password is in Supabase
+   To saikaran@, CC the executive's manager, bala@, sam@, divakar@, accounts@, accounts3@ (Hariharan) (Santhosh 16-12-2026),
+   and jayaraj.scm@ (Saikaran's manager: on every mail to Saikaran, 12-12-2026). From the executive's own mail ID when its Gmail app password is in Supabase
    (secret MAIL_PASS_<name before @, capitals, letters and digits only>, e.g. karthikm@ → MAIL_PASS_KARTHIKM); until then from
    accounts3@ with the executive in CC and as Reply-To. The LR copy (if uploaded) is attached. Saved on the request as reqMail. */
 const ACC3 = 'accounts3@expertcorporatesolutions.com', ACC3_PASS = (Deno.env.get('ACCOUNTS3_APP_PASSWORD') || '').replace(/\s+/g, '');
 const REQ_START = '2026-12-16T09:30:00Z';   // requests raised before this got no mail and are not mailed now
-const passOf = (mail: string) => (Deno.env.get('MAIL_PASS_' + String(mail || '').split('@')[0].toUpperCase().replace(/[^A-Z0-9]/g, '')) || '').replace(/\s+/g, '');
+// the executive's Gmail app password: secret MAIL_PASS_RAHUL or RAHUL_APP_PASSWORD (name before @, capitals) – either name works
+const secOf = (mail: string) => { const k = String(mail || '').split('@')[0].toUpperCase().replace(/[^A-Z0-9]/g, ''); const all = Object.keys(Deno.env.toObject()), more = all.filter((n) => k.length >= 3 && n.toUpperCase().replace(/[^A-Z0-9]/g, '').includes(k) && /PASS|APP|GMAIL/i.test(n)).sort();   // e.g. "Rahul_Gmail APP"
+  for (const n of ['MAIL_PASS_' + k, k + '_APP_PASSWORD', ...more]) { const v = (Deno.env.get(n) || '').replace(/\s+/g, ''); if (v) return { n, v }; } return { n: '', v: '' }; };
+const passOf = (mail: string) => secOf(mail).v;
 async function sendReq(id: string, by: string, auto: boolean) {
   const r = await getDoc('inw', id);
   if (!r) throw new Error('Inward request not found');
@@ -57,7 +60,7 @@ async function sendReq(id: string, by: string, auto: boolean) {
   const [from, pass] = own ? [exMail, own] : [ACC3, ACC3_PASS];
   if (!pass) throw new Error('Mail not set up: add ACCOUNTS3_APP_PASSWORD (or the executive\'s MAIL_PASS_…) in Supabase');
   const to = [SAI];
-  const cc = uniq([JR, mailOf(mg), mailOf(sm), ...(own ? [] : [exMail]), 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com', ACC3, 'accounts@expertcorporatesolutions.com'], [...to, from]);
+  const cc = uniq([mailOf(mg), ...(own ? [] : [exMail]), 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com', 'divakar@expertcorporatesolutions.com', 'accounts@expertcorporatesolutions.com', ACC3, JR], [...to, from]);
   const L = (r.lines || []) as any[], enq = r.enq || [...new Set(L.map((l) => l.enq).filter(Boolean))].join(', '), cust = String(r.customer || '').trim() || '-';
   const prodS = L.length === 1 ? String(L[0].name || '').replace(/\s*-\s*\d{4,6}(-[A-Z])?\s*$/i, '').trim().slice(0, 45) : 'Multi products';
   const kv = [['Inward request', r.no], ['Request date', fd(r.date)], ['PO number', r.poNo], ['Supplier', r.supName], ['From → To', `${r.from || ''} → ${r.to || ''}`],
@@ -136,6 +139,12 @@ Deno.serve(async (req) => {
     if (ck) {   // pg_cron: mails of stock received 10 minutes ago or more, not mailed yet (3 tries)
       const { data: s } = await admin.from('app_secrets').select('v').eq('k', 'mail_cron').maybeSingle();
       if (!s || s.v !== ck) return json({ error: 'Bad key' }, 401);
+      const cb = await req.clone().json().catch(() => ({}));
+      if (cb.action === 'senderCheck') {   // is an executive's own mail ID ready? (secret found + Gmail login works; nothing is sent)
+        const sc = secOf(String(cb.email || '')); if (!sc.v) return json({ email: cb.email, secret: null, ok: false, names: Object.keys(Deno.env.toObject()).filter((n) => /PASS|APP|GMAIL/i.test(n)) });   // secret names only, never values
+        try { await nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: String(cb.email), pass: sc.v } }).verify(); return json({ email: cb.email, secret: sc.n, ok: true }); }
+        catch (e) { return json({ email: cb.email, secret: sc.n, ok: false, err: String((e as Error).message).slice(0, 200) }); }
+      }
       const { data } = await admin.from('docs').select('id,data').eq('col', 'inw').eq('data->>status', 'Received');
       const due = (data || []).filter((x: any) => { const d = x.data || {}, m = d.mail || {}; return !m.at && (m.tries || 0) < 3 && d.rcv?.at && Date.now() - Date.parse(d.rcv.at) >= DELAY_MIN * 60000; });
       const out: any[] = [];
