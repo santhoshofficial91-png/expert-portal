@@ -39,6 +39,45 @@ const TD = 'border:1px solid #bfc5cc;padding:5px 9px;font-family:Verdana,Arial,s
 const table = (head: string[], rows: string[][], right: number[]) => `<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:0 0 14px"><tr>${head.map((h, i) => `<th style="${TH}${right.includes(i) ? ';text-align:right' : ''}">${h}</th>`).join('')}</tr>` +
   rows.map((r) => `<tr>${r.map((c, i) => `<td style="${TD}${right.includes(i) ? ';text-align:right' : ''}">${c}</td>`).join('')}</tr>`).join('') + '</table>';
 
+/* 3. Inward request raised (Santhosh 16-12-2026): as soon as the purchase executive sends an inward request, a mail goes
+   To saikaran@, CC jayaraj.scm@, the executive's manager, the sales executive's manager (Divakar / Shankar), bala@, sam@,
+   accounts3@ (Hariharan), accounts@. From the executive's own mail ID when its Gmail app password is in Supabase
+   (secret MAIL_PASS_<name before @, capitals, letters and digits only>, e.g. karthikm@ → MAIL_PASS_KARTHIKM); until then from
+   accounts3@ with the executive in CC and as Reply-To. The LR copy (if uploaded) is attached. Saved on the request as reqMail. */
+const ACC3 = 'accounts3@expertcorporatesolutions.com', ACC3_PASS = (Deno.env.get('ACCOUNTS3_APP_PASSWORD') || '').replace(/\s+/g, '');
+const REQ_START = '2026-12-16T09:30:00Z';   // requests raised before this got no mail and are not mailed now
+const passOf = (mail: string) => (Deno.env.get('MAIL_PASS_' + String(mail || '').split('@')[0].toUpperCase().replace(/[^A-Z0-9]/g, '')) || '').replace(/\s+/g, '');
+async function sendReq(id: string, by: string, auto: boolean) {
+  const r = await getDoc('inw', id);
+  if (!r) throw new Error('Inward request not found');
+  if (r.reqMail?.at) return { already: true, ...r.reqMail };
+  const ex = r.by ? await getDoc('users', r.by) : null, mg = (r.mgr || ex?.managerId) ? await getDoc('users', r.mgr || ex.managerId) : null;
+  const se = r.salesEx ? await getDoc('users', r.salesEx) : null, sm = (r.salesMgr || se?.managerId) ? await getDoc('users', r.salesMgr || se.managerId) : null;
+  const exMail = mailOf(ex), own = exMail ? passOf(exMail) : '';
+  const [from, pass] = own ? [exMail, own] : [ACC3, ACC3_PASS];
+  if (!pass) throw new Error('Mail not set up: add ACCOUNTS3_APP_PASSWORD (or the executive\'s MAIL_PASS_…) in Supabase');
+  const to = [SAI];
+  const cc = uniq([JR, mailOf(mg), mailOf(sm), ...(own ? [] : [exMail]), 'bala@expertcorporatesolutions.com', 'sam@expertcorporatesolutions.com', ACC3, 'accounts@expertcorporatesolutions.com'], [...to, from]);
+  const L = (r.lines || []) as any[], enq = r.enq || [...new Set(L.map((l) => l.enq).filter(Boolean))].join(', '), cust = String(r.customer || '').trim() || '-';
+  const prodS = L.length === 1 ? String(L[0].name || '').replace(/\s*-\s*\d{4,6}(-[A-Z])?\s*$/i, '').trim().slice(0, 45) : 'Multi products';
+  const kv = [['Inward request', r.no], ['Request date', fd(r.date)], ['PO number', r.poNo], ['Supplier', r.supName], ['From → To', `${r.from || ''} → ${r.to || ''}`],
+    [r.mode === 'Courier' ? 'Courier' : 'Transporter', r.carrier], [r.mode === 'Courier' ? 'Docket / LR number' : 'LR number', r.lrNo], ['LR date', r.lrDate ? fd(r.lrDate) : ''], ['Driver / contact mobile', r.mobile],
+    ['Sales executive', se?.name || ''], ['Requested by', ex?.name || ''], ['Remarks', r.remarks]].filter(([, v]) => String(v || '').trim());
+  const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000"><p style="margin:0 0 12px">Dear Saikaran,</p>` +
+    `<p style="margin:0 0 12px">Please find the inward request below. The stock is on the way; kindly receive it and update the portal (Inward Request → In Transit → Receive).</p>` +
+    `<p style="margin:0 0 12px">${kv.map(([k, v]) => `${E(k)}: <b>${E(v)}</b>`).join('<br>')}</p>` +
+    table(['ENQ', 'Customer', 'Product', 'Inward qty', 'Master cartons'], L.map((l) => [E(l.enq || '-'), E(l.cust || cust), E(l.name), `<b>${E(l.qty)}</b> ${E(l.unit || '')}`, E(l.ctn || '-')]), [3, 4]) +
+    `<p style="margin:0">Regards,<br>${E(ex?.name || 'Purchase Team')}<br>Purchase Team<br>Expert Corporate Solutions</p></div>`;
+  const att: any[] = [];
+  for (const f of (r.files || []).slice(0, 3)) { const q = await admin.storage.from('pr-files').download('inw/' + id + '/' + f); if (!q.error && q.data) att.push({ filename: String(f).replace(/^[0-9a-z]{6,12}_/, ''), content: new Uint8Array(await q.data.arrayBuffer()) }); }
+  const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: from, pass } });
+  await tr.sendMail({ from: { name: (own ? (ex?.name || 'Purchase') : 'Purchase Team') + ' - Expert Corporate Solutions', address: from }, to, cc, replyTo: own ? undefined : exMail || undefined,
+    subject: `Inward Request – ${r.no} – ${r.poNo} – ${prodS}${enq ? ' – ENQ ' + enq : ''}`, html, attachments: att });
+  const reqMail = { at: new Date().toISOString(), from, to, cc, by, auto, files: att.length };
+  await putInw(id, { reqMail });
+  return reqMail;
+}
+
 async function sendOne(id: string, by: string, auto: boolean) {
   const r = await getDoc('inw', id);
   if (!r) throw new Error('Inward request not found');
@@ -100,6 +139,12 @@ Deno.serve(async (req) => {
       const { data } = await admin.from('docs').select('id,data').eq('col', 'inw').eq('data->>status', 'Received');
       const due = (data || []).filter((x: any) => { const d = x.data || {}, m = d.mail || {}; return !m.at && (m.tries || 0) < 3 && d.rcv?.at && Date.now() - Date.parse(d.rcv.at) >= DELAY_MIN * 60000; });
       const out: any[] = [];
+      // inward request mails the app could not send at once (2 minutes or older, 3 tries)
+      const { data: rq } = await admin.from('docs').select('id,data').eq('col', 'inw').gte('data->>at', REQ_START);
+      for (const x of (rq || []).filter((x: any) => { const d = x.data || {}, m = d.reqMail || {}; return !m.at && (m.tries || 0) < 3 && d.status !== 'Cancelled' && Date.now() - Date.parse(d.at || 0) >= 2 * 60000; })) {
+        try { await sendReq(x.id, 'auto', true); out.push({ id: x.id, req: true, ok: true }); }
+        catch (e) { const m = (x.data.reqMail || {}); await putInw(x.id, { reqMail: { ...m, err: String((e as Error).message), tries: (m.tries || 0) + 1, errAt: new Date().toISOString() } }); out.push({ id: x.id, req: true, err: String((e as Error).message) }); }
+      }
       for (const x of due) {
         try { await sendOne(x.id, 'auto', true); out.push({ id: x.id, ok: true }); }
         catch (e) { const m = (x.data.mail || {}); await putInw(x.id, { mail: { ...m, err: String((e as Error).message), tries: (m.tries || 0) + 1, errAt: new Date().toISOString() } }); out.push({ id: x.id, err: String((e as Error).message) }); }
@@ -110,6 +155,14 @@ Deno.serve(async (req) => {
     const { data: { user } } = await caller.auth.getUser();
     if (!user) return json({ error: 'Not signed in' }, 401);
     const me = await getDoc('users', user.id);
+    const body0 = await req.clone().json().catch(() => ({}));
+    if (body0.action === 'req') {   // the purchase executive's app, right after sending the inward request
+      const r = body0.id ? await getDoc('inw', String(body0.id)) : null;
+      if (!r) return json({ error: 'Inward request not found' }, 404);
+      if (!me || me.active === false || !(r.by === user.id || me.role === 'Admin' || me.role === 'Sub Admin' || user.id === PO_DESK)) return json({ error: 'Not allowed' }, 403);
+      try { return json({ ok: true, ...(await sendReq(String(body0.id), user.id, false)) }); }
+      catch (e) { const m = r.reqMail || {}; await putInw(String(body0.id), { reqMail: { ...m, err: String((e as Error).message), tries: (m.tries || 0) + 1, errAt: new Date().toISOString() } }); return json({ error: String((e as Error).message) }, 500); }
+    }
     if (!me || me.active === false || !(me.role === 'Admin' || me.role === 'Sub Admin' || TEAM.includes(user.id) || user.id === PO_DESK)) return json({ error: 'Not allowed to send this mail' }, 403);
     const body = await req.json().catch(() => ({}));
     const ids = [...new Set([...(Array.isArray(body.ids) ? body.ids : []), ...(body.id ? [body.id] : [])].map(String))].slice(0, 50);

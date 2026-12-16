@@ -7704,6 +7704,10 @@ const INWACT = {
       if (ed){ logAct('Inward request', `${doc.no} edited`); F.inw = null; toastOk(`${doc.no} saved.`); ACT.nav({dataset:{k:'inw_tr'}}); return; }
       logAct('Inward request', `${doc.no} · ${po.no} · ${po.supName} · ${L.length} product(s)`);
       DLV_TEAM.forEach(to => { if (to !== S.me) Store.set('chats', uid('c'), {from:S.me, to, text:`📦 Stock coming – ${doc.no}\nPO: ${po.no} · ${po.supName}\n${doc.from} → ${doc.to}\n${doc.mode}: ${doc.carrier}${doc.lrNo ? ' · LR ' + doc.lrNo : ''}${doc.mobile ? ' · ' + doc.mobile : ''}\n${L.map(l => '• ' + l.name + ' – ' + l.qty + (l.unit ? ' ' + l.unit : '') + ' (' + l.ctn + ' cartons)').join('\n')}\nPlease let us know when it reaches.`, at:nowISO()}).catch(() => {}); });
+      // mail to Saikaran at once (inw-mail action req; the server retries after 2 minutes if this call fails) (Santhosh 16-12-2026)
+      (async () => { const ss = Store.sb ? (await Store.sb.auth.getSession()).data.session : null; if (!ss) return;
+        try { const r = await fetch(SB.url + '/functions/v1/inw-mail', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + ss.access_token, apikey:SB.key}, body:JSON.stringify({action:'req', id})}); const j = await r.json().catch(() => ({}));
+          if (r.ok) toastOk(`Mail sent to Saikaran for ${doc.no}.`); else toast('Inward mail not sent yet (' + (j.error || 'HTTP ' + r.status) + '). It is tried again in 2 minutes.'); } catch(e){} })();
       F.inw = null; toastOk(`${doc.no} sent to the inward team.`); ACT.nav({dataset:{k:'inw_tr'}});
     } catch(err){ if (btn && btn.isConnected){ btn.disabled = false; btn.textContent = 'Send to inward team'; } bad('Could not send: ' + (err.message || err)); } },
   inwXls:t => inwExport(t.dataset.k),
