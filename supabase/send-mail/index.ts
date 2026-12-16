@@ -35,9 +35,11 @@ const dn = (s: string) => { const [y, m, d] = s.split('-').map(Number); return M
 
 // the customer's PO no / date from our Tally sales invoice (Buyer's Order No.), added to each row (Santhosh 09-12-2026)
 const poSplit = (s: any, fb: any, invDate: any) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); if (!t) return {po:'', poDate:''}; const m = t.match(/^(.*?)[\s,;(]*\b(?:dt|dtd|dated|date)\b[\s.:-]*(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{2,4})/i); if (m){ const y = m[4].length === 2 ? '20' + m[4] : m[4]; return {po:m[1].replace(/[\s,;:(-]+$/, '').trim() || t, poDate:`${y}-${m[3].padStart(2, '0')}-${m[2].padStart(2, '0')}`}; } return {po:t, poDate:fb && fb !== invDate ? fb : ''}; };
-async function poRows(rows: any[]) { const refs = [...new Set(rows.map((e: any) => String(e.ref || '').trim()).filter(Boolean))]; if (!refs.length) return rows;
+const GST_ST: Record<string, string> = {'01':'Jammu and Kashmir','02':'Himachal Pradesh','03':'Punjab','04':'Chandigarh','05':'Uttarakhand','06':'Haryana','07':'Delhi','08':'Rajasthan','09':'Uttar Pradesh','10':'Bihar','11':'Sikkim','12':'Arunachal Pradesh','13':'Nagaland','14':'Manipur','15':'Mizoram','16':'Tripura','17':'Meghalaya','18':'Assam','19':'West Bengal','20':'Jharkhand','21':'Odisha','22':'Chhattisgarh','23':'Madhya Pradesh','24':'Gujarat','26':'Dadra and Nagar Haveli and Daman and Diu','27':'Maharashtra','29':'Karnataka','30':'Goa','31':'Lakshadweep','32':'Kerala','33':'Tamil Nadu','34':'Puducherry','35':'Andaman and Nicobar Islands','36':'Telangana','37':'Andhra Pradesh','38':'Ladakh'};
+// grp: a customer-group thread (several state ledgers, 16-12-2026) – each row also gets its State (buyer state of our Tally invoice, else from its GST no)
+async function poRows(rows: any[], grp = false) { const refs = [...new Set(rows.map((e: any) => String(e.ref || '').trim()).filter(Boolean))]; if (!refs.length) return rows;
   const { data } = await admin.from('docs').select('data').eq('col', 'mat_si').in('data->>no', refs); const m = new Map((data || []).map((r: any) => [String(r.data.no).trim().toUpperCase(), r.data]));
-  return rows.map((e: any) => { const x: any = m.get(String(e.ref || '').trim().toUpperCase()); if (!x) return e; const xi = x.xi || {}; return { ...e, ...poSplit(xi.orderNo || xi.refNo || '', xi.orderDate || '', x.date) }; }); }
+  return rows.map((e: any) => { const x: any = m.get(String(e.ref || '').trim().toUpperCase()); if (!x) return grp ? { ...e, st: '—' } : e; const xi = x.xi || {}; const st = grp ? (xi.state || GST_ST[String(x.gstin || (xi.ship || {}).gstin || '').slice(0, 2)] || '—') : undefined; return { ...e, ...poSplit(xi.orderNo || xi.refNo || '', xi.orderDate || '', x.date), ...(grp ? { st } : {}) }; }); }
 
 /* ---------- mail body: same as supabase/mailtpl.js (the app preview) ---------- */
 function mailBody(party: string, rows: any[], kind: string, remN: number, today: string): string {
@@ -56,10 +58,10 @@ function mailBody(party: string, rows: any[], kind: string, remN: number, today:
   const th = (t: string, x?: string) => `<th style="${td}font-weight:normal;text-align:center${x || ''}">${t}</th>`;
   const lastCol = (kind === 'inv' || kind === 'ack') ? '' : (over ? 'Overdue (days)' : 'Due in (days)');
   const cell = (e: any) => (kind === 'inv' || kind === 'ack') ? '' : `<td style="${td}text-align:center">${!e.due ? '—' : over ? ((od(e) as number) > 0 ? od(e) : '—') : (left(e) === 0 ? 'Today' : left(e))}</td>`;
-  const cols = (kind === 'inv' || kind === 'ack') ? 6 : 7;
-  const body = rows.map((e: any) => `<tr><td style="${td}text-align:center">${DS(e.date)}</td><td style="${td}text-align:center">${E(e.ref || '—')}</td><td style="${td}text-align:center">${E(e.po || '')}</td><td style="${td}text-align:center">${e.poDate ? DS(e.poDate) : ''}</td><td style="${td}text-align:right">${N2(e.amount)}</td><td style="${td}text-align:center">${DS(e.due)}</td>${cell(e)}</tr>`).join('');
-  const tot = rows.length > 1 ? `<tr><td style="${td}font-weight:bold" colspan="4">Total</td><td style="${td}text-align:right;font-weight:bold">${N2(total)}</td><td style="${td}" colspan="${cols - 5}"></td></tr>` : '';
-  const table = `<table style="border-collapse:collapse;font-family:Verdana,Arial,sans-serif;font-size:13px;margin:10px 0"><tr><td colspan="${cols}" style="${td}text-align:center;font-weight:bold">${E(party)}</td></tr><tr>${th('Date')}${th('Inv Num')}${th('PO No')}${th('PO Date')}${th((kind === 'inv' || kind === 'ack') ? 'Amount' : 'Pending Amt')}${th('Due Date')}${lastCol ? th(lastCol, ';font-style:italic') : ''}</tr>${body}${tot}</table>`;
+  const hasSt = rows.some((e: any) => e.st), cols = ((kind === 'inv' || kind === 'ack') ? 6 : 7) + (hasSt ? 1 : 0);   // State column: customer group mails (16-12-2026)
+  const body = rows.map((e: any) => `<tr><td style="${td}text-align:center">${DS(e.date)}</td><td style="${td}text-align:center">${E(e.ref || '—')}</td>${hasSt ? `<td style="${td}text-align:center">${E(e.st || '—')}</td>` : ''}<td style="${td}text-align:center">${E(e.po || '')}</td><td style="${td}text-align:center">${e.poDate ? DS(e.poDate) : ''}</td><td style="${td}text-align:right">${N2(e.amount)}</td><td style="${td}text-align:center">${DS(e.due)}</td>${cell(e)}</tr>`).join('');
+  const tot = rows.length > 1 ? `<tr><td style="${td}font-weight:bold" colspan="${hasSt ? 5 : 4}">Total</td><td style="${td}text-align:right;font-weight:bold">${N2(total)}</td><td style="${td}" colspan="${cols - 5 - (hasSt ? 1 : 0)}"></td></tr>` : '';
+  const table = `<table style="border-collapse:collapse;font-family:Verdana,Arial,sans-serif;font-size:13px;margin:10px 0"><tr><td colspan="${cols}" style="${td}text-align:center;font-weight:bold">${E(party)}</td></tr><tr>${th('Date')}${th('Inv Num')}${hasSt ? th('State') : ''}${th('PO No')}${th('PO Date')}${th((kind === 'inv' || kind === 'ack') ? 'Amount' : 'Pending Amt')}${th('Due Date')}${lastCol ? th(lastCol, ';font-style:italic') : ''}</tr>${body}${tot}</table>`;
   const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`;
   const sign = (kind === 'inv' ? p('Thank you for your business.') : p('Thank you for your cooperation.')) + `<p style="margin:0">Best Regards,<br>Accounts Department<br>Expert Corporate Solutions</p>`;
   const inv = rows.length > 1 ? 'invoices' : 'invoice', are = rows.length > 1 ? 'are' : 'is';
@@ -116,12 +118,13 @@ const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 const getDoc = async (col: string, id: string) => (await admin.from('docs').select('data').eq('col', col).eq('id', id).maybeSingle()).data?.data ?? null;
 const putDoc = (col: string, id: string, data: unknown) => admin.from('docs').upsert({ col, id, data });
 async function threadRows(t: any) {
-  const { data } = await admin.from('docs').select('id,data').eq('col', 'entries').eq('data->>party', t.party);
+  const P: string[] = (t.parties || []).length ? t.parties : [t.party];   // a customer-group thread covers all its ledgers
+  const { data } = await admin.from('docs').select('id,data').eq('col', 'entries').in('data->>party', P);
   return (data ?? []).map((r: any) => ({ ...r.data, id: r.id })).filter((e: any) => (t.ids ?? []).includes(e.id) || (!(t.ids ?? []).length && (t.invs ?? []).includes(e.ref)));
 }
 const when = (d: Date) => d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
 
-async function sendInThread(o: { snd?: string; as?: string; t: any; id: string; party: string; to: string[]; cc: string[]; html: string; n: number; inv: string[]; ids: string[]; amount: number; by: string; byName: string; auto?: boolean; kind?: string; type?: string; contactId?: string; contactName?: string; files?: { filename: string; content: string; contentType?: string }[] }) {
+async function sendInThread(o: { parties?: string[]; snd?: string; as?: string; t: any; id: string; party: string; to: string[]; cc: string[]; html: string; n: number; inv: string[]; ids: string[]; amount: number; by: string; byName: string; auto?: boolean; kind?: string; type?: string; contactId?: string; contactName?: string; files?: { filename: string; content: string; contentType?: string }[] }) {
   // o.as: one manual reply from another ID (Santhosh 16-12-2026); the thread keeps its own From for the automatic mails
   const t = o.t, now = new Date(), S = o.as && SND[o.as] ? SND[o.as] : sndOf(t, o.snd);
   if (!S.pass) throw new Error('Mail is not set up for ' + S.user + ' (Supabase secret ' + (S.key === 'accounts' ? 'ACCOUNTS_APP_PASSWORD' : 'GMAIL_APP_PASSWORD') + ').');
@@ -144,7 +147,7 @@ async function sendInThread(o: { snd?: string; as?: string; t: any; id: string; 
   const nt = { ...(t ?? {}), party: o.party, subject: baseSubject, count: (t?.count ?? 0) + 1, refs: [...refs, msgId].slice(-30), lastId: msgId, lastAt: now.toISOString(),
     lastHtml: full.length > 300000 ? o.html : full, to: o.to, cc: o.cc, log, startedAt: t?.startedAt ?? now.toISOString(), from: o.as ? (t ? sndOf(t).user : SND[o.snd || 'finance'].user) : S.user, accUsed: !!(t?.accUsed) || S.key === 'accounts',
     contactId: t ? (t.contactId ?? '') : (o.contactId || ''), contactName: t ? (t.contactName ?? 'Main contact') : (o.contactName || 'Main contact'),
-    ids: t?.ids ?? o.ids, invs: t?.invs ?? o.inv, type: t ? (t.type ?? 'out') : (o.type || o.kind || 'out'),
+    ids: t?.ids ?? o.ids, invs: t?.invs ?? o.inv, parties: t?.parties ?? (o.parties || []), type: t ? (t.type ?? 'out') : (o.type || o.kind || 'out'),
     remCount: (t ? (t.remCount ?? Math.max(0, (t.count ?? 1) - 1)) : 0) + (o.kind === 'rem' ? 1 : 0), ackCount: (t?.ackCount ?? 0) + (t && o.kind === 'ack' ? 1 : 0), lastDay: TODAY() };
   const { error } = await putDoc('mailthread', o.id, nt);
   if (error) throw new Error('Mail sent, but saving failed: ' + error.message);
@@ -357,7 +360,7 @@ async function runCron() {
     if (!to.length) { skipped.push(t.party + ' (no mail ID)'); continue; }
     try {
       const amt = rows.reduce((a: number, e: any) => a + (e.amount || 0), 0);
-      await sendInThread({ t, id, party: t.party, to, cc, html: mailBody(t.party, await poRows(rows), k.kind, k.remN, today), n: t.count ?? 0, kind: k.kind, inv: rows.map((e: any) => e.ref), ids: rows.map((e: any) => e.id), amount: amt, by: 'auto', byName: 'Automatic', auto: true });
+      await sendInThread({ t, id, party: t.party, to, cc, html: mailBody(t.party, await poRows(rows, (t.parties || []).length > 0), k.kind, k.remN, today), n: t.count ?? 0, kind: k.kind, inv: rows.map((e: any) => e.ref), ids: rows.map((e: any) => e.id), amount: amt, by: 'auto', byName: 'Automatic', auto: true });
       await admin.from('docs').upsert({ col: 'activity', id: 'a_auto_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), data: { at: new Date().toISOString(), by: 'auto', byName: 'Automatic mail', action: 'Payment mail', detail: `${t.party}${t.contactName && t.contactName !== 'Main contact' ? ' (' + t.contactName + ')' : ''} · ${k.kind === 'rem' ? 'Reminder ' + k.remN : k.kind === 'ack' ? 'Invoice acknowledgement ' + ackLabel(k.remN) : 'Follow-up (due in ' + dmin + ' days)'} (automatic) · ${rows.length} invoice(s) ₹${Math.trunc(amt).toLocaleString('en-IN')}` } });
       sent++;
     } catch (e) { errs.push(t.party + ': ' + (e as Error).message); await putDoc('mailthread', id, { ...t, lastDay: today, autoErr: (e as Error).message }); }
@@ -445,7 +448,8 @@ Deno.serve(async (req) => {
     const kind = ['inv', 'out', 'fu', 'rem', 'ack'].includes(body.kind) ? body.kind : 'out';
     // a new thread from accounts@: only this first mail goes from accounts@ (finance@ in CC); the thread stays on finance@,
     // so the automatic reminders go from finance@ (Santhosh 16-12-2026)
-    const nt = await sendInThread({ snd: t ? S0.key : 'finance', as: S0.key, files, kind, type: t ? undefined : (body.type === 'inv' ? 'inv' : body.type === 'ack' ? 'ack' : 'out'), t, id, party, to, cc, html, n, inv: (body.inv ?? []).map(String), ids: (body.ids ?? []).map(String), amount: Number(body.amount ?? 0), by: user.id, byName: me?.name ?? '', contactId: String(body.contactId || ''), contactName: String(body.contactName || '') });
+    const parties = !t && Array.isArray(body.parties) ? body.parties.map((x: any) => String(x).trim()).filter(Boolean).slice(0, 30) : undefined;
+    const nt = await sendInThread({ parties, snd: t ? S0.key : 'finance', as: S0.key, files, kind, type: t ? undefined : (body.type === 'inv' ? 'inv' : body.type === 'ack' ? 'ack' : 'out'), t, id, party, to, cc, html, n, inv: (body.inv ?? []).map(String), ids: (body.ids ?? []).map(String), amount: Number(body.amount ?? 0), by: user.id, byName: me?.name ?? '', contactId: String(body.contactId || ''), contactName: String(body.contactName || '') });
     const key = pkey(party), c = await getDoc('contacts', key);
     const pid = nt.contactId, ppl: any[] = c?.people ?? [];
     if (pid && ppl.some((x: any) => x.id === pid)) await putDoc('contacts', key, { ...(c ?? {}), party, people: ppl.map((x: any) => x.id === pid ? { ...x, to: to.join(', '), cc: cc.join(', ') } : x) });
