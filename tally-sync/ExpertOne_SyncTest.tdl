@@ -6,7 +6,6 @@
 ;;    EO Test 2 - Send ping        : sends a tiny "hello" to ExpertOne
 ;;    EO Test 3 - Changed days     : counts the days with vouchers changed in the last 7 days (nothing is sent)
 ;;    EO Test 4 - Send today       : sends today's Day Book to ExpertOne
-;;    EO Test 5 Ping (button, Ctrl+Alt+E) : test 2 sent from a button
 ;;    EO Test 6 - Internet check   : Tally only reads a tiny answer from ExpertOne
 ;;  Press 1, then 2, then 3, then 4. If Tally shows an error or closes, tell which test number.
 ;; ============================================================================================
@@ -27,13 +26,6 @@
     Add : Item : At End : "EO Test 3 - Changed days" : Call : EOTest3
     Add : Item : At End : "EO Test 4 - Send today"   : Call : EOTest4
     Add : Item : At End : "EO Test 6 - Internet check" : Call : EOTest6
-    ;; test 5 is a button on the right side (Ctrl+Alt+E): HTTP Post the way Tally's own samples use it
-    Add : Button : EOT5Btn
-
-[Button: EOT5Btn]
-    Key    : Ctrl + Alt + E
-    Title  : "EO Test 5 Ping"
-    Action : HTTP Post : @@EOTPingUrl5 : ASCII : EOTPing : EOTErr : EOTOk
 
 ;; test 6: Tally only READS a tiny answer from ExpertOne (nothing is sent), to see if it reaches the internet
 [Collection: EOTNet]
