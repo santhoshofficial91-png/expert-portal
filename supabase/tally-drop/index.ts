@@ -76,6 +76,22 @@ Deno.serve(async (req) => {
     return reply({ ok: true });
   }
 
+  // The TDL can run on several team members' TallyPrime at once (any one open keeps the sync going), so the same
+  // day can arrive more than once. A day (or the ledger list) already received at the same or a newer Tally AlterID
+  // is not stored again; the sender still gets <STATUS>1</STATUS>.
+  const fromD = ymd(u.searchParams.get("from")), toD = ymd(u.searchParams.get("to"));
+  const altNow = int(u.searchParams.get("alter")) ?? (kind === "masters" ? am : av);
+  if (altNow != null) {
+    let q = sb.from("tally_inbox").select("id").eq("company", company).eq("kind", kind).gte("alter_id", altNow).neq("status", "failed").limit(1);
+    q = fromD ? q.eq("from_date", fromD) : q.is("from_date", null);
+    q = toD ? q.eq("to_date", toD) : q.is("to_date", null);
+    const dup = await q;
+    if (!dup.error && dup.data && dup.data.length) {
+      await sb.from("tally_sync_state").upsert(state, { onConflict: "company" });
+      return reply({ ok: true, id: dup.data[0].id, duplicate: true });
+    }
+  }
+
   // body: raw Tally XML bytes (UTF-8 or UTF-16, kept as they are), optionally gzip
   let buf = new Uint8Array(await req.arrayBuffer());
   if (/gzip/i.test(req.headers.get("content-encoding") ?? "") || (buf[0] === 0x1f && buf[1] === 0x8b)) {
@@ -96,8 +112,8 @@ Deno.serve(async (req) => {
 
   const row = {
     company, kind, path, bytes: buf.length,
-    from_date: ymd(u.searchParams.get("from")), to_date: ymd(u.searchParams.get("to")),
-    alter_id: int(u.searchParams.get("alter")),
+    from_date: fromD, to_date: toD,
+    alter_id: altNow,
   };
   const ins = await sb.from("tally_inbox").insert(row).select("id").single();
   if (ins.error) {
