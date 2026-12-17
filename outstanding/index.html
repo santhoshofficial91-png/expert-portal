@@ -2983,7 +2983,7 @@ function viewBackup(){
     <p id="bkst" role="status" aria-live="polite" class="mut" style="margin:12px 0 0">${F.bkMsg ? esc(F.bkMsg) + (L ? ` · Last backup: ${esc(new Date(L.at).toLocaleString('en-IN'))}` : '') : L ? `Last backup: ${esc(new Date(L.at).toLocaleString('en-IN'))} by ${esc(L.by || '')}` : 'No backup taken yet.'}</p>
     <p class="mut" style="margin:10px 0 0;font-size:12px">Excel: one sheet per register, easy to read. JSON: the complete copy, kept for restoring if ever needed.</p>
   </div>
-  ${isAdm() ? allXmlCard() + tfCard() : ''}`;
+  ${isAdm() ? allXmlCard() + tdCard() + tfCard() : ''}`;
 }
 /* ---------- Import all vouchers from one Tally XML (Day Book of a few months) – Admin (Santhosh, 02-12-2026) ----------
    Every voucher goes to its own register: Sales → Sales Invoice, Credit Note, Debit Note, Purchase → Purchase Invoice,
@@ -3156,7 +3156,7 @@ async function tfInit(){
   try { if (!TF.dir) TF.dir = await tfIdb('get') || null; if (TF.dir) TF.perm = await TF.dir.queryPermission({mode:'read'}); } catch(e){ TF.perm = 'denied'; }
 }
 async function tfScan(manual){
-  if (!tfOn() || TF.busy || !Store.sb || !S.me || !isAdm()) return;
+  if (!tfOn() || TF.busy || TD.busy || !Store.sb || !S.me || !isAdm()) return;
   if ((F.allX && F.allX.busy) || (F.ledRes && F.ledRes.busy) || ALLXF) return;   // a manual import is running or waiting
   await tfInit(); if (!TF.dir || TF.perm !== 'granted'){ if (S.view === 'backup'){ forceRender = true; render(); } return; }
   TF.busy = true; TF.msg = ''; if (S.view === 'backup'){ forceRender = true; render(); }
@@ -3215,6 +3215,71 @@ const TFACT = {
   tfAllow:async () => { try { TF.perm = await TF.dir.requestPermission({mode:'read'}); } catch(e){ TF.perm = 'denied'; } forceRender = true; render(); if (TF.perm === 'granted') tfScan(); },
   tfToggle:() => { const v = !tfOn(); try { localStorage.setItem('eo_tally_folder', v ? '1' : '0'); } catch(e){ toast('This browser does not allow saving the setting.'); return; } toastOk(v ? 'Folder sync is on for this computer. Keep this tab open.' : 'Folder sync is off for this computer.'); forceRender = true; render(); if (v) tfScan(); },
   tfNow:() => { if (!tfOn()){ toast('Turn folder sync on first.'); return; } if (TF.busy){ toast('Already importing. Wait a minute.'); return; } tfScan(true); }
+};
+/* ---------- Tally direct (Santhosh 17-12-2026): ExpertOne open in Chrome / Edge on the Tally on Cloud server asks TallyPrime on the same
+   server (its XML server, http://localhost:9000, "Client/Server: Both") for the Day Book of the last days of each company, and imports it
+   with the same code as "Import Tally XML (all vouchers)". While the tab is open with "Auto" on, it repeats every 30 minutes. An answer
+   that did not change since the last import is not imported again. No TDL, no file, nothing on the server to install. */
+const TD = {busy:false, msg:'', log:null, ok:null};
+const TD_URL = 'http://localhost:9000', TD_DAYS = 7;
+const TD_COS = ['BRANDITUDE CORPORATE PVT LTD 24-25', 'Expert Corporate Solutions - 24-25'];
+const tdOn = () => { try { return localStorage.getItem('eo_tally_direct') === '1'; } catch(e){ return false; } };
+const tdLog = () => TD.log || (TD.log = tfJson('eo_tally_direct_log', []));
+const tdXmlEsc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const tdD8 = d => d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+// one request to TallyPrime; the body is sent as plain text so the browser sends it without a "preflight" request
+async function tdAsk(body){
+  let r; try { r = await fetch(TD_URL, body ? {method:'POST', body} : {}); }
+  catch(e){ throw new Error('Could not reach TallyPrime at localhost:9000 from this browser (' + (e.message || e) + '). Open ExpertOne in Chrome on the Tally cloud server, keep TallyPrime open, and allow "local network" access if the browser asks.'); }
+  return xmlText(new File([await r.arrayBuffer()], 'tally.xml'));
+}
+async function tdCheck(){
+  TD.msg = 'Checking…'; forceRender = true; render();
+  try { const t = await tdAsk(); TD.ok = true; TD.msg = 'TallyPrime answered: ' + t.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120); }
+  catch(e){ TD.ok = false; TD.msg = e.message; }
+  forceRender = true; render();
+}
+async function tdRun(manual){
+  if (TD.busy || TF.busy || !Store.sb || !S.me || !isAdm()) return;
+  if (!manual && !tdOn()) return;
+  if ((F.allX && F.allX.busy) || (F.ledRes && F.ledRes.busy) || ALLXF) return;   // a manual import is running or waiting
+  TD.busy = true; TD.msg = ''; if (S.view === 'backup'){ forceRender = true; render(); }
+  const log = tdLog(), done = tfJson('eo_tally_direct_done', {}), to = new Date(), from = new Date(Date.now() - TD_DAYS * 86400000);
+  try {
+    for (const co of TD_COS){
+      const req = `<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER><BODY><EXPORTDATA><REQUESTDESC><REPORTNAME>Day Book</REPORTNAME><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVFROMDATE>${tdD8(from)}</SVFROMDATE><SVTODATE>${tdD8(to)}</SVTODATE><SVCURRENTCOMPANY>${tdXmlEsc(co)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC></EXPORTDATA></BODY></ENVELOPE>`;
+      const text = await tdAsk(req); TD.ok = true;
+      let ok, res;
+      if (!/<VOUCHER\b/.test(text)){
+        const err = (text.match(/<LINEERROR>([^<]*)</i) || [])[1];
+        ok = !err; res = err ? 'Tally: ' + err + ' (is this company open in TallyPrime?)' : 'No voucher in the last ' + TD_DAYS + ' days.';
+      } else {
+        const file = new File([text], `Tally Day Book ${co}.xml`, {type:'text/xml'}), hash = await tfHash(file);
+        if (done[co] === hash) continue;   // same answer as last time: nothing changed in Tally
+        ({ok, res} = await tsImportFile(file, 'vouchers', co));
+        if (ok){ done[co] = hash; tfSave('eo_tally_direct_done', done); logAct('Backup', `Tally direct: Day Book of ${co} imported`).catch(() => {}); }
+      }
+      log.unshift({at:Date.now(), name:co, ok, res:String(res || '').slice(0, 600)}); log.length = Math.min(log.length, 15); tfSave('eo_tally_direct_log', log);
+    }
+  } catch(e){ TD.ok = false; TD.msg = e.message || String(e); }
+  finally { TD.busy = false; }
+  if (S.view === 'backup'){ forceRender = true; render(); }
+}
+setInterval(() => tdRun(), 30 * 60000); setTimeout(() => tdRun(), 30000);
+function tdCard(){
+  const on = tdOn(), log = tdLog();
+  const rows = log.map(x => `<tr><td>${esc(tsWhen(x.at))}</td><td>${esc(x.name)}</td><td>${x.ok ? '✅ Done' : '⚠️ Not imported'}</td><td class="wrap">${esc(x.res)}</td></tr>`).join('');
+  return `<div class="card" style="max-width:960px;margin-top:14px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Tally direct (every 30 minutes)</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="tdCheck">Check Tally</button><button class="btn" data-act="tdNow" ${TD.busy ? 'disabled' : ''}>${TD.busy ? 'Importing…' : 'Import now'}</button><button class="btn ${on ? '' : 'pri'}" data-act="tdToggle">${on ? 'Turn auto off' : 'Turn auto on'}</button></div></div>
+    <p class="mut" style="margin:6px 0 10px">Use this only in Chrome / Edge on the Tally cloud server, with TallyPrime open (Client/Server: Both, port 9000). ExpertOne asks TallyPrime for the Day Book of the last ${TD_DAYS} days of ${TD_COS.map(esc).join(' and ')} and imports it. ${on ? '<b style="color:#067647">Auto is ON on this computer: keep this tab open.</b>' : '<b>Auto is off on this computer.</b>'}</p>
+    ${TD.msg ? `<div class="note ${TD.ok ? 'good' : ''}" style="margin-bottom:10px">${esc(TD.msg)}</div>` : ''}
+    ${rows ? `<div class="tw" style="max-height:360px;overflow:auto"><table><thead><tr><th>When</th><th>Company</th><th>Status</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+  </div>`;
+}
+const TDACT = {
+  tdCheck:() => tdCheck(),
+  tdNow:() => { if (TD.busy || TF.busy){ toast('Already importing. Wait a minute.'); return; } tdRun(true); },
+  tdToggle:() => { const v = !tdOn(); try { localStorage.setItem('eo_tally_direct', v ? '1' : '0'); } catch(e){ toast('This browser does not allow saving the setting.'); return; } toastOk(v ? 'Tally direct is on for this computer. Keep this tab open.' : 'Tally direct is off for this computer.'); forceRender = true; render(); if (v) tdRun(); }
 };
 /* ---------- QR labels for GRN and Physical Stock (3 labels across, thermal label printer) ---------- */
 const QRDEF = {w:32, h:25, gap:3, cols:3, side:1};   // mm — TVS LP 46 Neo (203 DPI, 108 mm head), 32×25 mm 3-up roll (104 mm). Change in the label window, kept on this computer
@@ -7930,7 +7995,7 @@ const INWACT = {
     if (!await dlvAsk('Cancel this inward request?', `${r.no}: its quantity goes back to pending on ${r.poNo}. The request stays in the records as Cancelled.`, 'Cancel request', 'Keep it', true)) return;
     try { await Store.set('inw', r.id, {...r, status:'Cancelled', log:[...(r.log || []), {at:nowISO(), by:S.me, what:'Cancelled'}]}); } catch(e){ toast('Could not cancel: ' + (e.message || e)); return; } forceRender = true; render(); }
 };
-Object.assign(ACT, MATACT, ENQXACT, EGMACT); Object.assign(ACT, SMACT); Object.assign(ACT, INWACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, PDACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT); Object.assign(ACT, TFACT);
+Object.assign(ACT, MATACT, ENQXACT, EGMACT); Object.assign(ACT, SMACT); Object.assign(ACT, INWACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, PDACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT); Object.assign(ACT, TFACT, TDACT);
 let armed = null;
 function confirmDel(t, text){ if (armed === t.dataset.id){ armed = null; return true; } armed = t.dataset.id; t.textContent = 'Click again to confirm'; setTimeout(() => { if (armed === t.dataset.id){ armed = null; if (t.isConnected) t.textContent = 'Delete'; } }, 4000); return false; }
 document.addEventListener('click', ev => {
