@@ -50,6 +50,10 @@ const REQ_START = '2026-12-16T09:30:00Z';   // requests raised before this got n
 const secOf = (mail: string) => { const k = String(mail || '').split('@')[0].toUpperCase().replace(/[^A-Z0-9]/g, ''); const all = Object.keys(Deno.env.toObject()), more = all.filter((n) => k.length >= 3 && n.toUpperCase().replace(/[^A-Z0-9]/g, '').includes(k) && /PASS|APP|GMAIL/i.test(n)).sort();   // e.g. "Rahul_Gmail APP"
   for (const n of ['MAIL_PASS_' + k, k + '_APP_PASSWORD', ...more]) { const v = (Deno.env.get(n) || '').replace(/\s+/g, ''); if (v) return { n, v }; } return { n: '', v: '' }; };
 const passOf = (mail: string) => secOf(mail).v;
+const prodOf = (L: any[]) => L.length === 1 ? String(L[0].name || '').replace(/\s*-\s*\d{4,6}(-[A-Z])?\s*$/i, '').trim().slice(0, 45) : 'Multi products';
+const enqOf = (r: any) => r.enq || [...new Set(((r.lines || []) as any[]).map((l) => l.enq).filter(Boolean))].join(', ');
+const reqSubj = (r: any) => `Inward Request – ${r.no} – ${r.poNo} – ${prodOf(r.lines || [])}${enqOf(r) ? ' – ENQ ' + enqOf(r) : ''}`;
+const reqMsgId = (id: string) => `<inw-req-${String(id).replace(/[^A-Za-z0-9_-]/g, '')}@expertcorporatesolutions.com>`;
 async function sendReq(id: string, by: string, auto: boolean) {
   const r = await getDoc('inw', id);
   if (!r) throw new Error('Inward request not found');
@@ -74,9 +78,11 @@ async function sendReq(id: string, by: string, auto: boolean) {
   const att: any[] = [];
   for (const f of (r.files || []).slice(0, 3)) { const q = await admin.storage.from('pr-files').download('inw/' + id + '/' + f); if (!q.error && q.data) att.push({ filename: String(f).replace(/^[0-9a-z]{6,12}_/, ''), content: new Uint8Array(await q.data.arrayBuffer()) }); }
   const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: from, pass } });
-  await tr.sendMail({ from: { name: (own ? (ex?.name || 'Purchase') : 'Purchase Team') + ' - Expert Corporate Solutions', address: from }, to, cc, replyTo: own ? undefined : exMail || undefined,
-    subject: `Inward Request – ${r.no} – ${r.poNo} – ${prodS}${enq ? ' – ENQ ' + enq : ''}`, html, attachments: att });
-  const reqMail = { at: new Date().toISOString(), from, to, cc, by, auto, files: att.length };
+  const subject = reqSubj(r), replyTo = own ? '' : exMail;
+  const info = await tr.sendMail({ from: { name: (own ? (ex?.name || 'Purchase') : 'Purchase Team') + ' - Expert Corporate Solutions', address: from }, to, cc, replyTo: replyTo || undefined,
+    messageId: reqMsgId(id), subject, html, attachments: att });
+  // saved so the Stock Received mail can go as a reply-all on this same mail (Santhosh 17-12-2026)
+  const reqMail = { at: new Date().toISOString(), from, to, cc, replyTo, subject, msgId: String(info?.messageId || reqMsgId(id)), by, auto, files: att.length };
   await putInw(id, { reqMail });
   return reqMail;
 }
@@ -99,9 +105,13 @@ async function sendOne(id: string, by: string, auto: boolean) {
   const sign = `<p style="margin:0">Regards,<br>Saikaran<br>Inward / Delivery Team<br>Expert Corporate Solutions</p></div>`;
 
   // 1. full mail – purchase side
-  const to1 = [mailOf(ex) || mailOf(mg)].filter(Boolean);
+  /* Santhosh 17-12-2026: the Stock Received mail goes as a REPLY-ALL on the inward request mail (same thread): To the one who
+     sent the request (the executive, or accounts3@ → the executive it was sent for), CC everyone on that mail plus the usual list. */
+  const RQ = r.reqMail && r.reqMail.at ? r.reqMail : null;
+  const to1 = uniq([RQ ? (RQ.replyTo || (low(RQ.from) === low(ACC3) ? mailOf(ex) : RQ.from)) : '', mailOf(ex) || mailOf(mg)], [from]).slice(0, 1);
   if (!to1.length) throw new Error('No mail ID for the executive who sent the request (add it in Users)');
-  const cc1 = uniq([mailOf(mg), ...FULL_CC], [...to1, from]);
+  const cc1 = uniq([...(RQ ? [RQ.from, ...(RQ.to || []), ...(RQ.cc || [])] : []), mailOf(mg), ...FULL_CC], [...to1, from]);
+  const thr = RQ ? { inReplyTo: RQ.msgId || reqMsgId(id), references: [RQ.msgId || reqMsgId(id)], subject: 'Re: ' + (RQ.subject || reqSubj(r)) } : null;
   // damaged / short / excess per product, typed at receiving (14-12-2026); older receipts: from received vs inward qty
   const Q = (l: any) => l.shortQty != null ? { d: r2(l.dmgQty), s: r2(l.shortQty), x: r2(l.excessQty) } : { d: 0, s: Math.max(0, r2(l.qty - l.rcvQty)), x: Math.max(0, r2(l.rcvQty - l.qty)) };
   const short = L.filter((l) => { const q = Q(l); return q.d || q.s || q.x; });
@@ -110,11 +120,11 @@ async function sendOne(id: string, by: string, auto: boolean) {
     [r.mode === 'Courier' ? 'Courier' : 'Transporter', r.carrier], ['LR number', r.lrNo], ['LR date', r.lrDate ? fd(r.lrDate) : ''], ['Sales executive', se?.name || ''], ['Received by', rcvBy?.name || ''],
     ...(rc.qc ? [['QC', rc.qc === 'Checked' ? 'QC checked' : 'QC not checked'], ['QC remarks', rc.qcRemarks]] : [['Remarks', rc.remarks]]), ...chL.map(([k, lab]) => [lab, 'Rs ' + (+ch[k]).toLocaleString('en-IN', { minimumFractionDigits: 2 })])].filter(([, v]) => String(v || '').trim());
   const html1 = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000"><p style="margin:0 0 12px">Dear ${E(ex?.name || 'Team')},</p>` +
-    `<p style="margin:0 0 12px">The stock below has been received.${short.length ? ' <b style="color:#b42318">Some products are damaged, short or excess – please check.</b>' : ''}${(rc.photos || []).length ? ` ${(rc.photos || []).length} photo(s) of the stock are in the portal (Inward Request → Received Stock).` : ''}</p>` +
+    `<p style="margin:0 0 12px">${RQ ? `The stock for this inward request (${E(r.no)}) has been received on <b>${E(rd)}</b>.` : 'The stock below has been received.'}${short.length ? ' <b style="color:#b42318">Some products are damaged, short or excess – please check.</b>' : ''}${(rc.photos || []).length ? ` ${(rc.photos || []).length} photo(s) of the stock are in the portal (Inward Request → Received Stock).` : ''}</p>` +
     `<p style="margin:0 0 12px">${kv.map(([k, v]) => `${E(k)}: <b>${E(v)}</b>`).join('<br>')}</p>` +
     table(['Received date', 'ENQ', 'Supplier', 'Customer', 'Product', 'Inward request qty', 'Received qty', 'Damaged qty', 'Short qty', 'Excess qty', 'Master cartons'], L.map((l) => { const q = Q(l), red = (v: number) => v ? `<b style="color:#b42318">${E(v)}</b>` : '-';
       return [E(rdd), E(l.enq || '-'), E(r.supName), E(l.cust || cust), E(l.name), `${E(l.qty)} ${E(l.unit || '')}`, `<b>${E(l.rcvQty)}</b> ${E(l.unit || '')}`, red(q.d), red(q.s), red(q.x), E(l.ctn || '-')]; }), [5, 6, 7, 8, 9, 10]) + sign;
-  await tr.sendMail({ from: fromN, to: to1, cc: cc1, subject: `Stock Received – ${r.no} – ${r.poNo} – ${prodS}${enq ? ' – ENQ ' + enq : ''}`, html: html1 });
+  await tr.sendMail({ from: fromN, to: to1, cc: cc1, html: html1, ...(thr || { subject: `Stock Received – ${r.no} – ${r.poNo} – ${prodS}${enq ? ' – ENQ ' + enq : ''}` }) });
 
   // 2. sales mail – only date, ENQ, product, inward qty, received qty (no supplier, no PO)
   let sales: any = null;
@@ -128,7 +138,7 @@ async function sendOne(id: string, by: string, auto: boolean) {
     sales = { to: to2, cc: cc2 };
   }
   const cur = await getDoc('inw', id), at = new Date().toISOString();
-  await putInw(id, { mail: { at, from, to: to1, cc: cc1, sales, by, auto, sends: ((cur?.mail?.sends as number) || 0) + 1 } });
+  await putInw(id, { mail: { at, from, to: to1, cc: cc1, reply: !!thr, sales, by, auto, sends: ((cur?.mail?.sends as number) || 0) + 1 } });
   return { from, to: to1, cc: cc1, sales };
 }
 
