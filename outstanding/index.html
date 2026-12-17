@@ -2983,7 +2983,7 @@ function viewBackup(){
     <p id="bkst" role="status" aria-live="polite" class="mut" style="margin:12px 0 0">${F.bkMsg ? esc(F.bkMsg) + (L ? ` · Last backup: ${esc(new Date(L.at).toLocaleString('en-IN'))}` : '') : L ? `Last backup: ${esc(new Date(L.at).toLocaleString('en-IN'))} by ${esc(L.by || '')}` : 'No backup taken yet.'}</p>
     <p class="mut" style="margin:10px 0 0;font-size:12px">Excel: one sheet per register, easy to read. JSON: the complete copy, kept for restoring if ever needed.</p>
   </div>
-  ${isAdm() ? allXmlCard() : ''}`;
+  ${isAdm() ? allXmlCard() + tfCard() : ''}`;
 }
 /* ---------- Import all vouchers from one Tally XML (Day Book of a few months) – Admin (Santhosh, 02-12-2026) ----------
    Every voucher goes to its own register: Sales → Sales Invoice, Credit Note, Debit Note, Purchase → Purchase Invoice,
@@ -3046,12 +3046,12 @@ const ALLX_HL = {other:'Other voucher types (e.g. Contra, Physical Stock)'};
 const yieldUI = () => new Promise(ok => setTimeout(ok, 0));
 // A Day Book of a few months is a big file: it is split once into one small XML per register (no freezing), and each
 // register's own import then reads only its own vouchers (Santhosh, 02-12-2026: "Page Unresponsive" while reading).
-async function allXmlRead(inp){
-  const file = inp.files[0]; if (!file) return; inp.value = ''; if (!isAdm()) return;
-  F.allX = {busy:true, msg:`Reading ${file.name}…`, steps:[]}; forceRender = true; render(); await yieldUI();
-  let text; try { text = await xmlText(file); } catch(e){ F.allX = {msg:'Could not read this file: ' + (e.message || e), steps:[]}; forceRender = true; render(); return; }
+// read a Day Book XML and split it per register: {file, co, steps, files, held, tot}, or {msg} when there is nothing to import
+// (also used by Tally auto sync; coName = the Tally company when the file has no <SVCURRENTCOMPANY>)
+async function allXmlPrep(file, coName){
+  let text; try { text = await xmlText(file); } catch(e){ return {msg:'Could not read this file: ' + (e.message || e)}; }
   text = text.replace(/^﻿/, '');
-  const cur = (text.match(/<SVCURRENTCOMPANY>([^<]*)</i) || [])[1] || '', co = /branditude|excoso/i.test(cur) ? 'B' : /expert/i.test(cur) ? 'E' : curCo();
+  const cur = (text.match(/<SVCURRENTCOMPANY>([^<]*)</i) || [])[1] || String(coName || '').replace(/&/g, '&amp;'), co = /branditude|excoso/i.test(cur) ? 'B' : /expert/i.test(cur) ? 'E' : curCo();
   const G = {}, cnt = {}; let pos = 0, nb = 0; const len = text.length;
   while (true){
     const a = text.indexOf('<TALLYMESSAGE', pos); if (a < 0) break;
@@ -3067,11 +3067,19 @@ async function allXmlRead(inp){
   const head = `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${cur.replace(/&(?!amp;|lt;|gt;|quot;|apos;|#)/g, '&amp;')}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA>`, tail = '</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>';
   const steps = ALLX.filter(a => cnt[a.k] && (!a.co || a.co === co)).map(a => ({k:a.k, lab:a.lab, n:cnt[a.k], st:'wait'}));
   const held = [...ALLX.filter(a => cnt[a.k] && a.co && a.co !== co).map(a => `${a.lab}: ${cnt[a.k].toLocaleString('en-IN')} (the app keeps these in ${COS[a.co].name}; import them from that company's Day Book)`), ...Object.keys(ALLX_HL).filter(k => cnt[k]).map(k => `${ALLX_HL[k]}: ${cnt[k].toLocaleString('en-IN')}`)];
-  if (!steps.length){ F.allX = {msg:held.length ? 'Nothing to import: this file has only vouchers that are on hold (' + held.join(', ') + ').' : 'No voucher found in this XML. In Tally: Day Book → Alt+E → XML (Data Interchange).', steps:[]}; forceRender = true; render(); return; }
+  if (!steps.length) return {msg:held.length ? 'Nothing to import: this file has only vouchers that are on hold (' + held.join(', ') + ').' : 'No voucher found in this XML. In Tally: Day Book → Alt+E → XML (Data Interchange).'};
   const files = {}; steps.forEach(x => { files[x.k] = new File([head + G[x.k].join('\n') + tail], `${file.name.replace(/\.xml$/i, '')} (${x.lab}).xml`, {type:'text/xml'}); });
   text = null;
-  const tot = steps.reduce((a, x) => a + x.n, 0);
-  ALLXF = {file, co, steps, files};
+  return {file, co, steps, files, held, tot:steps.reduce((a, x) => a + x.n, 0)};
+}
+async function allXmlRead(inp){
+  const file = inp.files[0]; if (!file) return; inp.value = ''; if (!isAdm()) return;
+  if (TF.busy){ toast('Tally folder sync is importing now. Try again in a minute.'); return; }
+  F.allX = {busy:true, msg:`Reading ${file.name}…`, steps:[]}; forceRender = true; render(); await yieldUI();
+  const P = await allXmlPrep(file);
+  if (!P.steps){ F.allX = {msg:P.msg, steps:[]}; forceRender = true; render(); return; }
+  const {co, steps, held, tot} = P;
+  ALLXF = {file, co, steps, files:P.files};
   F.allX = {busy:false, msg:`${file.name} · ${COS[co].name} · ${tot.toLocaleString('en-IN')} vouchers to import. Check the list, then press Start import.`, steps}; forceRender = true; render();
   openModal(`<h2>Import ${tot.toLocaleString('en-IN')} vouchers?</h2><p>From <b>${esc(file.name)}</b> into <b>${COS[co].name}</b>:</p><ul style="margin:6px 0 10px 18px">${steps.map(x => `<li>${esc(x.lab)}: <b>${x.n.toLocaleString('en-IN')}</b></li>`).join('')}</ul>${held.length ? `<p class="mut">On hold, not imported: ${esc(held.join(' · '))}</p>` : ''}<p class="mut">Keep this page open until it shows 100%. Vouchers already in the app are skipped or updated.</p><div class="acts"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="allXGo">Start import</button></div>`);
 }
@@ -3095,6 +3103,119 @@ async function allXmlGo(){
   forceRender = true; render();
 }
 document.addEventListener('change', ev => { if (ev.target.id === 'allxml') allXmlRead(ev.target); });
+/* ---------- shared by the Tally folder sync below */
+const tsCo = name => /branditude|excoso/i.test(name) ? 'B' : /expert/i.test(name) ? 'E' : curCo();
+// one Tally XML (kind 'vouchers' = Day Book, 'masters' = List of Accounts) → imported with the manual import code: {ok, res}
+async function tsImportFile(file, kind, company){
+  let ok = false, res = ''; const co0 = F.co;
+  try {
+    if (kind === 'vouchers'){
+      const P = await allXmlPrep(file, company);
+      if (!P.steps){ ok = true; res = P.msg; }   // nothing to import here (e.g. only Contra) is not a failure
+      else { ALLXF = P; await allXmlGo(); const R = F.allX || {}; ok = !(R.steps || []).some(x => x.st === 'bad'); res = (R.steps || []).map(x => `${x.lab} ${x.n}: ${x.msg || ''}`).join(' · '); }
+    } else {
+      F.co = tsCo(company); F.ledRes = null; await ledXmlFile({files:[file], value:''});
+      const R = F.ledRes || {}; ok = !R.bad && !!R.msg; res = R.msg || 'Ledgers: nothing imported (is this Admin allowed to import ledgers?)';
+    }
+  } catch(e){ res = 'Stopped: ' + (e.message || e); }
+  finally { F.co = co0; try { localStorage.setItem('eo_co', co0); } catch(e){} }
+  return {ok, res};
+}
+const tsWhen = t => t ? new Date(t).toLocaleString('en-IN', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'}) : '';
+/* ---------- Tally folder sync (Santhosh 17-12-2026). Tally on Cloud: Tally itself cannot reach the internet and its Export cannot be
+   started from a TDL, but a TDL can write a file, and Edge on the same cloud server opens ExpertOne. So ExpertOne_FolderSync.tdl writes,
+   every 30 minutes, EO_<Expert|Branditude>_DayBook.xml (vouchers of the last days) into the Tally export folder on the cloud server, and
+   ExpertOne open in Edge on that server (signed in as Admin) watches the folder: a file that changed is imported within 2 minutes with
+   the same code as "Import Tally XML (all vouchers)". A file whose content did not change is not imported again. */
+const TF = {dir:null, perm:'', busy:false, msg:'', log:null, seen:{}, init:false};
+const tfOn = () => { try { return localStorage.getItem('eo_tally_folder') === '1'; } catch(e){ return false; } };
+const tfStore = mode => new Promise((ok, no) => { try { const r = indexedDB.open('eo_tally_folder', 1); r.onupgradeneeded = () => r.result.createObjectStore('h'); r.onsuccess = () => ok(r.result.transaction('h', mode).objectStore('h')); r.onerror = () => no(r.error); } catch(e){ no(e); } });
+const tfIdb = (op, v) => tfStore(op === 'get' ? 'readonly' : 'readwrite').then(st => new Promise(ok => { const q = op === 'get' ? st.get('dir') : st.put(v, 'dir'); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); }));
+const tfJson = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || '') || d; } catch(e){ return d; } };
+const tfSave = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} };
+const tfLog = () => TF.log || (TF.log = tfJson('eo_tally_folder_log', []));
+// ExpertOne_FolderSync.tdl writes the Day Book with OPEN FILE / WRITE FILE LINE (Tally's Export cannot be started from a TDL
+// on Tally on Cloud): text in CDATA, dates as Tally shows them (17-Dec-2026), amounts maybe "1,000.00 Dr", <VOUCHER> without
+// attributes. This makes it the same as Tally's XML (Data Interchange) export, which the importers read.
+function tfFix(t){
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const ymd8 = v => { v = String(v || '').trim(); let m; if (/^\d{8}$/.test(v)) return v;
+    if ((m = /^(\d{1,2})[- ]([A-Za-z]{3})[a-z]*[- ,]+(\d{2,4})$/.exec(v))){ const mo = MONS.findIndex(x => x.toLowerCase() === m[2].toLowerCase()) + 1; if (mo) return (m[3].length === 2 ? '20' + m[3] : m[3]) + String(mo).padStart(2, '0') + m[1].padStart(2, '0'); }
+    return ''; };
+  const amt = v => { v = String(v || '').replace(/,/g, '').trim(); const m = v.match(/-?\d+(?:\.\d+)?/); if (!m) return v; let n = +m[0];
+    if (/\bDr\b/i.test(v)) n = -Math.abs(n); else if (/\bCr\b/i.test(v)) n = Math.abs(n); else if (/^\(-\)/.test(v)) n = -Math.abs(n); return n.toFixed(2); };
+  t = t.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (m, x) => esc(x.trim()));
+  t = t.replace(/<(DATE|REFERENCEDATE|BILLDATE)>([^<]*)<\/\1>/g, (m, k, v) => `<${k}>${ymd8(v)}</${k}>`);
+  t = t.replace(/<AMOUNT>([^<]*)<\/AMOUNT>/g, (m, v) => `<AMOUNT>${amt(v)}</AMOUNT>`);
+  t = t.replace(/<VOUCHER>(\s*<DATE>[^<]*<\/DATE>\s*<VOUCHERTYPENAME>([^<]*)<\/VOUCHERTYPENAME>)/g, (m, rest, ty) => `<VOUCHER VCHTYPE="${ty.replace(/"/g, '&quot;')}" ACTION="Create">${rest}`);
+  return t;
+}
+async function tfHash(file){ const h = await crypto.subtle.digest('SHA-256', await file.arrayBuffer()); return [...new Uint8Array(h)].map(x => x.toString(16).padStart(2, '0')).join(''); }
+async function tfInit(){
+  if (!window.showDirectoryPicker) return;
+  try { if (!TF.dir) TF.dir = await tfIdb('get') || null; if (TF.dir) TF.perm = await TF.dir.queryPermission({mode:'read'}); } catch(e){ TF.perm = 'denied'; }
+}
+async function tfScan(manual){
+  if (!tfOn() || TF.busy || !Store.sb || !S.me || !isAdm()) return;
+  if ((F.allX && F.allX.busy) || (F.ledRes && F.ledRes.busy) || ALLXF) return;   // a manual import is running or waiting
+  await tfInit(); if (!TF.dir || TF.perm !== 'granted'){ if (S.view === 'backup'){ forceRender = true; render(); } return; }
+  TF.busy = true; TF.msg = ''; if (S.view === 'backup'){ forceRender = true; render(); }
+  const done = tfJson('eo_tally_folder_done', {}), log = tfLog();
+  try {
+    // only the files ExpertOne_FolderSync.tdl writes (EO_<company>_DayBook.xml); other exports in the same folder are left alone
+    const todo = [];
+    for await (const h of TF.dir.values()){
+      if (h.kind !== 'file' || !/^EO_.+\.xml$/i.test(h.name)) continue;
+      const f = await h.getFile(), sig = f.size + '|' + f.lastModified, d = done[h.name] || {};
+      if (d.sig === sig) continue;
+      // Tally may still be writing it: wait until it is 30 seconds old and the same on two looks
+      if (!manual && (TF.seen[h.name] !== sig || Date.now() - f.lastModified < 30000)){ TF.seen[h.name] = sig; continue; }
+      const hash = await tfHash(f);
+      if (d.ok && d.hash === hash){ done[h.name] = {...d, sig}; tfSave('eo_tally_folder_done', done); continue; }   // same content as last time
+      let text = await xmlText(f), file = f;
+      if (text.includes('<![CDATA[')){ text = tfFix(text); file = new File([text], f.name, {type:'text/xml'}); }   // written by ExpertOne_FolderSync.tdl
+      const kind = /<VOUCHER\b/.test(text) ? 'vouchers' : /<LEDGER\b/.test(text) ? 'masters' : '';
+      const company = (text.match(/<SVCURRENTCOMPANY>([^<]*)</i) || [])[1] || (h.name.match(/^EO_([^_]+)_/i) || [])[1] || '';
+      todo.push({h, f:file, lm:f.lastModified, sig, hash, kind, company});
+    }
+    todo.sort((a, b) => (a.kind === 'masters' ? 0 : 1) - (b.kind === 'masters' ? 0 : 1) || a.lm - b.lm);   // ledgers first, so a new party is there before its vouchers
+    for (const {h, f, sig, hash, kind, company} of todo){
+      const r = kind ? await tsImportFile(new File([f], f.name, {type:'text/xml'}), kind, company) : {ok:false, res:'Not a Tally Day Book or List of Accounts XML (export with Format: XML (Data Interchange)).'};
+      done[h.name] = {sig, hash, ok:r.ok, at:Date.now()}; tfSave('eo_tally_folder_done', done);   // a failed file is tried again when Tally writes it again
+      log.unshift({at:Date.now(), name:h.name, ok:r.ok, res:String(r.res || '').slice(0, 600)}); log.length = Math.min(log.length, 15); tfSave('eo_tally_folder_log', log);
+      if (r.ok) logAct('Backup', `Tally folder sync: ${h.name} imported`).catch(() => {});
+    }
+  } catch(e){ TF.msg = 'Folder sync stopped: ' + (e.message || e) + '. It tries again in 2 minutes.'; }
+  finally { TF.busy = false; }
+  if (S.view === 'backup'){ forceRender = true; render(); }
+}
+setInterval(() => tfScan(), 120000); setTimeout(() => tfScan(), 25000);
+function tfCard(){
+  const sup = !!window.showDirectoryPicker, on = tfOn(), log = tfLog();
+  if (sup && !TF.init){ TF.init = true; tfInit().then(() => { forceRender = true; render(); }); }
+  const name = TF.dir ? TF.dir.name : '';
+  const state = !sup ? '<b style="color:#b42318">This browser cannot watch a folder. Open ExpertOne in Google Chrome or Microsoft Edge on this computer.</b>'
+    : !TF.dir ? '<b>No folder chosen on this computer yet.</b>'
+    : TF.perm !== 'granted' ? `<b style="color:#b42318">The browser needs your OK again to read the folder “${esc(name)}”.</b> Press Allow folder (choose “Allow on every visit” if Chrome offers it).`
+    : on ? `<b style="color:#067647">Watching the folder “${esc(name)}” on this computer${TF.busy ? ' · importing now…' : ''}.</b> Keep this tab open (signed in as Admin); a changed file is imported within 2 minutes.`
+    : `<b>Folder “${esc(name)}” chosen, but folder sync is off on this computer.</b>`;
+  const rows = log.map(x => `<tr><td>${esc(tsWhen(x.at))}</td><td>${esc(x.name)}</td><td>${x.ok ? '✅ Imported' : '⚠️ Not imported'}</td><td class="wrap">${esc(x.res)}</td></tr>`).join('');
+  return `<div class="card" style="max-width:960px;margin-top:14px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Tally folder sync (every 30 minutes)</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${sup ? `<button class="btn" data-act="tfPick">${TF.dir ? 'Change folder' : 'Choose folder'}</button>${TF.dir && TF.perm !== 'granted' ? '<button class="btn pri" data-act="tfAllow">Allow folder</button>' : ''}${TF.dir && TF.perm === 'granted' ? `<button class="btn" data-act="tfNow">Import now</button><button class="btn ${on ? '' : 'pri'}" data-act="tfToggle">${on ? 'Turn folder sync off' : 'Turn folder sync on'}</button>` : ''}` : ''}</div></div>
+    <p class="mut" style="margin:6px 0 10px">ExpertOne_FolderSync.tdl in TallyPrime writes EO_Expert_DayBook.xml / EO_Branditude_DayBook.xml every 30 minutes into the Tally export folder (D:\\cloudprimeuser\\BRANDITUDE\\santhosh\\export). Open ExpertOne in Edge on the Tally cloud server, choose that folder here once and keep the tab open. ${state}</p>
+    ${TF.msg ? `<div class="note" style="margin-bottom:10px">${esc(TF.msg)}</div>` : ''}
+    ${rows ? `<div class="tw" style="max-height:360px;overflow:auto"><table><thead><tr><th>When</th><th>File</th><th>Status</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+  </div>`;
+}
+const TFACT = {
+  tfPick:async () => { let d; try { d = await window.showDirectoryPicker({id:'eo-tally', mode:'read'}); } catch(e){ return; }
+    TF.dir = d; TF.perm = 'granted'; try { await tfIdb('put', d); } catch(e){ toast('This browser could not remember the folder; choose it again after a reload.'); }
+    try { localStorage.setItem('eo_tally_folder', '1'); } catch(e){}
+    toastOk(`Watching “${d.name}”. Keep this tab open.`); forceRender = true; render(); tfScan(); },
+  tfAllow:async () => { try { TF.perm = await TF.dir.requestPermission({mode:'read'}); } catch(e){ TF.perm = 'denied'; } forceRender = true; render(); if (TF.perm === 'granted') tfScan(); },
+  tfToggle:() => { const v = !tfOn(); try { localStorage.setItem('eo_tally_folder', v ? '1' : '0'); } catch(e){ toast('This browser does not allow saving the setting.'); return; } toastOk(v ? 'Folder sync is on for this computer. Keep this tab open.' : 'Folder sync is off for this computer.'); forceRender = true; render(); if (v) tfScan(); },
+  tfNow:() => { if (!tfOn()){ toast('Turn folder sync on first.'); return; } if (TF.busy){ toast('Already importing. Wait a minute.'); return; } tfScan(true); }
+};
 /* ---------- QR labels for GRN and Physical Stock (3 labels across, thermal label printer) ---------- */
 const QRDEF = {w:32, h:25, gap:3, cols:3, side:1};   // mm — TVS LP 46 Neo (203 DPI, 108 mm head), 32×25 mm 3-up roll (104 mm). Change in the label window, kept on this computer
 const qrSet = () => { try { return {...QRDEF, ...JSON.parse(localStorage.getItem('qr_label') || '{}')}; } catch(e){ return {...QRDEF}; } };
@@ -7809,7 +7930,7 @@ const INWACT = {
     if (!await dlvAsk('Cancel this inward request?', `${r.no}: its quantity goes back to pending on ${r.poNo}. The request stays in the records as Cancelled.`, 'Cancel request', 'Keep it', true)) return;
     try { await Store.set('inw', r.id, {...r, status:'Cancelled', log:[...(r.log || []), {at:nowISO(), by:S.me, what:'Cancelled'}]}); } catch(e){ toast('Could not cancel: ' + (e.message || e)); return; } forceRender = true; render(); }
 };
-Object.assign(ACT, MATACT, ENQXACT, EGMACT); Object.assign(ACT, SMACT); Object.assign(ACT, INWACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, PDACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
+Object.assign(ACT, MATACT, ENQXACT, EGMACT); Object.assign(ACT, SMACT); Object.assign(ACT, INWACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, PDACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT); Object.assign(ACT, TFACT);
 let armed = null;
 function confirmDel(t, text){ if (armed === t.dataset.id){ armed = null; return true; } armed = t.dataset.id; t.textContent = 'Click again to confirm'; setTimeout(() => { if (armed === t.dataset.id){ armed = null; if (t.isConnected) t.textContent = 'Delete'; } }, 4000); return false; }
 document.addEventListener('click', ev => {
