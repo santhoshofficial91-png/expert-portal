@@ -30,7 +30,7 @@
     ;; test 5 is a button on the right side (Ctrl+Alt+E): HTTP Post the way Tally's own samples use it
     Add : Button : EOT5Btn
 
-[Key: EOT5Btn]
+[Button: EOT5Btn]
     Key    : Ctrl + Alt + E
     Title  : "EO Test 5 Ping"
     Action : HTTP Post : @@EOTPingUrl5 : ASCII : EOTPing : EOTErr : EOTOk
