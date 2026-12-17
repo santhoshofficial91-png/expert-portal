@@ -5735,6 +5735,10 @@ function aclCol(u, id){
 const aclDoc = () => { const x = D.acl.get('matrix'); return x && x.rows && x.cols ? x : null; };
 const NAV_G0 = {};
 NAV.forEach(n => { NAV_G0[n[0]] = n[3]; n[3] = () => aclGate(n[0]); });
+// View-only Sub Admin (Prabu): every list / register / report page opens for viewing, even ones a Sub Admin role does not open by itself
+// (Purchase Order List, Purchase Register, Sales Order / Invoice registers ...). Create pages, alerts, mails, backup and the branch pages are hidden from him.
+const VO_NO = /(_new|^create|^wa|^mail|^backup|^inv_item|^por_mine|^pb_up|^dlv_my|^edits|^activity)$|^cb_/;
+NAV.forEach(n => { const g = n[3], k = n[0]; n[3] = () => VIEWONLY() ? !VO_NO.test(k) : g(); });
 function g0(k){ try { return !!(NAV_G0[k] && NAV_G0[k]()); } catch(e){ return false; } }
 function aclGate(k){
   const orig = g0(k), A = aclDoc(); if (!A) return orig;
