@@ -653,6 +653,20 @@ const isAdm = () => role() === 'Admin';
 const canMEdit = () => isAdm() || (BRM && canCbe()) || /^abinaya$/i.test(String(me()?.name || '').trim());
 const canInv = () => isAdm() || (role() === 'Sub Admin' && !!me()?.canStatus);
 const isTop = () => role() === 'Admin' || role() === 'Sub Admin';
+/* View-only Sub Admin (Santhosh 17-12-2026, Prabu): sees everything a Sub Admin sees and can export, but cannot add, edit,
+   upload, import, mail or delete. users.viewOnly = true. The database refuses his writes too (RLS is_view_only()); here the
+   edit buttons are hidden and their clicks / changes are stopped. Chat still works. */
+const VIEWONLY = () => !!(me() && me().viewOnly);
+const VO_OK = /^(nav|go[A-Z]?\w*|page|sort|tab|mTab|cusTab|fuTab|chat\w*|open\w*|\w*Open|\w*View|\w*Tog|tog\w*|toggle\w*|\w*Back|close\w*|\w*Close|x[A-Z]\w*|\w*X|\w*Xls|export\w*|\w*Export|\w*Print|clearF|regClr|dr[A-Z]\w*|mon[A-Z]\w*|led(Open|Vch|MonT|OutG|OutX|Print)|stk(Open|Mon|Y|Back|Doc)|logout|myProfile|profile|togglePw|toggleSide|coMode|coSet|cbxPick|openImg|qrOpen|inwO|gmPick|gmPickClr|gmTog|csOpen|mtype|dcol|avOpen|grpToggle|mailGrpOpen|mailOpen|mailBack|dlvFView|dlvInvView|dlvTrkV|dlvPrev|tripShow|tripPrev|cpoView|cpoTog|pbView|porView|acOpen|poOpen|matPrint|acPrint|sampleX|billExport|cusOutLed|cusOutX|annClose)$/;
+document.addEventListener('click', ev => { if (!VIEWONLY()) return; const t = ev.target.closest && ev.target.closest('[data-act]'); if (!t || VO_OK.test(t.dataset.act || '')) return;
+  ev.stopImmediatePropagation(); ev.preventDefault(); toast('View only: you can view and export, not change.'); }, true);
+document.addEventListener('change', ev => { if (!VIEWONLY()) return; const t = ev.target; if (!t || !t.matches) return;
+  if (t.matches('input[type=file]') || (t.dataset && (t.dataset.chg || t.dataset.ie || t.dataset.pbst || t.dataset.pdex != null || t.dataset.porq != null))){ ev.stopImmediatePropagation(); try { if (t.type === 'file') t.value = ''; } catch(e){} toast('View only: you can view and export, not change.'); } }, true);
+// hide what cannot be used: edit / save / delete / upload buttons and inline editors
+const voApply = () => { if (!VIEWONLY()) return; document.querySelectorAll('#app [data-act]').forEach(b => { if (!VO_OK.test(b.dataset.act || '')) b.style.display = 'none'; });
+  document.querySelectorAll('#app input[type=file]').forEach(i => { const l = i.closest('label'); (l || i).style.display = 'none'; });
+  document.querySelectorAll('#app [data-chg],#app [data-ie],#app [data-pbst],#app [data-pdex],#app [data-porq]').forEach(i => { i.disabled = true; }); };
+new MutationObserver(() => { if (VIEWONLY()) requestAnimationFrame(voApply); }).observe(document.documentElement, {childList:true, subtree:true});
 const isMgrUp = () => role() !== 'Executive';
 const uname = id => D.users.get(id)?.name || '';
 const teamExecs = m => [...D.users.values()].filter(x => x.role === 'Executive' && x.managerId === m);
