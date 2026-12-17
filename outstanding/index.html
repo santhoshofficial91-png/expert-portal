@@ -3206,19 +3206,23 @@ async function tfScan(manual){
   TF.busy = true; TF.msg = ''; if (S.view === 'backup'){ forceRender = true; render(); }
   const done = tfJson('eo_tally_folder_done', {}), log = tfLog();
   try {
-    const list = [];
-    for await (const h of TF.dir.values()) if (h.kind === 'file' && /^EO_.+\.xml$/i.test(h.name)) list.push(h);
-    // ledgers first, so a new party is there before its vouchers
-    list.sort((a, b) => (/ledger/i.test(a.name) ? 0 : 1) - (/ledger/i.test(b.name) ? 0 : 1) || a.name.localeCompare(b.name));
-    for (const h of list){
+    // any Tally XML exported into the folder (Day Book → vouchers, List of Accounts → ledgers), whatever its name
+    const todo = [];
+    for await (const h of TF.dir.values()){
+      if (h.kind !== 'file' || !/\.xml$/i.test(h.name)) continue;
       const f = await h.getFile(), sig = f.size + '|' + f.lastModified, d = done[h.name] || {};
       if (d.sig === sig) continue;
       // Tally may still be writing it: wait until it is 30 seconds old and the same on two looks
       if (!manual && (TF.seen[h.name] !== sig || Date.now() - f.lastModified < 30000)){ TF.seen[h.name] = sig; continue; }
       const hash = await tfHash(f);
       if (d.ok && d.hash === hash){ done[h.name] = {...d, sig}; tfSave('eo_tally_folder_done', done); continue; }   // same content as last time
-      const kind = /ledger/i.test(h.name) ? 'masters' : 'vouchers', company = (h.name.match(/^EO_([^_]+)_/i) || [])[1] || '';
-      const r = await tsImportFile(new File([f], f.name, {type:'text/xml'}), kind, company);
+      const text = await xmlText(f), kind = /<VOUCHER\b/.test(text) ? 'vouchers' : /<LEDGER\b/.test(text) ? 'masters' : '';
+      const company = (text.match(/<SVCURRENTCOMPANY>([^<]*)</i) || [])[1] || (h.name.match(/^EO_([^_]+)_/i) || [])[1] || '';
+      todo.push({h, f, sig, hash, kind, company});
+    }
+    todo.sort((a, b) => (a.kind === 'masters' ? 0 : 1) - (b.kind === 'masters' ? 0 : 1) || a.f.lastModified - b.f.lastModified);   // ledgers first, so a new party is there before its vouchers
+    for (const {h, f, sig, hash, kind, company} of todo){
+      const r = kind ? await tsImportFile(new File([f], f.name, {type:'text/xml'}), kind, company) : {ok:false, res:'Not a Tally Day Book or List of Accounts XML (export with Format: XML (Data Interchange)).'};
       done[h.name] = {sig, hash, ok:r.ok, at:Date.now()}; tfSave('eo_tally_folder_done', done);   // a failed file is tried again when Tally writes it again
       log.unshift({at:Date.now(), name:h.name, ok:r.ok, res:String(r.res || '').slice(0, 600)}); log.length = Math.min(log.length, 15); tfSave('eo_tally_folder_log', log);
       if (r.ok) logAct('Backup', `Tally folder sync: ${h.name} imported`).catch(() => {});
@@ -3240,7 +3244,7 @@ function tfCard(){
   const rows = log.map(x => `<tr><td>${esc(tsWhen(x.at))}</td><td>${esc(x.name)}</td><td>${x.ok ? '✅ Imported' : '⚠️ Not imported'}</td><td class="wrap">${esc(x.res)}</td></tr>`).join('');
   return `<div class="card" style="max-width:960px;margin-top:14px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Tally folder sync (every 30 minutes)</h2>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${sup ? `<button class="btn" data-act="tfPick">${TF.dir ? 'Change folder' : 'Choose folder'}</button>${TF.dir && TF.perm !== 'granted' ? '<button class="btn pri" data-act="tfAllow">Allow folder</button>' : ''}${TF.dir && TF.perm === 'granted' ? `<button class="btn" data-act="tfNow">Import now</button><button class="btn ${on ? '' : 'pri'}" data-act="tfToggle">${on ? 'Turn folder sync off' : 'Turn folder sync on'}</button>` : ''}` : ''}</div></div>
-    <p class="mut" style="margin:6px 0 10px">ExpertOne_FolderSync.tdl in TallyPrime writes EO_…_DayBook.xml and EO_…_Ledgers.xml into a folder of this computer (for example D:\\ExpertOneSync, which Tally on Cloud sees as \\\\tsclient\\D\\ExpertOneSync). Choose that folder here once. ${state}</p>
+    <p class="mut" style="margin:6px 0 10px">In TallyPrime export the Day Book (and the List of Accounts when ledgers changed) as XML (Data Interchange) into a folder of this computer (for example D:\\ExpertOneSync, which Tally on Cloud sees as \\\\tsclient\\D\\ExpertOneSync). Choose that folder here once. ${state}</p>
     ${TF.msg ? `<div class="note" style="margin-bottom:10px">${esc(TF.msg)}</div>` : ''}
     ${rows ? `<div class="tw" style="max-height:360px;overflow:auto"><table><thead><tr><th>When</th><th>File</th><th>Status</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
   </div>`;
