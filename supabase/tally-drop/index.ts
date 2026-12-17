@@ -47,12 +47,18 @@ Deno.serve(async (req) => {
     console.log(JSON.stringify({ event: "tally_drop_auth_failed" }));
     return reply({ error: "unauthorized" }, 401);
   }
-  const company = (u.searchParams.get("company") ?? u.searchParams.get("co") ?? "").trim().slice(0, 200);
+  let company = (u.searchParams.get("company") ?? u.searchParams.get("co") ?? "").trim().slice(0, 200);
   const kind = u.searchParams.get("kind") ?? "";
   if (!company) return reply({ error: "company missing" }, 400);
   if (!["ping", "vouchers", "masters"].includes(kind)) return reply({ error: "kind must be ping, vouchers or masters" }, 400);
   const allowed = (Deno.env.get("TALLY_COMPANIES") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (allowed.length && !allowed.includes(company)) return reply({ error: "company not allowed" }, 403);
+  if (allowed.length) {
+    // the TDL sends a short name (co=Expert / co=Branditude): it is the allowed Tally company whose name contains it
+    const lc = company.toLowerCase();
+    const hit = allowed.find((a) => a === company) ?? allowed.find((a) => lc.length >= 4 && a.toLowerCase().includes(lc));
+    if (!hit) return reply({ error: "company not allowed" }, 403);
+    company = hit;
+  }
 
   const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const state: Record<string, unknown> = { company, last_seen: new Date().toISOString(), agent: (req.headers.get("x-agent") ?? "").slice(0, 60) || null };
