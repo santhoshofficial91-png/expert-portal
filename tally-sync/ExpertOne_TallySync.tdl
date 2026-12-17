@@ -76,12 +76,13 @@
     EOLastMsg  : "Not run yet"
 
 ;; ---- every 30 minutes ----------------------------------------------------------------------
-[Timer: EOSyncTimer]
-    Duration : 1800
-
+;; when TallyPrime starts, the timer event below is started to run every 1800 seconds (30 minutes)
 [System: Events]
-    EOTimerStart : System Start : TRUE : Start Timer : EOSyncTimer
-    EOTimerTick  : Timer        : TRUE : Call        : EOSyncAll
+    EOTimerStart : System Start : TRUE : Call : EOStartTimer
+    EOTimerTick  : Timer        : TRUE : Call : EOSyncAll
+
+[Function: EOStartTimer]
+    00 : START TIMER : EOTimerTick : 1800
 
 ;; ---- "ExpertOne Sync Now" on the Gateway of Tally -------------------------------------------
 [#Menu: Gateway of Tally]
@@ -97,10 +98,13 @@
     Fetch : Name
 
 [Function: EOSyncAll]
-    Variable : vCur : String : ##SVCurrentCompany
-    Variable : vFrom : Date : ##SVFromDate
-    Variable : vTo : Date : ##SVToDate
+    Variable : vCur  : String
+    Variable : vFrom : Date
+    Variable : vTo   : Date
     00 : SET : EOLastMsg : ""
+    0A : SET : vCur  : ##SVCurrentCompany
+    0B : SET : vFrom : ##SVFromDate
+    0C : SET : vTo   : ##SVToDate
     01 : WALK COLLECTION : EOOpenCos
     02 :   CALL : EOSyncCo : $Name
     03 : END WALK
@@ -126,12 +130,12 @@
     Parameter : pCo : String
     Variable  : vLastV : Number
     Variable  : vLastM : Number
-    Variable  : vFirst : Logical : No
-    Variable  : vDays : Number : 0
-    Variable  : vSent : Number : 0
-    Variable  : vD : Date
+    Variable  : vFirst : Logical
+    Variable  : vSent  : Number
+    Variable  : vD     : Date
 
     00 : SET : EOSlot : ""
+    0A : SET : vSent : 0
     01 : IF : $$IsEqual:##pCo:@@EOCoExpert
     02 :   SET : EOSlot : "Expert"
     03 :   SET : vLastV : ##EOVchExpert
