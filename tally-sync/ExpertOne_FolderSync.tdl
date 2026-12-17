@@ -15,8 +15,10 @@
     EOFDays   : 7
     ;; ----------------------------------------------------------
     EOFSlot   : if $$IsEqual:##SVCurrentCompany:"BRANDITUDE CORPORATE PVT LTD 24-25" then "Branditude" else "Expert"
-    EOFDayFile: @@EOFFolder + "\EO_" + @@EOFSlot + "_DayBook.xml"
-    EOFLedFile: @@EOFFolder + "\EO_" + @@EOFSlot + "_Ledgers.xml"
+    EOFDayName: "EO_" + @@EOFSlot + "_DayBook.xml"
+    EOFLedName: "EO_" + @@EOFSlot + "_Ledgers.xml"
+    EOFDayFile: @@EOFFolder + "\" + @@EOFDayName
+    EOFLedFile: @@EOFFolder + "\" + @@EOFLedName
 
 [#Menu: Gateway of Tally]
     Add : Item : At End : "ExpertOne Export Now" : Call : EOFExportNow
@@ -35,16 +37,18 @@
     Variable : SVToDate
     Variable : SVExportFormat
     Variable : SVPrintFileName
+    Variable : SVExportLocation
     00 : IF : $$IsEmpty:##SVCurrentCompany
     01 :     RETURN
     02 : END IF
     03 : SET : SVExportFormat : $$SysName:XML
-    04 : SET : SVFromDate : $$MachineDate - @@EOFDays
-    05 : SET : SVToDate : $$MachineDate
-    06 : SET : SVPrintFileName : @@EOFDayFile
-    07 : EXPORT REPORT : Day Book : TRUE
-    08 : SET : SVPrintFileName : @@EOFLedFile
-    09 : EXPORT REPORT : List of Accounts : TRUE
+    04 : SET : SVExportLocation : @@EOFFolder
+    05 : SET : SVFromDate : $$MachineDate - @@EOFDays
+    06 : SET : SVToDate : $$MachineDate
+    07 : SET : SVPrintFileName : @@EOFDayName
+    08 : EXPORT REPORT : Day Book : TRUE
+    09 : SET : SVPrintFileName : @@EOFLedName
+    10 : EXPORT REPORT : List of Accounts : TRUE
 
 [Function: EOFExportNow]
     00 : CALL : EOFExport
