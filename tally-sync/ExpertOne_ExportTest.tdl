@@ -1,35 +1,28 @@
 ;; ============================================================================================
-;;  ExpertOne EXPORT TEST: one press tries 5 ways of writing a file, to see which one TallyPrime allows.
-;;  Gateway of Tally -> "EO Export Test". Then look in BOTH folders and tell which t1..t5 files are there:
-;;      your PC   : D:\ExpertOneSync                          (Tally sees it as \\tsclient\D\ExpertOneSync)
-;;      cloud     : D:\cloudprimeuser\BRANDITUDE\santhosh\EXPORT
-;;  It writes only today's Day Book and a "hello" line. Remove this TDL after the test.
+;;  ExpertOne EXPORT TEST 2: one press tries 4 more ways of exporting today's Day Book as XML.
+;;  Gateway of Tally -> "EO Export Test 2". Then look in D:\ExpertOneSync on your PC and tell which t6..t9 files are there.
+;;  (Test 1 showed: writing a text file works; "EXPORT REPORT : Day Book" with only a file name did not.)
+;;  It writes only today's Day Book. Remove this TDL after the test.
 ;; ============================================================================================
 
 [System: Formula]
-    EOXPc    : "\\tsclient\D\ExpertOneSync"
-    EOXCloud : "D:\cloudprimeuser\BRANDITUDE\santhosh\EXPORT"
+    EOXPc : "\\tsclient\D\ExpertOneSync"
 
 [#Menu: Gateway of Tally]
-    Add : Item : At End : "EO Export Test" : Call : EOXTest
+    Add : Item : At End : "EO Export Test 2" : Call : EOXTest2
 
-[Function: EOXTest]
-    ;; t1, t2: plain text file (TDL file writing), on your PC and on the cloud
-    00 : OPEN FILE : @@EOXPc + "\t1_text.txt" : Text : Write
-    01 : WRITE FILE LINE : "hello from Tally"
-    02 : CLOSE TARGET FILE
-    03 : OPEN FILE : @@EOXCloud + "\t2_text.txt" : Text : Write
-    04 : WRITE FILE LINE : "hello from Tally"
-    05 : CLOSE TARGET FILE
-    ;; t3, t4, t5: today's Day Book as XML, three ways
-    06 : SET : SVFromDate : $$MachineDate
-    07 : SET : SVToDate : $$MachineDate
-    08 : SET : SVExportFormat : $$SysName:XML
-    09 : SET : SVPrintFileName : @@EOXPc + "\t3_daybook.xml"
-    10 : EXPORT REPORT : Day Book : TRUE
-    11 : SET : SVPrintFileName : @@EOXCloud + "\t4_daybook.xml"
-    12 : EXPORT REPORT : Day Book : TRUE
-    13 : SET : SVExportLocation : @@EOXCloud
-    14 : SET : SVPrintFileName : "t5_daybook.xml"
-    15 : EXPORT REPORT : Day Book : TRUE
-    16 : MSG BOX : "EO Export Test" : "Done. Look for t1..t5 files in D:\ExpertOneSync (your PC) and in the cloud EXPORT folder."
+[Function: EOXTest2]
+    00 : SET : SVFromDate : $$MachineDate
+    01 : SET : SVToDate : $$MachineDate
+    02 : SET : SVExportFormat : $$SysName:XML
+    03 : SET : SVOpenFileAfterExport : No
+    04 : SET : SVPrintFileName : @@EOXPc + "\t6_export_daybook.xml"
+    05 : EXPORT : Day Book : TRUE
+    06 : SET : SVPrintFileName : @@EOXPc + "\t7_export_daybook2.xml"
+    07 : EXPORT : DayBook : TRUE
+    08 : SET : SVPrintFileName : @@EOXPc + "\t8_exportreport_daybook2.xml"
+    09 : EXPORT REPORT : DayBook : TRUE
+    10 : SET : SVExportLocation : @@EOXPc
+    11 : SET : SVPrintFileName : "t9_exportreport_location.xml"
+    12 : EXPORT REPORT : Day Book : Yes
+    13 : MSG BOX : "EO Export Test 2" : "Done. Look for t6..t9 files in D:\ExpertOneSync on your PC."
