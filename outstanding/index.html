@@ -3184,7 +3184,7 @@ const TSYNCACT = {
 };
 /* ---------- Tally folder sync (Santhosh 17-12-2026, "Plan B": the Tally on Cloud server cannot reach the internet).
    ExpertOne_FolderSync.tdl in TallyPrime writes, every 30 minutes, EO_<Expert|Branditude>_DayBook.xml (last days) and
-   EO_<..>_Ledgers.xml (List of Accounts) into a folder of this computer (the Remote Desktop drive, \\tsclient\C\ExpertOneSync).
+   EO_<..>_Ledgers.xml (List of Accounts) into a folder of this computer (the Remote Desktop drive, \\tsclient\D\ExpertOneSync).
    An Admin picks that folder here once (Chrome / Edge); while this tab is open, a file that changed is imported every 2 minutes
    with the same code as the manual XML imports. A file whose content did not change is not imported again. */
 const TF = {dir:null, perm:'', busy:false, msg:'', log:null, seen:{}, init:false};
@@ -3240,7 +3240,7 @@ function tfCard(){
   const rows = log.map(x => `<tr><td>${esc(tsWhen(x.at))}</td><td>${esc(x.name)}</td><td>${x.ok ? '✅ Imported' : '⚠️ Not imported'}</td><td class="wrap">${esc(x.res)}</td></tr>`).join('');
   return `<div class="card" style="max-width:960px;margin-top:14px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Tally folder sync (every 30 minutes)</h2>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${sup ? `<button class="btn" data-act="tfPick">${TF.dir ? 'Change folder' : 'Choose folder'}</button>${TF.dir && TF.perm !== 'granted' ? '<button class="btn pri" data-act="tfAllow">Allow folder</button>' : ''}${TF.dir && TF.perm === 'granted' ? `<button class="btn" data-act="tfNow">Import now</button><button class="btn ${on ? '' : 'pri'}" data-act="tfToggle">${on ? 'Turn folder sync off' : 'Turn folder sync on'}</button>` : ''}` : ''}</div></div>
-    <p class="mut" style="margin:6px 0 10px">ExpertOne_FolderSync.tdl in TallyPrime writes EO_…_DayBook.xml and EO_…_Ledgers.xml into a folder of this computer (for example C:\\ExpertOneSync, which Tally on Cloud sees as \\\\tsclient\\C\\ExpertOneSync). Choose that folder here once. ${state}</p>
+    <p class="mut" style="margin:6px 0 10px">ExpertOne_FolderSync.tdl in TallyPrime writes EO_…_DayBook.xml and EO_…_Ledgers.xml into a folder of this computer (for example D:\\ExpertOneSync, which Tally on Cloud sees as \\\\tsclient\\D\\ExpertOneSync). Choose that folder here once. ${state}</p>
     ${TF.msg ? `<div class="note" style="margin-bottom:10px">${esc(TF.msg)}</div>` : ''}
     ${rows ? `<div class="tw" style="max-height:360px;overflow:auto"><table><thead><tr><th>When</th><th>File</th><th>Status</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
   </div>`;

@@ -31,9 +31,9 @@ ExpertOne imports the files on one computer where an Admin has turned on **Backu
 
 ## Plan B: folder sync (when Tally on Cloud cannot reach the internet)
 
-1. On your own computer create the folder `C:\ExpertOneSync`.
-2. Connect to Tally on Cloud with Remote Desktop with your local drives shared (the cloud server then sees it as `\\tsclient\C\ExpertOneSync`).
+1. On your own computer create the folder `D:\ExpertOneSync`.
+2. Connect to Tally on Cloud with Remote Desktop with your local drives shared (the cloud server then sees it as `\\tsclient\D\ExpertOneSync`).
 3. Load `ExpertOne_FolderSync.tdl` in TallyPrime (no key inside). Gateway of Tally → **ExpertOne Export Now** writes
    `EO_<Expert|Branditude>_DayBook.xml` (last 7 days) and `EO_<..>_Ledgers.xml`; after that it repeats every 30 minutes.
-4. In ExpertOne (Chrome or Edge, signed in as Admin) → Backup → **Tally folder sync** → Choose folder → `C:\ExpertOneSync`.
+4. In ExpertOne (Chrome or Edge, signed in as Admin) → Backup → **Tally folder sync** → Choose folder → `D:\ExpertOneSync`.
    Keep that tab open: a changed file is imported within 2 minutes; an unchanged file is not imported again.
