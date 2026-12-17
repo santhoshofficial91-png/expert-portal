@@ -3194,6 +3194,22 @@ const tfIdb = (op, v) => tfStore(op === 'get' ? 'readonly' : 'readwrite').then(s
 const tfJson = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || '') || d; } catch(e){ return d; } };
 const tfSave = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} };
 const tfLog = () => TF.log || (TF.log = tfJson('eo_tally_folder_log', []));
+// ExpertOne_FolderSync.tdl writes the Day Book with OPEN FILE / WRITE FILE LINE (Tally's Export cannot be started from a TDL
+// on Tally on Cloud): text in CDATA, dates as Tally shows them (17-Dec-2026), amounts maybe "1,000.00 Dr", <VOUCHER> without
+// attributes. This makes it the same as Tally's XML (Data Interchange) export, which the importers read.
+function tfFix(t){
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const ymd8 = v => { v = String(v || '').trim(); let m; if (/^\d{8}$/.test(v)) return v;
+    if ((m = /^(\d{1,2})[- ]([A-Za-z]{3})[a-z]*[- ,]+(\d{2,4})$/.exec(v))){ const mo = MONS.findIndex(x => x.toLowerCase() === m[2].toLowerCase()) + 1; if (mo) return (m[3].length === 2 ? '20' + m[3] : m[3]) + String(mo).padStart(2, '0') + m[1].padStart(2, '0'); }
+    return ''; };
+  const amt = v => { v = String(v || '').replace(/,/g, '').trim(); const m = v.match(/-?\d+(?:\.\d+)?/); if (!m) return v; let n = +m[0];
+    if (/\bDr\b/i.test(v)) n = -Math.abs(n); else if (/\bCr\b/i.test(v)) n = Math.abs(n); else if (/^\(-\)/.test(v)) n = -Math.abs(n); return n.toFixed(2); };
+  t = t.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (m, x) => esc(x.trim()));
+  t = t.replace(/<(DATE|REFERENCEDATE|BILLDATE)>([^<]*)<\/\1>/g, (m, k, v) => `<${k}>${ymd8(v)}</${k}>`);
+  t = t.replace(/<AMOUNT>([^<]*)<\/AMOUNT>/g, (m, v) => `<AMOUNT>${amt(v)}</AMOUNT>`);
+  t = t.replace(/<VOUCHER>(\s*<DATE>[^<]*<\/DATE>\s*<VOUCHERTYPENAME>([^<]*)<\/VOUCHERTYPENAME>)/g, (m, rest, ty) => `<VOUCHER VCHTYPE="${ty.replace(/"/g, '&quot;')}" ACTION="Create">${rest}`);
+  return t;
+}
 async function tfHash(file){ const h = await crypto.subtle.digest('SHA-256', await file.arrayBuffer()); return [...new Uint8Array(h)].map(x => x.toString(16).padStart(2, '0')).join(''); }
 async function tfInit(){
   if (!window.showDirectoryPicker) return;
@@ -3216,11 +3232,13 @@ async function tfScan(manual){
       if (!manual && (TF.seen[h.name] !== sig || Date.now() - f.lastModified < 30000)){ TF.seen[h.name] = sig; continue; }
       const hash = await tfHash(f);
       if (d.ok && d.hash === hash){ done[h.name] = {...d, sig}; tfSave('eo_tally_folder_done', done); continue; }   // same content as last time
-      const text = await xmlText(f), kind = /<VOUCHER\b/.test(text) ? 'vouchers' : /<LEDGER\b/.test(text) ? 'masters' : '';
+      let text = await xmlText(f), file = f;
+      if (text.includes('<![CDATA[')){ text = tfFix(text); file = new File([text], f.name, {type:'text/xml'}); }   // written by ExpertOne_FolderSync.tdl
+      const kind = /<VOUCHER\b/.test(text) ? 'vouchers' : /<LEDGER\b/.test(text) ? 'masters' : '';
       const company = (text.match(/<SVCURRENTCOMPANY>([^<]*)</i) || [])[1] || (h.name.match(/^EO_([^_]+)_/i) || [])[1] || '';
-      todo.push({h, f, sig, hash, kind, company});
+      todo.push({h, f:file, lm:f.lastModified, sig, hash, kind, company});
     }
-    todo.sort((a, b) => (a.kind === 'masters' ? 0 : 1) - (b.kind === 'masters' ? 0 : 1) || a.f.lastModified - b.f.lastModified);   // ledgers first, so a new party is there before its vouchers
+    todo.sort((a, b) => (a.kind === 'masters' ? 0 : 1) - (b.kind === 'masters' ? 0 : 1) || a.lm - b.lm);   // ledgers first, so a new party is there before its vouchers
     for (const {h, f, sig, hash, kind, company} of todo){
       const r = kind ? await tsImportFile(new File([f], f.name, {type:'text/xml'}), kind, company) : {ok:false, res:'Not a Tally Day Book or List of Accounts XML (export with Format: XML (Data Interchange)).'};
       done[h.name] = {sig, hash, ok:r.ok, at:Date.now()}; tfSave('eo_tally_folder_done', done);   // a failed file is tried again when Tally writes it again

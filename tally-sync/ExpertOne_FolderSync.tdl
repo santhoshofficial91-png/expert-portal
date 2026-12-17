@@ -1,24 +1,26 @@
 ;; ============================================================================================
-;;  ExpertOne Folder Sync  (Plan B: the Tally on Cloud server cannot reach the internet)
-;;  Every 30 minutes, for the company that is open, TallyPrime writes two files into a folder:
-;;      EO_<Expert|Branditude>_DayBook.xml   the Day Book of the last EOFDays days
-;;      EO_<Expert|Branditude>_Ledgers.xml   the List of Accounts
-;;  ExpertOne (Backup page -> "Tally folder sync", in Chrome or Edge) watches that folder and imports a file that changed.
-;;  The folder is on YOUR computer, seen from Tally on Cloud through Remote Desktop as \\tsclient\D\...
-;;  Gateway of Tally -> "ExpertOne Export Now" writes the files at once (use it the first time to check).
-;;  It only reads Tally data and writes these two files. It sends nothing to the internet.
+;;  ExpertOne Folder Sync
+;;  Every 30 minutes, for the company that is open, TallyPrime writes the vouchers of the last EOFDays days into
+;;      EO_<Expert|Branditude>_DayBook.xml
+;;  in a folder of YOUR computer (seen from Tally on Cloud through Remote Desktop as \\tsclient\D\ExpertOneSync).
+;;  ExpertOne (Backup page -> "Tally folder sync", in Chrome or Edge, folder D:\ExpertOneSync) imports it when it changed.
+;;  The file is written by TDL itself (OPEN FILE / WRITE FILE LINE), because Tally's Export cannot be started from a TDL
+;;  here. ExpertOne turns it into the same XML as Day Book -> Alt+E -> XML (Data Interchange) before importing.
+;;  Gateway of Tally -> "ExpertOne Export Now" writes the file at once.
+;;  Ledgers: export Display -> List of Accounts -> Alt+E -> XML into the same folder when you need them (imported too).
+;;  It only reads Tally data and writes this one file. It sends nothing to the internet.
 ;; ============================================================================================
 
 [System: Formula]
     ;; ---- settings: change only these two lines if needed ----
-    EOFFolder : "\\tsclient\D\ExpertOneSync"
-    EOFDays   : 7
+    EOFFolder  : "\\tsclient\D\ExpertOneSync"
+    EOFDays    : 7
     ;; ----------------------------------------------------------
-    EOFSlot   : if $$IsEqual:##SVCurrentCompany:"BRANDITUDE CORPORATE PVT LTD 24-25" then "Branditude" else "Expert"
-    EOFDayName: "EO_" + @@EOFSlot + "_DayBook.xml"
-    EOFLedName: "EO_" + @@EOFSlot + "_Ledgers.xml"
-    EOFDayFile: @@EOFFolder + "\" + @@EOFDayName
-    EOFLedFile: @@EOFFolder + "\" + @@EOFLedName
+    EOFSlot    : if $$IsEqual:##SVCurrentCompany:"BRANDITUDE CORPORATE PVT LTD 24-25" then "Branditude" else "Expert"
+    EOFFile    : @@EOFFolder + "\EO_" + @@EOFSlot + "_DayBook.xml"
+    EOFFrom    : $$MachineDate - @@EOFDays
+    EOFInRange : $Date >= @@EOFFrom
+    EOFItem    : "<STOCKITEMNAME><![CDATA[" + $StockItemName + "]]></STOCKITEMNAME><BILLEDQTY>" + $$String:$BilledQty + "</BILLEDQTY><ACTUALQTY>" + $$String:$ActualQty + "</ACTUALQTY><RATE>" + $$String:$Rate + "</RATE><AMOUNT>" + $$String:$Amount + "</AMOUNT>"
 
 [#Menu: Gateway of Tally]
     Add : Item : At End : "ExpertOne Export Now" : Call : EOFExportNow
@@ -30,26 +32,53 @@
 [Function: EOFStartTimer]
     00 : START TIMER : EOFTick : 1800
 
-;; writes both files for the company that is open; the period, export format and file name are changed only
-;; inside this function (local copies), so the user's own period in Tally stays as it is
+[Collection: EOFVch]
+    Type   : Voucher
+    Filter : EOFInRange
+    Fetch  : Date, GUID, VoucherTypeName, VoucherNumber, Reference, ReferenceDate, PartyLedgerName, PartyGSTIN
+    Fetch  : BasicBuyerName, BasicOrderRef, Narration, IsCancelled, IsOptional, StateName, PlaceOfSupply
+    Fetch  : AllLedgerEntries.LedgerName, AllLedgerEntries.IsPartyLedger, AllLedgerEntries.Amount, AllLedgerEntries.BillAllocations
+    Fetch  : AllInventoryEntries.StockItemName, AllInventoryEntries.BilledQty, AllInventoryEntries.ActualQty, AllInventoryEntries.Rate, AllInventoryEntries.Amount
+    Fetch  : InventoryEntriesIn.StockItemName, InventoryEntriesIn.BilledQty, InventoryEntriesIn.ActualQty, InventoryEntriesIn.Rate, InventoryEntriesIn.Amount
+    Fetch  : InventoryEntriesOut.StockItemName, InventoryEntriesOut.BilledQty, InventoryEntriesOut.ActualQty, InventoryEntriesOut.Rate, InventoryEntriesOut.Amount
+
+;; the whole file, for the company that is open
 [Function: EOFExport]
-    Variable : SVFromDate
-    Variable : SVToDate
-    Variable : SVExportFormat
-    Variable : SVPrintFileName
-    Variable : SVExportLocation
     00 : IF : $$IsEmpty:##SVCurrentCompany
     01 :     RETURN
     02 : END IF
-    03 : SET : SVExportFormat : $$SysName:XML
-    04 : SET : SVExportLocation : @@EOFFolder
-    05 : SET : SVFromDate : $$MachineDate - @@EOFDays
-    06 : SET : SVToDate : $$MachineDate
-    07 : SET : SVPrintFileName : @@EOFDayName
-    08 : EXPORT REPORT : Day Book : TRUE
-    09 : SET : SVPrintFileName : @@EOFLedName
-    10 : EXPORT REPORT : List of Accounts : TRUE
+    03 : OPEN FILE : @@EOFFile : Text : Write
+    04 : WRITE FILE LINE : "<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY><![CDATA[" + ##SVCurrentCompany + "]]></SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA>"
+    05 : WALK COLLECTION : EOFVch
+    06 :     CALL : EOFOneVch
+    07 : END WALK
+    08 : WRITE FILE LINE : "</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>"
+    09 : CLOSE TARGET FILE
+
+;; one voucher (the voucher being walked is the current object)
+[Function: EOFOneVch]
+    00 : WRITE FILE LINE : "<TALLYMESSAGE><VOUCHER><DATE>" + $$String:$Date + "</DATE><VOUCHERTYPENAME><![CDATA[" + $VoucherTypeName + "]]></VOUCHERTYPENAME><GUID><![CDATA[" + $GUID + "]]></GUID><VOUCHERNUMBER><![CDATA[" + $VoucherNumber + "]]></VOUCHERNUMBER>"
+    01 : WRITE FILE LINE : "<REFERENCE><![CDATA[" + $Reference + "]]></REFERENCE><REFERENCEDATE>" + $$String:$ReferenceDate + "</REFERENCEDATE><PARTYLEDGERNAME><![CDATA[" + $PartyLedgerName + "]]></PARTYLEDGERNAME><PARTYGSTIN><![CDATA[" + $PartyGSTIN + "]]></PARTYGSTIN>"
+    02 : WRITE FILE LINE : "<BASICBUYERNAME><![CDATA[" + $BasicBuyerName + "]]></BASICBUYERNAME><BASICORDERREF><![CDATA[" + $BasicOrderRef + "]]></BASICORDERREF><STATENAME><![CDATA[" + $StateName + "]]></STATENAME><PLACEOFSUPPLY><![CDATA[" + $PlaceOfSupply + "]]></PLACEOFSUPPLY>"
+    03 : WRITE FILE LINE : "<NARRATION><![CDATA[" + $Narration + "]]></NARRATION><ISCANCELLED>" + $$String:$IsCancelled + "</ISCANCELLED><ISOPTIONAL>" + $$String:$IsOptional + "</ISOPTIONAL>"
+    04 : WALK COLLECTION : AllLedgerEntries
+    05 :     WRITE FILE LINE : "<ALLLEDGERENTRIES.LIST><LEDGERNAME><![CDATA[" + $LedgerName + "]]></LEDGERNAME><ISPARTYLEDGER>" + $$String:$IsPartyLedger + "</ISPARTYLEDGER><AMOUNT>" + $$String:$Amount + "</AMOUNT>"
+    06 :     WALK COLLECTION : BillAllocations
+    07 :         WRITE FILE LINE : "<BILLALLOCATIONS.LIST><NAME><![CDATA[" + $Name + "]]></NAME><BILLTYPE><![CDATA[" + $BillType + "]]></BILLTYPE><AMOUNT>" + $$String:$Amount + "</AMOUNT></BILLALLOCATIONS.LIST>"
+    08 :     END WALK
+    09 :     WRITE FILE LINE : "</ALLLEDGERENTRIES.LIST>"
+    10 : END WALK
+    11 : WALK COLLECTION : AllInventoryEntries
+    12 :     WRITE FILE LINE : "<ALLINVENTORYENTRIES.LIST>" + @@EOFItem + "</ALLINVENTORYENTRIES.LIST>"
+    13 : END WALK
+    14 : WALK COLLECTION : InventoryEntriesIn
+    15 :     WRITE FILE LINE : "<INVENTORYENTRIESIN.LIST>" + @@EOFItem + "</INVENTORYENTRIESIN.LIST>"
+    16 : END WALK
+    17 : WALK COLLECTION : InventoryEntriesOut
+    18 :     WRITE FILE LINE : "<INVENTORYENTRIESOUT.LIST>" + @@EOFItem + "</INVENTORYENTRIESOUT.LIST>"
+    19 : END WALK
+    20 : WRITE FILE LINE : "</VOUCHER></TALLYMESSAGE>"
 
 [Function: EOFExportNow]
     00 : CALL : EOFExport
-    01 : MSG BOX : "ExpertOne Export Now" : "Written: " + @@EOFDayFile + "  and  " + @@EOFLedFile
+    01 : MSG BOX : "ExpertOne Export Now" : "Day Book of the last " + $$String:@@EOFDays + " days written to " + @@EOFFile
