@@ -6,8 +6,8 @@
 ;;    EO Test 2 - Send ping        : sends a tiny "hello" to ExpertOne
 ;;    EO Test 3 - Changed days     : counts the days with vouchers changed in the last 7 days (nothing is sent)
 ;;    EO Test 4 - Send today       : sends today's Day Book to ExpertOne
-;;    EO Test 5 - Ping (menu)      : test 2 sent from the menu itself
-;;    EO Test 6 - Today (menu)     : test 4 sent from the menu itself (the current period's Day Book)
+;;    EO Test 5 Ping (button, Ctrl+Alt+E) : test 2 sent from a button
+;;    EO Test 6 - Internet check   : Tally only reads a tiny answer from ExpertOne
 ;;  Press 1, then 2, then 3, then 4. If Tally shows an error or closes, tell which test number.
 ;; ============================================================================================
 
@@ -18,7 +18,7 @@
     EOTPingUrl  : @@EOTBase + "&kind=ping&to=0&note=TDL%20test%202"
     EOTDayUrl   : @@EOTBase + "&kind=vouchers&from=" + $$String:$$MachineDate:UniversalDate + "&to=" + $$String:$$MachineDate:UniversalDate
     EOTPingUrl5 : @@EOTBase + "&kind=ping&to=0&note=TDL%20test%205"
-    EOTDayUrl6  : @@EOTBase + "&kind=vouchers&from=" + $$String:##SVFromDate:UniversalDate + "&to=" + $$String:##SVToDate:UniversalDate
+    EOTNetUrl   : @@EOTBase + "&kind=ping&to=0&note=TDL%20test%206"
     EOTChanged  : $Date >= $$MachineDate - 7 AND $AlterID > 0
 
 [#Menu: Gateway of Tally]
@@ -26,9 +26,21 @@
     Add : Item : At End : "EO Test 2 - Send ping"    : Call : EOTest2
     Add : Item : At End : "EO Test 3 - Changed days" : Call : EOTest3
     Add : Item : At End : "EO Test 4 - Send today"   : Call : EOTest4
-    ;; 5 and 6: the same sending, but straight from the menu (not from inside a function)
-    Add : Item : At End : "EO Test 5 - Ping (menu)"  : HTTP Post : @@EOTPingUrl5 : ASCII : EOTPing : EOTErr : EOTOk
-    Add : Item : At End : "EO Test 6 - Today (menu)" : HTTP Post : @@EOTDayUrl6 : UNICODE : Day Book : EOTErr : EOTOk
+    Add : Item : At End : "EO Test 6 - Internet check" : Call : EOTest6
+    ;; test 5 is a button on the right side (Ctrl+Alt+E): HTTP Post the way Tally's own samples use it
+    Add : Button : EOT5Btn
+
+[Key: EOT5Btn]
+    Key    : Ctrl + Alt + E
+    Title  : "EO Test 5 Ping"
+    Action : HTTP Post : @@EOTPingUrl5 : ASCII : EOTPing : EOTErr : EOTOk
+
+;; test 6: Tally only READS a tiny answer from ExpertOne (nothing is sent), to see if it reaches the internet
+[Collection: EOTNet]
+    Data Source : HTTP XML : @@EOTNetUrl
+
+[Function: EOTest6]
+    00 : MSG BOX : "EO Test 6" : "Answer lines from ExpertOne: " + $$String:($$NumItems:EOTNet) + ". Tell Claude to check ExpertOne."
 
 [Function: EOTest1]
     00 : MSG BOX : "EO Test 1" : ##SVCurrentCompany + "   Vouchers AlterID: " + $$String:($AltVchId:Company:##SVCurrentCompany) + "   Masters AlterID: " + $$String:($AltMstId:Company:##SVCurrentCompany)

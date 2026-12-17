@@ -41,7 +41,8 @@ Deno.serve(async (req) => {
     const x = `<ENVELOPE><STATUS>${status === 200 ? 1 : 0}</STATUS><ID>${esc(b.id)}</ID><ERROR>${esc(b.error)}</ERROR></ENVELOPE>`;
     return new Response(x, { status: 200, headers: { "Content-Type": "text/xml" } });
   };
-  if (req.method !== "POST") return reply({ error: "POST only" }, 405);
+  // GET is only for kind=ping: a TDL collection (Data Source: HTTP XML) can check that Tally reaches the internet
+  if (req.method !== "POST" && !(req.method === "GET" && u.searchParams.get("kind") === "ping")) return reply({ error: "POST only" }, 405);
   const sentKey = req.headers.get("x-drop-key") ?? u.searchParams.get("k") ?? "";
   if (!safeEqual(Deno.env.get("TALLY_DROP_KEY") ?? "", sentKey)) {
     console.log(JSON.stringify({ event: "tally_drop_auth_failed" }));
