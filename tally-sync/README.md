@@ -1,35 +1,30 @@
 # Tally auto sync
 
-Every 30 minutes, `ExpertOne-TallySync.ps1` runs on the Tally cloud PC. It asks TallyPrime (`http://localhost:9000`) what changed since the last run and sends only that to ExpertOne:
+`ExpertOne_TallySync.tdl` is loaded in TallyPrime. No program is needed on the Tally server, only this TDL. While TallyPrime is open, it runs every 30 minutes. You can also run it at once from **Gateway of Tally → ExpertOne Sync Now**.
 
-- **Vouchers changed** (any date in the last 365 days): sends the Day Book XML for just those days. It is the same file as Day Book → Alt+E → XML (Data Interchange).
-- **A ledger or group changed:** sends the List of Accounts XML.
+For each open company named at the top of the TDL (Expert / Branditude), it sends:
 
-The `tally-drop` edge function stores each file in the private `tally-inbox` bucket and adds a row to `public.tally_inbox`. ExpertOne imports it on one computer where an Admin has turned on **Backup Download → Tally auto sync → Turn auto import on on this computer**. It uses the same code as the manual "Import Tally XML (all vouchers)" and "Import Tally ledgers (XML)" buttons. That ExpertOne tab must stay open.
+- **Vouchers:** the Day Book XML (Data Interchange) of each date that has vouchers entered or altered since the last run (Tally AlterID), within the last 365 days. The first run sends the last 2 days as a test.
+- **Ledgers:** the List of Accounts XML, when a ledger or group changed.
+- **Alive signal:** a small signal every run, so ExpertOne shows when Tally was last heard.
 
-## Setup on the Tally PC (one time)
+The TDL sends with TallyPrime's `HTTP Post` to the `tally-drop` edge function. The key goes in `?k=`, and the answer is XML with `<STATUS>1</STATUS>`. The function keeps each file in the private `tally-inbox` bucket and lists it in `public.tally_inbox`.
 
-1. In TallyPrime, go to F1 → Settings → Connectivity → Client/Server configuration. Set TallyPrime acts as: **Both**, Port: **9000**.
-2. Copy `ExpertOne-TallySync.ps1` and `Install-ExpertOneSync.ps1` to `C:\ExpertOneSync\`.
-3. Open PowerShell and run:
-   ```
-   powershell -ExecutionPolicy Bypass -File C:\ExpertOneSync\Install-ExpertOneSync.ps1
-   ```
-   Paste the sync key (the `TALLY_DROP_KEY` secret of the Supabase project) when it asks. The installer:
-   - runs the sync once, sending the last 2 days and the ledgers as a test;
-   - adds the Windows task "ExpertOne Tally Sync", which runs every 30 minutes.
-4. See what each run did in `C:\ExpertOneSync\sync.log`.
+ExpertOne imports the files on one computer where an Admin has turned on **Backup Download → Tally auto sync → Turn auto import on on this computer**. It uses the same code as the manual "Import Tally XML (all vouchers)" and "Import Tally ledgers (XML)" buttons, and that ExpertOne tab must stay open.
 
-To stop the sync, run:
+## Setup
 
-```
-schtasks /Delete /TN "ExpertOne Tally Sync" /F
-```
+1. Set the Supabase secret `TALLY_DROP_KEY` (Edge Functions → Secrets) to a long random key.
+2. Put the same key in `EO Key` at the top of the TDL. **Never commit the TDL with the real key: this repository is public.**
+3. Check that the company names under `EO Co Expert` and `EO Co Branditude` match Tally exactly.
+4. Load the TDL in TallyPrime: F1 → TDLs & Add-ons → F4 Manage Local TDLs → load on startup: Yes → path of the file. Then restart TallyPrime.
+5. Go to Gateway of Tally → **ExpertOne Sync Now**. A message shows what was sent.
+
+`ExpertOne-TallySync.ps1` and `Install-ExpertOneSync.ps1` do the same job from a Windows script. Use them only where programs can run on the Tally PC.
 
 ## Notes
 
-- The first big load (one year, about 521 MB) is still a one-time manual import. After that, only changes are sent.
-- Tally must be open with the company loaded. A run that fails sends the same changes again on the next run.
-- Only `<SVCURRENTCOMPANY>` names that contain "Expert" or "Branditude/Excoso" are mapped to the two ExpertOne companies, the same as the manual import.
-- A voucher deleted in Tally is not removed from ExpertOne yet. That is the next step: a nightly list of all voucher IDs.
+- The first big load (one year) is still a one-time manual import. After that, only changes are sent.
+- A voucher deleted in Tally is not removed from ExpertOne yet. That is the next step.
 - If a voucher that is already in ExpertOne is edited in Tally, the import updates only what the manual import updates: print details and bill-wise details.
+- The TDL saves its last AlterIDs in TallyPrime's settings on that computer. If a send fails, that run's changes are not sent again by themselves. Use ExpertOne's manual import for those days.
