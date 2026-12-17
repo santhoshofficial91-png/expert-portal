@@ -28,3 +28,12 @@ ExpertOne imports the files on one computer where an Admin has turned on **Backu
 - A voucher deleted in Tally is not removed from ExpertOne yet. That is the next step.
 - If a voucher that is already in ExpertOne is edited in Tally, the import updates only what the manual import updates: print details and bill-wise details.
 - The TDL saves its last AlterIDs in TallyPrime's settings on that computer. If a send fails, that run's changes are not sent again by themselves. Use ExpertOne's manual import for those days.
+
+## Plan B: folder sync (when Tally on Cloud cannot reach the internet)
+
+1. On your own computer create the folder `C:\ExpertOneSync`.
+2. Connect to Tally on Cloud with Remote Desktop with your local drives shared (the cloud server then sees it as `\\tsclient\C\ExpertOneSync`).
+3. Load `ExpertOne_FolderSync.tdl` in TallyPrime (no key inside). Gateway of Tally → **ExpertOne Export Now** writes
+   `EO_<Expert|Branditude>_DayBook.xml` (last 7 days) and `EO_<..>_Ledgers.xml`; after that it repeats every 30 minutes.
+4. In ExpertOne (Chrome or Edge, signed in as Admin) → Backup → **Tally folder sync** → Choose folder → `C:\ExpertOneSync`.
+   Keep that tab open: a changed file is imported within 2 minutes; an unchanged file is not imported again.

@@ -1,0 +1,51 @@
+;; ============================================================================================
+;;  ExpertOne Folder Sync  (Plan B: the Tally on Cloud server cannot reach the internet)
+;;  Every 30 minutes, for the company that is open, TallyPrime writes two files into a folder:
+;;      EO_<Expert|Branditude>_DayBook.xml   the Day Book of the last EOFDays days
+;;      EO_<Expert|Branditude>_Ledgers.xml   the List of Accounts
+;;  ExpertOne (Backup page -> "Tally folder sync", in Chrome or Edge) watches that folder and imports a file that changed.
+;;  The folder is on YOUR computer, seen from Tally on Cloud through Remote Desktop as \\tsclient\C\...
+;;  Gateway of Tally -> "ExpertOne Export Now" writes the files at once (use it the first time to check).
+;;  It only reads Tally data and writes these two files. It sends nothing to the internet.
+;; ============================================================================================
+
+[System: Formula]
+    ;; ---- settings: change only these two lines if needed ----
+    EOFFolder : "\\tsclient\C\ExpertOneSync"
+    EOFDays   : 7
+    ;; ----------------------------------------------------------
+    EOFSlot   : if $$IsEqual:##SVCurrentCompany:"BRANDITUDE CORPORATE PVT LTD 24-25" then "Branditude" else "Expert"
+    EOFDayFile: @@EOFFolder + "\EO_" + @@EOFSlot + "_DayBook.xml"
+    EOFLedFile: @@EOFFolder + "\EO_" + @@EOFSlot + "_Ledgers.xml"
+
+[#Menu: Gateway of Tally]
+    Add : Item : At End : "ExpertOne Export Now" : Call : EOFExportNow
+
+[System: Events]
+    EOFStart : System Start : TRUE : Call : EOFStartTimer
+    EOFTick  : Timer        : TRUE : Call : EOFExport
+
+[Function: EOFStartTimer]
+    00 : START TIMER : EOFTick : 1800
+
+;; writes both files for the company that is open; the period, export format and file name are changed only
+;; inside this function (local copies), so the user's own period in Tally stays as it is
+[Function: EOFExport]
+    Variable : SVFromDate
+    Variable : SVToDate
+    Variable : SVExportFormat
+    Variable : SVPrintFileName
+    00 : IF : $$IsEmpty:##SVCurrentCompany
+    01 :     RETURN
+    02 : END IF
+    03 : SET : SVExportFormat : $$SysName:XML
+    04 : SET : SVFromDate : $$MachineDate - @@EOFDays
+    05 : SET : SVToDate : $$MachineDate
+    06 : SET : SVPrintFileName : @@EOFDayFile
+    07 : EXPORT REPORT : Day Book : TRUE
+    08 : SET : SVPrintFileName : @@EOFLedFile
+    09 : EXPORT REPORT : List of Accounts : TRUE
+
+[Function: EOFExportNow]
+    00 : CALL : EOFExport
+    01 : MSG BOX : "ExpertOne Export Now" : "Written: " + @@EOFDayFile + "  and  " + @@EOFLedFile
