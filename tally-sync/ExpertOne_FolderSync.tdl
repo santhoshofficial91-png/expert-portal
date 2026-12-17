@@ -33,53 +33,49 @@
 [Function: EOFStartTimer]
     00 : START TIMER : EOFTick : 1800
 
+;; vouchers of the last EOFDays days (the period is not changed)
 [Collection: EOFVch]
     Type   : Voucher
     Filter : EOFInRange
-    Fetch  : Date, GUID, VoucherTypeName, VoucherNumber, Reference, ReferenceDate, PartyLedgerName, PartyGSTIN
-    Fetch  : BasicBuyerName, BasicOrderRef, Narration, IsCancelled, IsOptional, StateName, PlaceOfSupply
-    Fetch  : AllLedgerEntries.LedgerName, AllLedgerEntries.IsPartyLedger, AllLedgerEntries.Amount, AllLedgerEntries.BillAllocations
-    Fetch  : AllInventoryEntries.StockItemName, AllInventoryEntries.BilledQty, AllInventoryEntries.ActualQty, AllInventoryEntries.Rate, AllInventoryEntries.Amount
-    Fetch  : InventoryEntriesIn.StockItemName, InventoryEntriesIn.BilledQty, InventoryEntriesIn.ActualQty, InventoryEntriesIn.Rate, InventoryEntriesIn.Amount
-    Fetch  : InventoryEntriesOut.StockItemName, InventoryEntriesOut.BilledQty, InventoryEntriesOut.ActualQty, InventoryEntriesOut.Rate, InventoryEntriesOut.Amount
+
+;; each part of a voucher as XML text: the sub-entries are read with $$FullList (no WALK inside a voucher)
+[System: Formula]
+    EOFStatus : @@EOFFolder + "\EO_status.txt"
+    EOFBill   : "<BILLALLOCATIONS.LIST><NAME><![CDATA[" + $Name + "]]></NAME><BILLTYPE><![CDATA[" + $BillType + "]]></BILLTYPE><AMOUNT>" + $$String:$Amount + "</AMOUNT></BILLALLOCATIONS.LIST>"
+    EOFLed    : "<ALLLEDGERENTRIES.LIST><LEDGERNAME><![CDATA[" + $LedgerName + "]]></LEDGERNAME><ISPARTYLEDGER>" + $$String:$IsPartyLedger + "</ISPARTYLEDGER><AMOUNT>" + $$String:$Amount + "</AMOUNT>" + $$FullList:BillAllocations:@@EOFBill + "</ALLLEDGERENTRIES.LIST>"
+    EOFInv    : "<ALLINVENTORYENTRIES.LIST>" + @@EOFItem + "</ALLINVENTORYENTRIES.LIST>"
+    EOFIn     : "<INVENTORYENTRIESIN.LIST>" + @@EOFItem + "</INVENTORYENTRIESIN.LIST>"
+    EOFOut    : "<INVENTORYENTRIESOUT.LIST>" + @@EOFItem + "</INVENTORYENTRIESOUT.LIST>"
+
+;; a small text file that says how far the last run got (ExpertOne does not read it; it is for checking)
+[Function: EOFNote]
+    Parameter : pText : String
+    00 : OPEN FILE : @@EOFStatus : Text : Write
+    01 : WRITE FILE LINE : $$String:$$MachineDate + " " + ##SVCurrentCompany + " : " + ##pText
+    02 : CLOSE TARGET FILE
 
 ;; the whole file, for the company that is open
 [Function: EOFExport]
     00 : IF : $$IsEmpty:##SVCurrentCompany
     01 :     RETURN
     02 : END IF
-    03 : OPEN FILE : @@EOFFile : Text : Write
-    04 : WRITE FILE LINE : "<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY><![CDATA[" + ##SVCurrentCompany + "]]></SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA>"
-    05 : WALK COLLECTION : EOFVch
-    06 :     CALL : EOFOneVch
-    07 : END WALK
-    08 : WRITE FILE LINE : "</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>"
-    09 : CLOSE TARGET FILE
-
-;; one voucher (the voucher being walked is the current object)
-[Function: EOFOneVch]
-    00 : WRITE FILE LINE : "<TALLYMESSAGE><VOUCHER><DATE>" + $$String:$Date + "</DATE><VOUCHERTYPENAME><![CDATA[" + $VoucherTypeName + "]]></VOUCHERTYPENAME><GUID><![CDATA[" + $GUID + "]]></GUID><VOUCHERNUMBER><![CDATA[" + $VoucherNumber + "]]></VOUCHERNUMBER>"
-    01 : WRITE FILE LINE : "<REFERENCE><![CDATA[" + $Reference + "]]></REFERENCE><REFERENCEDATE>" + $$String:$ReferenceDate + "</REFERENCEDATE><PARTYLEDGERNAME><![CDATA[" + $PartyLedgerName + "]]></PARTYLEDGERNAME><PARTYGSTIN><![CDATA[" + $PartyGSTIN + "]]></PARTYGSTIN>"
-    02 : WRITE FILE LINE : "<BASICBUYERNAME><![CDATA[" + $BasicBuyerName + "]]></BASICBUYERNAME><BASICORDERREF><![CDATA[" + $BasicOrderRef + "]]></BASICORDERREF><STATENAME><![CDATA[" + $StateName + "]]></STATENAME><PLACEOFSUPPLY><![CDATA[" + $PlaceOfSupply + "]]></PLACEOFSUPPLY>"
-    03 : WRITE FILE LINE : "<NARRATION><![CDATA[" + $Narration + "]]></NARRATION><ISCANCELLED>" + $$String:$IsCancelled + "</ISCANCELLED><ISOPTIONAL>" + $$String:$IsOptional + "</ISOPTIONAL>"
-    04 : WALK COLLECTION : AllLedgerEntries
-    05 :     WRITE FILE LINE : "<ALLLEDGERENTRIES.LIST><LEDGERNAME><![CDATA[" + $LedgerName + "]]></LEDGERNAME><ISPARTYLEDGER>" + $$String:$IsPartyLedger + "</ISPARTYLEDGER><AMOUNT>" + $$String:$Amount + "</AMOUNT>"
-    06 :     WALK COLLECTION : BillAllocations
-    07 :         WRITE FILE LINE : "<BILLALLOCATIONS.LIST><NAME><![CDATA[" + $Name + "]]></NAME><BILLTYPE><![CDATA[" + $BillType + "]]></BILLTYPE><AMOUNT>" + $$String:$Amount + "</AMOUNT></BILLALLOCATIONS.LIST>"
-    08 :     END WALK
-    09 :     WRITE FILE LINE : "</ALLLEDGERENTRIES.LIST>"
-    10 : END WALK
-    11 : WALK COLLECTION : AllInventoryEntries
-    12 :     WRITE FILE LINE : "<ALLINVENTORYENTRIES.LIST>" + @@EOFItem + "</ALLINVENTORYENTRIES.LIST>"
-    13 : END WALK
-    14 : WALK COLLECTION : InventoryEntriesIn
-    15 :     WRITE FILE LINE : "<INVENTORYENTRIESIN.LIST>" + @@EOFItem + "</INVENTORYENTRIESIN.LIST>"
-    16 : END WALK
-    17 : WALK COLLECTION : InventoryEntriesOut
-    18 :     WRITE FILE LINE : "<INVENTORYENTRIESOUT.LIST>" + @@EOFItem + "</INVENTORYENTRIESOUT.LIST>"
-    19 : END WALK
-    20 : WRITE FILE LINE : "</VOUCHER></TALLYMESSAGE>"
+    03 : CALL : EOFNote : "1 started, vouchers found: " + $$String:($$NumItems:EOFVch)
+    04 : OPEN FILE : @@EOFFile : Text : Write
+    05 : WRITE FILE LINE : "<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY><![CDATA[" + ##SVCurrentCompany + "]]></SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA>"
+    06 : WALK COLLECTION : EOFVch
+    07 :     WRITE FILE LINE : "<TALLYMESSAGE><VOUCHER><DATE>" + $$String:$Date + "</DATE><VOUCHERTYPENAME><![CDATA[" + $VoucherTypeName + "]]></VOUCHERTYPENAME><GUID><![CDATA[" + $GUID + "]]></GUID><VOUCHERNUMBER><![CDATA[" + $VoucherNumber + "]]></VOUCHERNUMBER>"
+    08 :     WRITE FILE LINE : "<REFERENCE><![CDATA[" + $Reference + "]]></REFERENCE><REFERENCEDATE>" + $$String:$ReferenceDate + "</REFERENCEDATE><PARTYLEDGERNAME><![CDATA[" + $PartyLedgerName + "]]></PARTYLEDGERNAME><PARTYGSTIN><![CDATA[" + $PartyGSTIN + "]]></PARTYGSTIN>"
+    09 :     WRITE FILE LINE : "<BASICBUYERNAME><![CDATA[" + $BasicBuyerName + "]]></BASICBUYERNAME><BASICORDERREF><![CDATA[" + $BasicOrderRef + "]]></BASICORDERREF><NARRATION><![CDATA[" + $Narration + "]]></NARRATION><ISCANCELLED>" + $$String:$IsCancelled + "</ISCANCELLED><ISOPTIONAL>" + $$String:$IsOptional + "</ISOPTIONAL>"
+    10 :     WRITE FILE LINE : $$FullList:AllLedgerEntries:@@EOFLed
+    11 :     WRITE FILE LINE : $$FullList:AllInventoryEntries:@@EOFInv
+    12 :     WRITE FILE LINE : $$FullList:InventoryEntriesIn:@@EOFIn
+    13 :     WRITE FILE LINE : $$FullList:InventoryEntriesOut:@@EOFOut
+    14 :     WRITE FILE LINE : "</VOUCHER></TALLYMESSAGE>"
+    15 : END WALK
+    16 : WRITE FILE LINE : "</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>"
+    17 : CLOSE TARGET FILE
+    18 : CALL : EOFNote : "2 finished, file written: " + @@EOFFile
 
 [Function: EOFExportNow]
     00 : CALL : EOFExport
-    01 : MSG BOX : "ExpertOne Export Now" : "Day Book of the last " + $$String:@@EOFDays + " days written to " + @@EOFFile
+    01 : MSG BOX : "ExpertOne Export Now" : "Vouchers of the last " + $$String:@@EOFDays + " days: " + $$String:($$NumItems:EOFVch) + ". File: " + @@EOFFile + "  (EO_status.txt in the same folder says how far it got)"
