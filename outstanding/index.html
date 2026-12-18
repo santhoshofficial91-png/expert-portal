@@ -4465,8 +4465,10 @@ const isExpAdvLed = L => L && L.kind !== 'sup' && L.kind !== 'cust' && EXPADV_RX
 const expNorm = s => String(s || '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/h/g, '').replace(/ee/g, 'i').replace(/([a-z])\1+/g, '$1').replace(/\s+/g, ' ').trim();
 const expAdvMap = () => (D.meta.get('expadvmap') || {}).map || {};
 const expAdvKey = L => L.co + '|' + pkc(L.name);
+// a ledger of someone with no login can be given to a team ("t:<manager id>"): that manager then sees it (Santhosh 18-12-2026)
+const expAdvTeam = L => { const ov = expAdvMap()[expAdvKey(L)] || ''; return /^t:/.test(ov) ? ov.slice(2) : ''; };
 function expAdvUser(L){
-  const ov = expAdvMap()[expAdvKey(L)]; if (ov !== undefined) return ov || '';
+  const ov = expAdvMap()[expAdvKey(L)]; if (ov !== undefined) return /^t:/.test(ov) ? '' : ov || '';
   const who = expNorm(String(L.name).replace(EXPADV_RX, ' ')), wt = who.split(' ').filter(Boolean);
   let best = '', bn = 0;
   [...ALLU.values()].filter(u => u.active !== false && u.name && u.role !== 'Admin').forEach(u => { const ut = expNorm(u.name).split(' ').filter(Boolean);
@@ -4490,7 +4492,8 @@ function expAdvAll(){
     // no portal login yet (Santhosh 18-12-2026): still listed for Admin / Hariharan / Anbu / Bala / Sam, under the name in the ledger;
     // once a login with that name is made, the list moves to that person on its own
     const nm = String(L.name).replace(EXPADV_RX, ' ').replace(/[\s\-–]+$/, '').replace(/^[\s\-–]+/, '').trim(), nk = uid || 'n_' + (expNorm(nm).replace(/ /g, '_') || pkc(L.name));
-    const p = P.get(nk) || {uid, nk, name:uid ? (ALLU.get(uid) || {}).name || '' : nm + ' (no login)', items:[], ledgers:[]}; p.items.push(...it); p.ledgers.push({co:L.co, name:L.name, bal:tot, key:expAdvKey(L)}); P.set(nk, p); });
+    const p = P.get(nk) || {uid, nk, team:'', name:uid ? (ALLU.get(uid) || {}).name || '' : nm + ' (no login)', items:[], ledgers:[]};
+    if (!uid && !p.team) p.team = expAdvTeam(L); p.items.push(...it); p.ledgers.push({co:L.co, name:L.name, bal:tot, key:expAdvKey(L)}); P.set(nk, p); });
   const ym = TODAY.slice(0, 7);
   P.forEach(p => { p.items.sort((a, b) => String(a.date).localeCompare(String(b.date))); p.total = r2(p.items.reduce((a, x) => a + x.amt, 0)); p.month = r2(p.items.filter(x => String(x.date).slice(0, 7) === ym).reduce((a, x) => a + x.amt, 0)); p.ym = ym; });
   return {people:[...P.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)), un};
@@ -4503,7 +4506,7 @@ function expAdvSync(){
   clearTimeout(expAdvT); expAdvT = setTimeout(async () => {
     expAdvBusy = true;
     try { const {people} = expAdvAll(), ym = TODAY.slice(0, 7), seen = new Set(), out = [];
-      people.forEach(p => { const id = p.uid || p.nk; seen.add(id); const doc = {uid:p.uid, name:p.name, total:p.total, month:p.month, ym, items:p.items, ledgers:p.ledgers}, cur = D.expadv.get(id);
+      people.forEach(p => { const id = p.uid || p.nk; seen.add(id); const doc = {uid:p.uid, team:p.team || '', name:p.name, total:p.total, month:p.month, ym, items:p.items, ledgers:p.ledgers}, cur = D.expadv.get(id);
         if (!cur || JSON.stringify({...cur, id:undefined, at:undefined}) !== JSON.stringify({...doc, id:undefined, at:undefined})) out.push({...doc, id, at:nowISO()}); });
       D.expadv.forEach((d, id) => { if (!seen.has(id) && (d.items || []).length) out.push({uid:d.uid || '', name:d.name || '', total:0, month:0, ym, items:[], ledgers:[], id, at:nowISO()}); });
       if (out.length) await Store.setMany('expadv', out);
@@ -4522,7 +4525,7 @@ const expTile = (lab, v) => `<div><div class="mut" style="font-size:12px">${lab}
 const expTwo = (fn) => `<div class="exp2" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px">${expCOS.map(fn).join('')}</div>`;
 // a manager (sales or purchase) sees his own and his team's lists (Santhosh 18-12-2026): team = users whose manager he is
 const expTeamIds = () => role() === 'Manager' ? [...ALLU.values()].filter(u => u.managerId === S.me && u.active !== false).map(u => u.id) : [];
-const expVisible = () => expSeeAll() ? expDocs() : (() => { const T = new Set([S.me, ...expTeamIds()]); return expDocs().filter(d => T.has(d.uid)); })();
+const expVisible = () => expSeeAll() ? expDocs() : (() => { const T = new Set([S.me, ...expTeamIds()]); return expDocs().filter(d => T.has(d.uid) || (d.team && d.team === S.me)); })();
 const expMulti = () => expSeeAll() || (role() === 'Manager' && expVisible().some(d => d.uid !== S.me));
 // dashboard card – first thing on the dashboard; the whole list, nothing hidden
 function expAdvCard(){
@@ -4560,8 +4563,9 @@ function viewExpPend(){
   const blocks = list.map(p => { if (q && !filt(p.items).length) return '';
     return `<div class="card" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline;margin-bottom:8px"><h2 style="margin:0">${esc(p.name)}</h2><span class="mut">this month <b class="num">${inr(expSum(p.items, '', 1))}</b> · overall <b class="num">${inr(expSum(p.items))}</b></span></div>${expPersonHTML(p.items, filt)}</div>`; }).join('');
   const un = isAdm() && D.ledgers.size ? expAdvAll().un : [];
-  const umap = un.length ? `<div class="card" style="margin-top:14px"><h2 style="margin:0 0 4px">Ledgers not matched to a person</h2><p class="mut" style="margin:0 0 8px">These "Exp Adv" ledgers have a pending balance but no portal user with that name. Pick the person (or leave "Nobody").</p>
-    <div class="tw"><table><thead><tr><th>Ledger</th><th>Company</th><th class="r">Pending</th><th>Person</th></tr></thead><tbody>${un.map(u => `<tr><td>${esc(u.L.name)}</td><td>${COS[u.L.co].name}</td><td class="r num">${inr(u.tot)}</td><td><select data-chg="expMap" data-key="${esc(expAdvKey(u.L))}"><option value="">Nobody</option>${[...ALLU.values()].filter(x => x.active !== false && x.role !== 'Admin').sort((a, b) => a.name.localeCompare(b.name)).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div></div>` : '';
+  const umap = un.length ? `<div class="card" style="margin-top:14px"><h2 style="margin:0 0 4px">Ledgers not matched to a person</h2><p class="mut" style="margin:0 0 8px">These "Exp Adv" ledgers have a pending balance but no portal user with that name. Pick the person, or – when he has no login yet – his team (that manager then sees the list).</p>
+    <div class="tw"><table><thead><tr><th>Ledger</th><th>Company</th><th class="r">Pending</th><th>Person</th></tr></thead><tbody>${un.map(u => `<tr><td>${esc(u.L.name)}</td><td>${COS[u.L.co].name}</td><td class="r num">${inr(u.tot)}</td><td>${(() => { const cur = expAdvMap()[expAdvKey(u.L)] || '', US = [...ALLU.values()].filter(x => x.active !== false && x.role !== 'Admin').sort((a, b) => a.name.localeCompare(b.name));
+      return `<select data-chg="expMap" data-key="${esc(expAdvKey(u.L))}" aria-label="Person or team for ${esc(u.L.name)}"><option value="">Nobody</option><optgroup label="Team (no login yet – the manager sees it)">${US.filter(x => x.role === 'Manager').map(x => `<option value="t:${esc(x.id)}" ${cur === 't:' + x.id ? 'selected' : ''}>Team – ${esc(x.name)}</option>`).join('')}</optgroup><optgroup label="Person (has a login)">${US.map(x => `<option value="${esc(x.id)}" ${cur === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup></select>`; })()}</td></tr>`).join('')}</tbody></table></div></div>` : '';
   return `<div class="head"><div><h1>Pending Vouchers</h1><p class="sub">Expense advances paid (Tally ledgers "… Exp Adv") for which the vouchers are not given yet. Expert on the left, Branditude on the right.</p></div><div>${XB('xExpPend')}</div></div>${tiles(all)}${search}${sel}${blocks || '<div class="card empty">Nothing pending.</div>'}${umap}`;
 }
 // Tally "Outstanding" of a ledger (Santhosh, 02-12-2026): pending bills = opening bills + New Ref / invoices less Agst Ref
