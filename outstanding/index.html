@@ -4486,8 +4486,11 @@ function expAdvItems(L){
 function expAdvAll(){
   const P = new Map(), un = [];
   [...D.ledgers.values()].filter(isExpAdvLed).forEach(L => { const it = expAdvItems(L), tot = r2(it.reduce((a, x) => a + x.amt, 0)), uid = expAdvUser(L);
-    if (!uid){ if (tot) un.push({L, tot, items:it}); return; }
-    const p = P.get(uid) || {uid, name:(ALLU.get(uid) || {}).name || '', items:[], ledgers:[]}; p.items.push(...it); p.ledgers.push({co:L.co, name:L.name, bal:tot, key:expAdvKey(L)}); P.set(uid, p); });
+    if (!uid && tot) un.push({L, tot, items:it});
+    // no portal login yet (Santhosh 18-12-2026): still listed for Admin / Hariharan / Anbu / Bala / Sam, under the name in the ledger;
+    // once a login with that name is made, the list moves to that person on its own
+    const nm = String(L.name).replace(EXPADV_RX, ' ').replace(/[\s\-–]+$/, '').replace(/^[\s\-–]+/, '').trim(), nk = uid || 'n_' + (expNorm(nm).replace(/ /g, '_') || pkc(L.name));
+    const p = P.get(nk) || {uid, nk, name:uid ? (ALLU.get(uid) || {}).name || '' : nm + ' (no login)', items:[], ledgers:[]}; p.items.push(...it); p.ledgers.push({co:L.co, name:L.name, bal:tot, key:expAdvKey(L)}); P.set(nk, p); });
   const ym = TODAY.slice(0, 7);
   P.forEach(p => { p.items.sort((a, b) => String(a.date).localeCompare(String(b.date))); p.total = r2(p.items.reduce((a, x) => a + x.amt, 0)); p.month = r2(p.items.filter(x => String(x.date).slice(0, 7) === ym).reduce((a, x) => a + x.amt, 0)); p.ym = ym; });
   return {people:[...P.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)), un};
@@ -4500,9 +4503,9 @@ function expAdvSync(){
   clearTimeout(expAdvT); expAdvT = setTimeout(async () => {
     expAdvBusy = true;
     try { const {people} = expAdvAll(), ym = TODAY.slice(0, 7), seen = new Set(), out = [];
-      people.forEach(p => { seen.add(p.uid); const doc = {uid:p.uid, name:p.name, total:p.total, month:p.month, ym, items:p.items, ledgers:p.ledgers}, cur = D.expadv.get(p.uid);
-        if (!cur || JSON.stringify({...cur, id:undefined, at:undefined}) !== JSON.stringify({...doc, id:undefined, at:undefined})) out.push({...doc, id:p.uid, at:nowISO()}); });
-      D.expadv.forEach((d, id) => { if (!seen.has(id) && (d.items || []).length) out.push({uid:id, name:d.name || '', total:0, month:0, ym, items:[], ledgers:[], id, at:nowISO()}); });
+      people.forEach(p => { const id = p.uid || p.nk; seen.add(id); const doc = {uid:p.uid, name:p.name, total:p.total, month:p.month, ym, items:p.items, ledgers:p.ledgers}, cur = D.expadv.get(id);
+        if (!cur || JSON.stringify({...cur, id:undefined, at:undefined}) !== JSON.stringify({...doc, id:undefined, at:undefined})) out.push({...doc, id, at:nowISO()}); });
+      D.expadv.forEach((d, id) => { if (!seen.has(id) && (d.items || []).length) out.push({uid:d.uid || '', name:d.name || '', total:0, month:0, ym, items:[], ledgers:[], id, at:nowISO()}); });
       if (out.length) await Store.setMany('expadv', out);
     } catch(e){ console.warn('expadv', e); }
     expAdvBusy = false;
@@ -4511,7 +4514,7 @@ function expAdvSync(){
 // who sees every person's list: Admin + Hariharan, Anbu, Bala, Sam (Santhosh 18-12-2026); everyone else only their own
 const EXP_ALL_IDS = ['964ec079-0dc3-4bb5-b24b-2988749362e0', '1a526353-236f-4bfe-9312-4f6e7cfc015a', 'f52adf78-9847-404e-a5c6-49d91e6f886d', '0f0d4950-b35c-4dea-8f00-4fd19535c57d'];
 const expSeeAll = () => isAdm() || EXP_ALL_IDS.includes(S.me);
-const expDocs = () => [...D.expadv.values()].filter(d => d.uid && (d.items || []).length).sort((a, b) => (+b.total || 0) - (+a.total || 0) || String(a.name).localeCompare(String(b.name)));
+const expDocs = () => [...D.expadv.values()].filter(d => (d.items || []).length).sort((a, b) => (+b.total || 0) - (+a.total || 0) || String(a.name).localeCompare(String(b.name)));
 const expYM = () => TODAY.slice(0, 7), expMon = () => new Date(TODAY).toLocaleString('en-IN', {month:'long', year:'numeric'});
 const expSum = (items, co, monthOnly) => r2((items || []).filter(x => (!co || x.co === co) && (!monthOnly || String(x.date).slice(0, 7) === expYM())).reduce((a, x) => a + (+x.amt || 0), 0));
 const expCOS = ['E', 'B'];   // left Expert, right Branditude
@@ -4525,7 +4528,7 @@ function expAdvCard(){
     return `<div class="card" style="margin-bottom:14px;border-left:4px solid #b7793f"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
       <div><h2 style="margin:0 0 4px">Pending expense vouchers</h2><p class="mut" style="margin:0">Paid against expense requests, vouchers not given yet · ${P.length} people</p></div>
       <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center">${expTile('This month (' + esc(expMon()) + ')', expSum(all, '', 1))}${expTile('Overall', expSum(all))}<button class="btn" data-act="nav" data-k="exp_pend">View list</button></div></div>
-      ${expTwo(co => { const R = P.filter(p => expSum(p.items, co)); return `<div><h3 style="margin:0 0 6px">${COS[co].name} <span class="mut" style="font-weight:400;font-size:13px">· this month ${inr(expSum(all, co, 1))} · overall ${inr(expSum(all, co))}</span></h3><div class="tw"><table><thead><tr><th>Person</th><th class="r">This month</th><th class="r">Overall</th></tr></thead><tbody>${R.map(p => `<tr class="clk" data-act="expPerson" data-u="${esc(p.uid)}" tabindex="0"><td>${esc(p.name)}</td><td class="r num">${expSum(p.items, co, 1) ? inr(expSum(p.items, co, 1)) : '—'}</td><td class="r num"><b>${inr(expSum(p.items, co))}</b></td></tr>`).join('') || '<tr><td colspan="3" class="empty">Nothing pending.</td></tr>'}</tbody></table></div></div>`; })}</div>`;
+      ${expTwo(co => { const R = P.filter(p => expSum(p.items, co)); return `<div><h3 style="margin:0 0 6px">${COS[co].name} <span class="mut" style="font-weight:400;font-size:13px">· this month ${inr(expSum(all, co, 1))} · overall ${inr(expSum(all, co))}</span></h3><div class="tw"><table><thead><tr><th>Person</th><th class="r">This month</th><th class="r">Overall</th></tr></thead><tbody>${R.map(p => `<tr class="clk" data-act="expPerson" data-u="${esc(p.id)}" tabindex="0"><td>${esc(p.name)}</td><td class="r num">${expSum(p.items, co, 1) ? inr(expSum(p.items, co, 1)) : '—'}</td><td class="r num"><b>${inr(expSum(p.items, co))}</b></td></tr>`).join('') || '<tr><td colspan="3" class="empty">Nothing pending.</td></tr>'}</tbody></table></div></div>`; })}</div>`;
   }
   const d = expAdvMine(); if (!d) return '';
   return `<div class="card" style="margin-bottom:14px;border-left:4px solid #b7793f"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
@@ -4548,8 +4551,8 @@ function viewExpPend(){
     const d = expAdvMine() || {items:[]};
     return `<div class="head"><div><h1>Pending Vouchers</h1><p class="sub">Money paid to you against expense requests for which the vouchers are not given yet${d.at ? ` · updated ${fmtD(String(d.at).slice(0, 10))}` : ''}.</p></div><div>${XB('xExpPend')}</div></div>${tiles(d.items || [])}${search}</div>${expPersonHTML(d.items || [], filt)}`;
   }
-  const P = expDocs(), list = only ? P.filter(p => p.uid === only) : P, all = list.flatMap(p => p.items);
-  const sel = `<label class="sf"><span>Person</span><select data-f="expu"><option value="">All (${P.length})</option>${P.map(p => `<option value="${esc(p.uid)}" ${only === p.uid ? 'selected' : ''}>${esc(p.name)} – ${inr(p.total)}</option>`).join('')}</select></label></div>`;
+  const P = expDocs(), list = only ? P.filter(p => p.id === only) : P, all = list.flatMap(p => p.items);
+  const sel = `<label class="sf"><span>Person</span><select data-f="expu"><option value="">All (${P.length})</option>${P.map(p => `<option value="${esc(p.id)}" ${only === p.id ? 'selected' : ''}>${esc(p.name)} – ${inr(p.total)}</option>`).join('')}</select></label></div>`;
   const blocks = list.map(p => { if (q && !filt(p.items).length) return '';
     return `<div class="card" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline;margin-bottom:8px"><h2 style="margin:0">${esc(p.name)}</h2><span class="mut">this month <b class="num">${inr(expSum(p.items, '', 1))}</b> · overall <b class="num">${inr(expSum(p.items))}</b></span></div>${expPersonHTML(p.items, filt)}</div>`; }).join('');
   const un = isAdm() && D.ledgers.size ? expAdvAll().un : [];
