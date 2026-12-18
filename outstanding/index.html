@@ -4521,7 +4521,7 @@ const expDocs = () => [...D.expadv.values()].filter(d => (d.items || []).length)
 const expYM = () => TODAY.slice(0, 7), expMon = () => new Date(TODAY).toLocaleString('en-IN', {month:'long', year:'numeric'});
 const expSum = (items, co, monthOnly) => r2((items || []).filter(x => (!co || x.co === co) && (!monthOnly || String(x.date).slice(0, 7) === expYM())).reduce((a, x) => a + (+x.amt || 0), 0));
 const expCOS = ['E', 'B'];   // left Expert, right Branditude
-const expTile = (lab, v) => `<div><div class="mut" style="font-size:12px">${lab}</div><b class="num" style="font-size:18px">${inr(v)}</b></div>`;
+const expTile = (lab, v) => `<div><div class="mut" style="font-size:12px">${lab}</div><b class="num" style="font-size:22px">${inr(v)}</b></div>`;
 const expTwo = (fn) => `<div class="exp2" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px">${expCOS.map(fn).join('')}</div>`;
 // a manager (sales or purchase) sees his own and his team's lists (Santhosh 18-12-2026): team = users whose manager he is
 const expTeamIds = () => role() === 'Manager' ? [...ALLU.values()].filter(u => u.managerId === S.me && u.active !== false).map(u => u.id) : [];
@@ -4533,13 +4533,13 @@ function expAdvCard(){
     const P = expVisible(); if (!P.length) return '';
     const all = P.flatMap(p => p.items);
     return `<div class="card" style="margin-bottom:14px;border-left:4px solid #b7793f"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
-      <div><h2 style="margin:0 0 4px">Pending expense vouchers</h2><p class="mut" style="margin:0">Paid against expense requests, vouchers not given yet · ${expSeeAll() ? '' : 'you and your team · '}${P.length} people · click a name for the full list</p></div>
+      <div><h2 style="margin:0 0 4px;font-size:24px;font-weight:800;line-height:1.2">Pending expense vouchers</h2><p class="mut" style="margin:0">Paid against expense requests, vouchers not given yet · ${expSeeAll() ? '' : 'you and your team · '}${P.length} people · click a name for the full list</p></div>
       <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center">${expTile('This month (' + esc(expMon()) + ')', expSum(all, '', 1))}${expTile('Overall', expSum(all))}<button class="btn" data-act="nav" data-k="exp_pend">View list</button></div></div>
       ${expTwo(co => { const R = P.filter(p => expSum(p.items, co)); return `<div><h3 style="margin:0 0 6px">${COS[co].name} <span class="mut" style="font-weight:400;font-size:13px">· this month ${inr(expSum(all, co, 1))} · overall ${inr(expSum(all, co))}</span></h3><div class="tw"><table><thead><tr><th>Person</th><th class="r">This month</th><th class="r">Overall</th></tr></thead><tbody>${R.map(p => `<tr class="clk" data-act="expPerson" data-u="${esc(p.id)}" tabindex="0"><td>${esc(p.name)}</td><td class="r num">${expSum(p.items, co, 1) ? inr(expSum(p.items, co, 1)) : '—'}</td><td class="r num"><b>${inr(expSum(p.items, co))}</b></td></tr>`).join('') || '<tr><td colspan="3" class="empty">Nothing pending.</td></tr>'}</tbody></table></div></div>`; })}</div>`;
   }
   const d = expAdvMine(); if (!d) return '';
   return `<div class="card" style="margin-bottom:14px;border-left:4px solid #b7793f"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
-    <div><h2 style="margin:0 0 4px">Pending expense vouchers</h2><p class="mut" style="margin:0">Money paid to you against expense requests – please give the vouchers.</p></div>
+    <div><h2 style="margin:0 0 4px;font-size:24px;font-weight:800;line-height:1.2">Pending expense vouchers</h2><p class="mut" style="margin:0">Money paid to you against expense requests – please give the vouchers.</p></div>
     <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center">${expTile('This month (' + esc(expMon()) + ')', expSum(d.items, '', 1))}${expTile('Overall', expSum(d.items))}<button class="btn" data-act="nav" data-k="exp_pend">View list</button></div></div>
     <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:8px" class="mut">${expCOS.filter(co => expSum(d.items, co)).map(co => `<span>${COS[co].name}: <b class="num">${inr(expSum(d.items, co))}</b></span>`).join('')}</div></div>`;
 }
