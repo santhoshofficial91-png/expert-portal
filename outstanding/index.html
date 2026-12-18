@@ -2408,7 +2408,7 @@ function viewMatIn(mode){
     return `<div class="head"><div><h1>${F.mi.id ? 'Edit GRN' : 'Create GRN'}</h1><p class="sub">Goods received from a supplier. Upload the purchase invoice and AI fills the entry, or type it.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${F.mi.id ? '' : matXmlBtn('mi')}<button class="btn" data-act="go" data-k="mat_in">GRN List</button></div></div>
     ${F.mi.id ? '' : aiBar('mi', 'purchase invoice')}${F.mi.id || F.mi.po ? '' : (L => L.length ? `<div class="bar" style="margin:6px 0 10px"><label class="sf"><span>Or receive against an open purchase order</span><select id="mi_pofill"><option value="">Pick a PO…</option>${L.map(po => `<option value="${esc(po.id)}">${esc(po.no + ' · ' + po.supName + (po.enq ? ' · ENQ ' + po.enq : ''))}</option>`).join('')}</select></label></div>` : '')([...D.mat_po.values()].filter(poOpen).sort((a, b) => String(b.date).localeCompare(String(a.date))))}${miFormHTML()}`;
   }
-  return regHTML('mi', 'GRN List', `${D.mat_in.size} GRN${D.mat_in.size === 1 ? '' : 's'} · saved items add to the closing stock`, '<button class="btn pri" data-act="go" data-k="mat_in_new">+ Create GRN</button>', {extra:[{h:'Type', v:d => miKind(d) === 'sample' ? '<span class="pill">Sample</span>' : esc(d.poNo ? 'PO ' + d.poNo : 'PO')}, {h:'Team', v:d => esc(compOf(d.comp) || '—')}, {h:'Executive', v:d => esc(d.execName || userName(d.exec) || '—')}]});
+  return regHTML('mi', 'GRN List', `${D.mat_in.size} GRN${D.mat_in.size === 1 ? '' : 's'} · saved items add to the closing stock`, '<button class="btn pri" data-act="go" data-k="mat_in_new">+ Create GRN</button>', {extra:[{h:'PO number', v:d => miKind(d) === 'sample' ? '<span class="pill">Sample</span>' : esc(d.poNo || '—'), t:d => miKind(d) === 'sample' ? 'Sample' : d.poNo || ''}, {h:'ENQ', v:d => esc(grnEnq(d) || '—'), t:d => grnEnq(d)}, {h:'Team', v:d => esc(compOf(d.comp) || '—')}, {h:'Executive', v:d => esc(d.execName || userName(d.exec) || '—')}]});
 }
 function savedBar(m){
   const s = F.justSaved && D[MATCOL[m]].get(F.justSaved); if (!s) return '';
@@ -2793,6 +2793,11 @@ function viewClosing(){
   <div class="tw"><table class="${showCost() ? '' : 'nocost'}"><thead><tr class="ttop"><td colspan="5"></td><td class="r">Total (${list.length})</td><td class="r num">${qtyF(tq)}</td><td class="cv"></td><td class="r num cv">${inr(tv)}</td></tr><tr><th>Part no</th><th>Stock item</th><th>Category</th><th>Sub category</th><th>Brand</th><th>Team</th><th class="r">Closing qty</th><th class="r cv">Rate / piece</th><th class="r cv">Taxable value</th></tr>${showCost() ? cfRow('cls', 9) : cfRow('cls', 7)}</thead><tbody>${body || '<tr><td colspan="9" class="empty">No stock in hand.</td></tr>'}</tbody></table></div>${P.html}`;
 }
 // Registers: one row per document (date, number, party, taxable value) with Print / Edit / Delete
+// ENQ numbers of a GRN (Santhosh 18-12-2026): from the products of its purchase order, else from the GRN lines; comma separated
+function grnEnq(d){ const po = (d.po && D.mat_po.get(d.po)) || (d.poNo ? [...D.mat_po.values()].find(x => x.no === d.poNo) : null);
+  const L = po ? (po.lines || []).map(l => l.enq || enqOf(l.name) || '') : [], G = (d.lines || []).map(l => l.enq || enqOf(l.name) || '');
+  const all = [...L, ...G, ...(L.length || G.some(Boolean) ? [] : String((po && po.enq) || d.enq || '').split(/[,\s]+/))].map(x => String(x || '').trim()).filter(x => x && x !== '0');
+  return [...new Set(all)].join(', '); }
 function regHTML(m, title, sub, newBtns, opts = {}){ return monCut('rg' + m, regHTML0(m, title, sub, newBtns, opts)); }
 function regHTML0(m, title, sub, newBtns, opts = {}){
   const col = MATCOL[m], q = (F['rq_' + m] || '').trim().toLowerCase();
@@ -2810,8 +2815,12 @@ function regHTML0(m, title, sub, newBtns, opts = {}){
   docs = docs.filter(d => (!fFrom || String(dt(d)) >= fFrom) && (!fTo || String(dt(d)) <= fTo) && (!fParty || party(d) === fParty) && (!fEx || d.exec === fEx) && (!fItem || (d.lines || []).some(l => l.item === fItem)))
   docs = docs.filter(d => !q || [no(d), party(d), m === 'mi' ? d.invNo : '', ...(d.lines || []).map(l => itemLbl(l.item))].join(' ').toLowerCase().includes(q))
     .sort((a, b) => String(dt(b)).localeCompare(String(dt(a))) || String(no(b)).localeCompare(String(no(a))));
-  const P = pg(docs, 'reg' + m, 15), tv = docs.reduce((a, d) => a + val(d), 0);
   const ex = opts.extra || [];
+  // a filter box above every column (Santhosh 18-12-2026)
+  const txt = h => String(h ?? '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
+  const regCells = d => [fmtD(dt(d)) + ' ' + (dt(d) || ''), no(d), ...ex.map(e => e.t ? e.t(d) : txt(e.v(d))), party(d) || '', inr(val(d)) + ' ' + val(d)];
+  docs = docs.filter(d => cfOk('rg' + m, regCells(d)));
+  const P = pg(docs, 'reg' + m, 15), tv = docs.reduce((a, d) => a + val(d), 0);
   const QS = qsel(m), canQ = m === 'mi' || m === 'ps', pgIds = P.items.map(d => d.id), allOn = canQ && pgIds.length && pgIds.every(i => QS.has(i));
   const nc = 5 + ex.length + (canQ ? 1 : 0);
   const qbar = canQ ? `<div class="nibox" style="margin:0 0 10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;${QS.size ? 'background:#eff6ff;border-color:#93c5fd' : ''}">${QS.size ? `<b>${QS.size} ${m === 'mi' ? 'GRN' : 'Physical Stock'}${QS.size > 1 ? 's' : ''} selected · ${qrCount(m, [...QS])} labels</b><button class="btn sm pri" data-act="qrSel" data-m="${m}">Print QR labels together</button><button class="btn sm" data-act="qrSelClr" data-m="${m}">Clear selection</button>` : `<span class="mut">Tick 2 or more ${m === 'mi' ? 'GRNs' : 'entries'} to print all their QR labels together, so no label on the row is wasted.</span>`}</div>` : '';
@@ -2824,8 +2833,8 @@ function regHTML0(m, title, sub, newBtns, opts = {}){
    ${m === 'ps' || m === 'sj' ? '' : `<label class="sf"><span>${m === 'mi' ? 'Supplier' : 'Customer'}</span><select data-f="rp_${m}"><option value="">All</option>${partiesAll.map(p => `<option ${fParty === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></label>`}
    ${m === 'dc' ? `<label class="sf"><span>Executive</span><select data-f="re_${m}"><option value="">All</option>${[...new Set([...D.mat_dc.values()].map(d => d.exec).filter(Boolean))].map(id => `<option value="${esc(id)}" ${fEx === id ? 'selected' : ''}>${esc(exName(id))}</option>`).join('')}</select></label>` : ''}
    <label class="sf"><span>Stock item</span><select data-f="ri_${m}"><option value="">All</option>${itemsAll.map(id => `<option value="${esc(id)}" ${fItem === id ? 'selected' : ''}>${esc(itemLbl(id))}</option>`).join('')}</select></label>
-   ${fFrom || fTo || fParty || fEx || fItem || F['rq_' + m] ? `<button class="btn sm" style="align-self:end;margin-bottom:6px" data-act="regClr" data-m="${m}">Clear filters</button>` : ''}</div>
-  <div class="tw"><table><thead><tr class="ttop"><td colspan="${nc - 2}"></td><td class="r">Total (${docs.length})</td><td class="r num">${inr(tv)}</td><td></td></tr><tr>${canQ ? `<th style="width:34px"><input type="checkbox" class="qall" data-m="${m}" ${allOn ? 'checked' : ''} aria-label="Select all on this page"></th>` : ''}<th>${m === 'mi' ? 'GRN date' : 'Date'}</th><th>${m === 'mi' ? 'GRN no' : m === 'dc' ? 'DC no' : m === 'rn' ? 'Receipt note no' : 'Number'}</th>${ex.map(e => `<th>${e.h}</th>`).join('')}<th>${m === 'mi' ? 'Supplier' : m === 'ps' ? 'Remarks' : m === 'sj' ? 'Narration' : 'Customer'}</th><th class="r">${m === 'sj' ? 'Destination value' : 'Taxable value'}</th><th></th></tr></thead><tbody>${body || `<tr><td colspan="${nc + 1}" class="empty">Nothing saved yet.</td></tr>`}</tbody></table></div>${P.html}`;
+   ${fFrom || fTo || fParty || fEx || fItem || F['rq_' + m] || cfAny('rg' + m) ? `<button class="btn sm" style="align-self:end;margin-bottom:6px" data-act="regClr" data-m="${m}">Clear filters</button>` : ''}</div>
+  <div class="tw"><table><thead><tr class="ttop"><td colspan="${nc - 2}"></td><td class="r">Total (${docs.length})</td><td class="r num">${inr(tv)}</td><td></td></tr><tr>${canQ ? `<th style="width:34px"><input type="checkbox" class="qall" data-m="${m}" ${allOn ? 'checked' : ''} aria-label="Select all on this page"></th>` : ''}<th>${m === 'mi' ? 'GRN date' : 'Date'}</th><th>${m === 'mi' ? 'GRN no' : m === 'dc' ? 'DC no' : m === 'rn' ? 'Receipt note no' : 'Number'}</th>${ex.map(e => `<th>${e.h}</th>`).join('')}<th>${m === 'mi' ? 'Supplier' : m === 'ps' ? 'Remarks' : m === 'sj' ? 'Narration' : 'Customer'}</th><th class="r">${m === 'sj' ? 'Destination value' : 'Taxable value'}</th><th></th></tr>${(canQ ? '<tr class="cfr"><td></td>' + cfRow('rg' + m, 4 + ex.length, 1).slice('<tr class="cfr">'.length) : cfRow('rg' + m, 4 + ex.length, 1))}</thead><tbody>${body || `<tr><td colspan="${nc + 1}" class="empty">Nothing saved yet.</td></tr>`}</tbody></table></div>${P.html}`;
 }
 /* ---------- Import Masters (Admin): customer address list and supplier list from Excel ---------- */
 const IMPST = {'35':'Andaman and Nicobar Islands','37':'Andhra Pradesh','12':'Arunachal Pradesh','18':'Assam','10':'Bihar','04':'Chandigarh','22':'Chhattisgarh','26':'Dadra and Nagar Haveli and Daman and Diu','07':'Delhi','30':'Goa','24':'Gujarat','06':'Haryana','02':'Himachal Pradesh','01':'Jammu and Kashmir','20':'Jharkhand','29':'Karnataka','32':'Kerala','38':'Ladakh','31':'Lakshadweep','23':'Madhya Pradesh','27':'Maharashtra','14':'Manipur','17':'Meghalaya','15':'Mizoram','13':'Nagaland','21':'Odisha','34':'Puducherry','03':'Punjab','08':'Rajasthan','11':'Sikkim','33':'Tamil Nadu','36':'Telangana','16':'Tripura','09':'Uttar Pradesh','05':'Uttarakhand','19':'West Bengal'};
@@ -4722,7 +4731,7 @@ const MATACT = {
   bkGo:t => bkRun(t.dataset.k),
   qrSel:t => qrDialog(t.dataset.m, [...qsel(t.dataset.m)]),
   qrSelClr:t => { qsel(t.dataset.m).clear(); forceRender = true; render(); },
-  regClr:t => { const m = t.dataset.m; ['rq_', 'rf_', 'rt_', 'rp_', 're_', 'ri_'].forEach(k => { F[k + m] = ''; }); forceRender = true; render(); },
+  regClr:t => { const m = t.dataset.m; ['rq_', 'rf_', 'rt_', 'rp_', 're_', 'ri_'].forEach(k => { F[k + m] = ''; }); Object.keys(F).filter(k => k.startsWith('cf_rg' + m + '_')).forEach(k => { F[k] = ''; }); forceRender = true; render(); },
   spAll:t => { F.spall = !F.spall; forceRender = true; render(); },
   dcTy:t => { F.dcty = t.dataset.t; forceRender = true; render(); },
   matPrint:t => printDoc(t.dataset.m, t.dataset.id),
@@ -6541,11 +6550,11 @@ const XACT2 = {
     [[1, 'ABC Private Limited', 'No.12, 1st Floor, Anna Salai, Teynampet, Chennai - 600018', '33AAACA1234B1Z5'], [2, 'XYZ Enterprises', 'Plot 5, MIDC Industrial Area, Andheri East, Mumbai - 400093', '']], [6,40,70,20]),
   xReg:t => { if (t.dataset.m === 'sj') return SJACT.sjExport(); const m = t.dataset.m, col = MATCOL[m], dt = d => m === 'mi' ? String(d.at || d.invDate || '').slice(0, 10) : d.date;
     const docs = [...D[col].values()].filter(d => m !== 'dc' || (F.dcty || 'all') === 'all' || dcKind(d) === F.dcty).sort((a, b) => String(dt(a)).localeCompare(String(dt(b))));
-    const head = m === 'mi' ? ['GRN date','GRN no','Supplier','Supplier GSTIN','Supplier invoice no','Invoice date','Stock item','Part no','HSN','Qty','Unit','Rate / piece','Taxable value','GST %']
+    const head = m === 'mi' ? ['GRN date','GRN no','PO number','ENQ','Supplier','Supplier GSTIN','Supplier invoice no','Invoice date','Stock item','Part no','HSN','Qty','Unit','Rate / piece','Taxable value','GST %']
       : m === 'dc' ? ['Date','DC no','Type','Customer','Customer GSTIN','Executive','Manager','Stock item','Part no','Qty','Rate','Value','Returned','Not back']
       : m === 'rn' ? ['Date','Receipt note no','Against RDC','Customer','Stock item','Part no','Qty','Rate','Value'] : ['Date','Number','Remarks','Stock item','Part no','Qty','Taxable value / piece','Taxable value'];
     const rows = []; docs.forEach(d => { const ls = m === 'dc' && dcKind(d) === 'rdc' ? dcPending(d) : (d.lines || []); ls.forEach(l => { const it = D.inv_items.get(l.item) || {};
-      rows.push(m === 'mi' ? [xd(dt(d)), d.grnNo || '', d.supName, d.supGst || '', d.invNo, xd(d.invDate), it.name || l.name || '', it.part || '', l.hsn || '', +l.qty || 0, l.unit || '', +l.rate || 0, +l.taxable || 0, +l.gst || 0]
+      rows.push(m === 'mi' ? [xd(dt(d)), d.grnNo || '', miKind(d) === 'sample' ? 'Sample' : d.poNo || '', grnEnq(d), d.supName, d.supGst || '', d.invNo, xd(d.invDate), it.name || l.name || '', it.part || '', l.hsn || '', +l.qty || 0, l.unit || '', +l.rate || 0, +l.taxable || 0, +l.gst || 0]
         : m === 'dc' ? [xd(d.date), d.no, dcKind(d) === 'dc' ? 'Delivery' : 'Returnable', d.party, d.gstin || '', exName(d.exec), exName(d.mgr), it.name || '', it.part || '', +l.qty || 0, +l.rate || 0, +l.value || 0, l.back == null ? '' : l.back, l.left == null ? '' : l.left]
         : m === 'rn' ? [xd(d.date), d.no, D.mat_dc.get(d.dc)?.no || '', d.party, it.name || '', it.part || '', +l.qty || 0, +l.rate || 0, +l.value || 0]
         : [xd(d.date), d.no, d.remarks || '', it.name || '', it.part || '', +l.qty || 0, +l.rate || 0, +l.value || 0]); }); });
