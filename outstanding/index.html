@@ -514,6 +514,10 @@ const Store = {
       // app reopening, the live connection coming back); otherwise everything. Every full load re-read all documents and used up
       // the database's disk budget (Supabase warning, 09-12-2026).
       if (this.syncUser !== S.me){ this.sync = ''; this.syncAt = 0; } this.syncUser = S.me;
+      // meta 'resync' (Santhosh 18-12-2026): set when someone is given access to more data (e.g. Abinaya → all delivery requests). Rows that
+      // became visible keep their old updated_at, so a quick refresh would never fetch them: after a resync every open app loads everything once.
+      let rsAt = ''; try { const rs = await sb.from('docs').select('data').eq('col', 'meta').eq('id', 'resync').maybeSingle(); rsAt = String(rs.data?.data?.at || ''); } catch(e){}
+      if (rsAt && Date.parse(rsAt) > (this.syncAt || 0)){ this.sync = ''; this.syncAt = 0; }
       const since = this.sync && Date.now() - (this.syncAt || 0) < 3 * 3600e3 ? new Date(Date.parse(this.sync) - 120e3).toISOString() : '';
       const PG = 1000, colRows = async c => { let out = [], last = '';
         for (;;){ let q = sb.from('docs').select('col,id,data,updated_at').eq('col', c).order('id').limit(PG); if (last) q = q.gt('id', last); if (since) q = q.gt('updated_at', since);
