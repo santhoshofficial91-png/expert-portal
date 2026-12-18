@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261218071457';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261218085353';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -500,6 +500,9 @@ function buildNav(){
   if (inw.length) h += groupHTML('inward', 'Inward Request', sub(inw), anyOn(inw) || (current === 'outstanding' && /^inw_/.test(view)));
   // 5 Payment Request
   h += prG;
+  // 5a Expenses (18-12-2026): pending expense vouchers (Tally "<name> Exp Adv" ledgers)
+  const exv = [get('exp_pend')].filter(Boolean);
+  if (exv.length) h += groupHTML('expv', 'Expenses', sub(exv), anyOn(exv));
   // 5b Purchase Bills Upload: supplier bills uploaded by staff (instead of WhatsApp) and the ones booked in the books
   const pbl = [get('pb_pend'), get('pb_up'), get('pb_book'), get('cpo_up')].filter(Boolean);
   if (pbl.length) h += groupHTML('pbills', 'Purchase Bills & Customer PO Upload', sub(pbl), anyOn(pbl));

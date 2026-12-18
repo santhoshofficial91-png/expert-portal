@@ -500,6 +500,9 @@ function buildNav(){
   if (inw.length) h += groupHTML('inward', 'Inward Request', sub(inw), anyOn(inw) || (current === 'outstanding' && /^inw_/.test(view)));
   // 5 Payment Request
   h += prG;
+  // 5a Expenses (18-12-2026): pending expense vouchers (Tally "<name> Exp Adv" ledgers)
+  const exv = [get('exp_pend')].filter(Boolean);
+  if (exv.length) h += groupHTML('expv', 'Expenses', sub(exv), anyOn(exv));
   // 5b Purchase Bills Upload: supplier bills uploaded by staff (instead of WhatsApp) and the ones booked in the books
   const pbl = [get('pb_pend'), get('pb_up'), get('pb_book'), get('cpo_up')].filter(Boolean);
   if (pbl.length) h += groupHTML('pbills', 'Purchase Bills & Customer PO Upload', sub(pbl), anyOn(pbl));
