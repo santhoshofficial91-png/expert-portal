@@ -1036,6 +1036,8 @@ menu=function(){var b=menu0(),A=ACL,c=A&&aclColP(ME);if(!c)return b;var on=A.col
  var ok=MENU.filter(function(x){var key='pay:'+x[0],rows=Object.keys(A.rows).filter(function(r){return (A.rows[r]||[]).indexOf(key)>=0});if(!rows.length)return bk.indexOf(x[0])>=0;
   return rows.some(function(r){if(on.indexOf(r)<0)return false;var mine=A.rows[r].filter(function(y){return y.indexOf('pay:')===0}).map(function(y){return y.slice(4)});
    return mine.some(function(y){return bk.indexOf(y)>=0})?bk.indexOf(x[0])>=0:mine[0]===x[0]})});
+ // Abinaya: no PO Master (she sees the Purchase Order List in ExpertOne instead) – Santhosh 18-12-2026
+ ok=ok.filter(function(x){return !(ME&&ME.id==='060f5033-f53b-42e4-b34d-3d0aff83080a'&&x[0]==='po')});
  return ok.length?ok:[MENU.filter(function(x){return x[0]==='csup'})[0]]};
 // Users & Access (Admin): today's Payment Request pages of each person (fills the matrix the first time)
 window.aclSeed=function(us){var out={},m0=ME;try{us.forEach(function(u){ME={role:ROLEMAP[u.prRole]||'exe',dept:u.prDept||'',sub:false,id:u.id,name:u.name||'',label:''};out[u.id]=menu0().map(function(x){return 'pay:'+x[0]})})}finally{ME=m0}return out};
