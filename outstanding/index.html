@@ -5289,7 +5289,10 @@ const dlvCanDispatch = () => isDlvTeam() || isAdm();
 const dlvCanRaise = () => dlvMenu() && !isDlvTeam() && (role() !== 'Sub Admin' || DLV_RAISE_SUB.includes(S.me));
 const dlvMine = d => d.by === S.me || d.exec === S.me;
 const dlvTeamOf = d => role() === 'Manager' && (d.mgr === S.me || D.users.get(d.by)?.managerId === S.me || D.users.get(d.exec)?.managerId === S.me);
-const dlvSee = d => isTop() || isDlvTeam() || role() === 'Manager' || dlvMine(d);
+// see every delivery request and its status, view only (Abinaya – GRN, Santhosh 18-12-2026); she cannot raise or dispatch
+const DLV_VIEW = ['060f5033-f53b-42e4-b34d-3d0aff83080a'];
+const isDlvView = () => DLV_VIEW.includes(S.me);
+const dlvSee = d => isTop() || isDlvTeam() || isDlvView() || role() === 'Manager' || dlvMine(d);
 const dlvAll = () => [...D.dlv.values()].filter(dlvSee).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
 // quantity already asked for, per SO line (cancelled requests do not count)
 function dlvBooked(soId, skip){ const b = {}; D.dlv.forEach(d => { if (d.so !== soId || d.id === skip || d.status === 'Cancelled') return; (d.lines || []).forEach(l => { if (l.li != null) b[l.li] = (b[l.li] || 0) + (+l.qty || 0); }); }); return b; }
@@ -5894,7 +5897,7 @@ const NAV = [
   ['inw_po','Pending PO',viewInwPO,()=>inwMenuPur()],['inw_new','Inward Request',viewInwNew,()=>inwMenuPur()],['inw_tr','In Transit',viewInwTr,()=>inwMenuAll()],['inw_rcv','Received Stock',viewInwRcv,()=>inwMenuAll()],['inw_done','Completed PO',viewInwDone,()=>inwMenuPur()],
   ['dlv_so','Pending SO',viewDlvSO,()=>dlvCanRaise()],['dlv_new','Delivery Request',viewDlvNew,()=>dlvCanRaise()],
   ['por_new','Raise PO Request',viewPorNew,()=>porCan()],['por_mine','Pending PO Request',viewPorMine,()=>!isTop() && !isPoDesk() && (role() === 'Executive' || role() === 'Manager')],['por_recv','Request Received',viewPorRecv,()=>porDesk()],
-  ['dlv_my','Delivery Request',viewDlvMy,()=>dlvMenu() && !isDlvTeam() && role() === 'Executive'],['dlv_all','Delivery Request',viewDlvAll,()=>isDlvTeam() || isTop() || role() === 'Manager'],['dlv_done','Delivered',viewDlvDone,()=>dlvMenu()],['dlv_inv','Invoice Requests',viewDlvInv,()=>finDesk()],['dlv_trip','Trip sheet',viewTrip,()=>tripCan()],['dlv_trips','Trip sheets',viewTrips,()=>tripCan() || isTop()],['pb_pend','Pending Supplier Bills',viewPbPend,()=>!!me() && me().prDept !== 'Sales'],['pb_up','Upload Purchase Bill',viewPbUp,()=>!!me() && me().prDept !== 'Sales'],['pb_book','Invoice Booked',viewPbBook,()=>!!me() && me().prDept !== 'Sales'],['cpo_up','Upload Customer PO',viewCpoUp,()=>!!me() && cpoCan()],
+  ['dlv_my','Delivery Request',viewDlvMy,()=>dlvMenu() && !isDlvTeam() && role() === 'Executive'],['dlv_all','Delivery Request',viewDlvAll,()=>isDlvTeam() || isTop() || role() === 'Manager' || isDlvView()],['dlv_done','Delivered',viewDlvDone,()=>dlvMenu() || isDlvView()],['dlv_inv','Invoice Requests',viewDlvInv,()=>finDesk()],['dlv_trip','Trip sheet',viewTrip,()=>tripCan()],['dlv_trips','Trip sheets',viewTrips,()=>tripCan() || isTop()],['pb_pend','Pending Supplier Bills',viewPbPend,()=>!!me() && me().prDept !== 'Sales'],['pb_up','Upload Purchase Bill',viewPbUp,()=>!!me() && me().prDept !== 'Sales'],['pb_book','Invoice Booked',viewPbBook,()=>!!me() && me().prDept !== 'Sales'],['cpo_up','Upload Customer PO',viewCpoUp,()=>!!me() && cpoCan()],
   ['cb_inv_item','Create Stock Item',()=>brv(viewInvItems),canCbe],['cb_inv_stock','Stock List',()=>brv(viewStock),canCbe],['cb_cls_stock','Closing Stock',()=>brv(viewClosing),canCbe],
   ['cb_rdc_new','Create Returnable DC',()=>brv(()=>viewMatOut('dc','rdc')),canCbe],['cb_mat_rdc','Returnable DC Register',()=>brv(()=>viewMatOut('dc')),canCbe],
   ['cb_rn_new','Create Receipt Note',()=>brv(()=>viewMatOut('rn','new')),canCbe],['cb_mat_rn','Receipt Note Register',()=>brv(()=>viewMatOut('rn')),canCbe],
