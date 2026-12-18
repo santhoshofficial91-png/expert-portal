@@ -7546,7 +7546,8 @@ const CPOACT = {
    and linked to the expense (it cannot be deleted from there); each delivery gets its charge (Transport charges column), and
    Gross Margin takes each row's charge for that invoice / ENQ. KM is estimated from pincodes (office 600077), road ≈ 1.3 × straight line. */
 const OFFICE_PIN = '600077';
-const tripCan = () => dlvCanDispatch() || (me() || {}).prDept === 'Delivery';
+// Abinaya (view only on deliveries) gets no trip sheet tick / Make trip sheet / Trip sheets (Santhosh 18-12-2026)
+const tripCan = () => !isDlvView() && (dlvCanDispatch() || (me() || {}).prDept === 'Delivery');
 let PINS = null, PINP = null;
 function pinLoad(){ if (PINS || PINP) return PINP; PINP = fetch('pin.txt').then(r => r.text()).then(t => { const M = new Map(); t.split(';').forEach(s => { const [p, a, b] = s.split(','); if (p) M.set(p, [+a, +b]); }); PINS = M; forceRender = true; render(); }).catch(() => { PINS = new Map(); }); return PINP; }
 const pinOf = (...L) => { for (const s of L.reverse()){ const m = String(s || '').replace(/(\d{3})\s(\d{3})\b/g, '$1$2').match(/\b([1-8]\d{5})\b(?!.*\b[1-8]\d{5}\b)/); if (m) return m[1]; } return ''; };
