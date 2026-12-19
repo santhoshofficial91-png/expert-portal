@@ -5855,9 +5855,185 @@ document.addEventListener('change', ev => { const t = ev.target; if (t.dataset &
 
 const NAVIC = {"mail": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"m3 7 9 6 9-6\"/>", "contacts": "<rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/><path d=\"M7.5 17c.8-2 2.5-3 4.5-3s3.7 1 4.5 3\"/>", "billing": "<path d=\"M6 3h12v18l-3-2-3 2-3-2-3 2z\"/><path d=\"M9 8h6M9 12h6\"/>", "chat": "<path d=\"M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.6A8 8 0 1 1 21 12z\"/>", "collection": "<path d=\"M3 7a2 2 0 0 1 2-2h13v4\"/><path d=\"M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2z\"/><circle cx=\"16\" cy=\"14.5\" r=\"1.2\"/>", "wa": "<path d=\"M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.6A8 8 0 1 1 21 12z\"/><path d=\"M9 10.5c.3 1.6 1.9 3.2 3.5 3.5l1-1 1.5.6v1.4c-2.9.3-6.4-3.2-6.1-6.1H10l.6 1.5z\"/>", "dashboard": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"2\"/>", "create": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 8v8M8 12h8\"/>", "outstanding": "<path d=\"M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z\"/><path d=\"M14 3v5h5M9 13h6M9 17h6\"/>", "parties": "<circle cx=\"9\" cy=\"8\" r=\"3.5\"/><path d=\"M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .8 3.5 2.7 3.5 6\"/>", "followups": "<path d=\"M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0\"/>", "edits": "<path d=\"M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z\"/>", "activity": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>"};
 const ico = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAVIC[k] || ''}</svg>`;
+/* ---------- Tally XML Import → List of Vouchers (Santhosh 19-12-2026) ----------
+   Payment – Wages: HR wages sheets (photo / PDF, many at once) are read by the AI (read-invoice, kind wages).
+   Each sheet becomes one Tally Payment voucher: Dr Wages with one ENQ / amount / remark line per ENQ
+   (UDF ECS_AddSubFormAgg, like Payment_344.xml), Cr the bank. No voucher number and no company name in the
+   file, so Tally gives the next number and imports into the company that is open. Nothing is saved here. */
+const txCan = () => isTop() && !VIEWONLY();
+const TXBANK = {B:'ICICI BANK', E:'ICICI BANK LIMITED'};
+const txX = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[^\x09\x0a\x0d\x20-\x7e]/g, c => '&#' + c.codePointAt(0) + ';');
+const txD = s => String(s || '').replace(/-/g, '');
+const txAmt = n => (Math.round((+n || 0) * 100) / 100).toFixed(2);
+function txW(){ if (!F.txw){ const co = curCo() === 'E' ? 'E' : 'B'; F.txw = {co, date:new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10), wages:'Wages', bank:TXBANK[co], fav:'HR Expenses Adv', q:[]}; } return F.txw; }
+// a day's amount split equally over its ENQs (the last ENQ takes the paise left over)
+function txLines(r){
+  const enqs = (r.enqs || []).map(x => String(x).trim()).filter(Boolean), amt = +r.amount || 0, n = Math.max(1, enqs.length);
+  const dm = /^\d{4}-(\d\d)-(\d\d)$/.exec(r.date || ''), hrs = +r.hours ? `${+r.hours}H ` : '';
+  // one work text for several ENQs ("A 500 packing, B 210 printing and C 42 embroidery"): each ENQ gets its own part when the count matches
+  const work = String(r.work || '').replace(/\s+/g, ' ').trim(), cut = rx => work.split(rx).map(x => x.trim()).filter(Boolean);
+  let parts = [work]; if (n > 1){ const a = cut(/\s*[,;]\s*/), b = cut(/\s*[,;&]\s*|\s+and\s+/i); parts = a.length === n ? a : b.length === n ? b : [work]; }
+  const rmk = w => `${dm ? dm[2] + '/' + dm[1] + ' ' : ''}${hrs}${w}`.toUpperCase().slice(0, 50).trim();
+  const each = Math.floor(amt / n * 100) / 100;
+  return (enqs.length ? enqs : ['']).map((e, i) => ({enq:e, amt:i < n - 1 ? each : r2(amt - each * (n - 1)), rmk:rmk(parts[i] || parts[0])}));
+}
+function txFromAI(c, x){
+  c.emp = x.employee || ''; c.period = x.period || ''; c.total = +x.total || 0; c.dept = x.department || '';
+  c.lines = (x.rows || []).flatMap(txLines);
+  c.narr = `Wages ${c.emp}${c.period ? ' ' + c.period : ''}`.trim();
+}
+const txSum = c => r2((c.lines || []).reduce((s, l) => s + (+l.amt || 0), 0));
+async function txPick(files){
+  const W = txW();
+  for (const f of files){
+    if (!(/pdf/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type))){ toast(f.name + ': send a PDF or a photo.'); continue; }
+    if (f.size > 10485760){ toast(f.name + ': the file is over 10 MB.'); continue; }
+    W.q.push({k:uid('w'), file:f, name:f.name, busy:true, lines:[], emp:'', period:'', narr:'', total:0, on:true});
+  }
+  forceRender = true; render();
+  // two at a time: ten sheets finish in a few minutes without overloading the AI
+  const todo = W.q.filter(c => c.busy && !c.started), run = async () => { for (let c; (c = todo.shift());){ c.started = 1; try { txFromAI(c, await aiDoc(c.file, 'wages')); c.err = ''; } catch(e){ c.err = e.message || String(e); } c.busy = false; forceRender = true; render(); } };
+  await Promise.all([run(), run()]);
+}
+function txVoucher(W, c){
+  const amt = txSum(c), d = txD(W.date), udf = (c.lines || []).filter(l => +l.amt).map(l => `
+       <UDF:ECS_ADDSUBFORMAGG.LIST DESC="\`ECS_AddSubFormAgg\`" INDEX="1894">
+        <UDF:ECS_AMTUDF.LIST DESC="\`ECS_AmtUdf\`" ISLIST="YES" TYPE="Amount" INDEX="1896">
+         <UDF:ECS_AMTUDF DESC="\`ECS_AmtUdf\`">${txAmt(l.amt)}</UDF:ECS_AMTUDF>
+        </UDF:ECS_AMTUDF.LIST>
+        <UDF:ECS_ORDERNOUDF.LIST DESC="\`ECS_OrderNoUdf\`" ISLIST="YES" TYPE="String" INDEX="1895">
+         <UDF:ECS_ORDERNOUDF DESC="\`ECS_OrderNoUdf\`">${txX(l.enq)}</UDF:ECS_ORDERNOUDF>
+        </UDF:ECS_ORDERNOUDF.LIST>
+        <UDF:ECS_REMARKSUDF.LIST DESC="\`ECS_RemarksUdf\`" ISLIST="YES" TYPE="String" INDEX="1897">
+         <UDF:ECS_REMARKSUDF DESC="\`ECS_RemarksUdf\`">${txX(l.rmk)}</UDF:ECS_REMARKSUDF>
+        </UDF:ECS_REMARKSUDF.LIST>
+       </UDF:ECS_ADDSUBFORMAGG.LIST>`).join('');
+  return `
+    <TALLYMESSAGE xmlns:UDF="TallyUDF">
+     <VOUCHER VCHTYPE="Payment" ACTION="Create" OBJVIEW="Accounting Voucher View">
+      <DATE>${d}</DATE>
+      <EFFECTIVEDATE>${d}</EFFECTIVEDATE>
+      <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
+      <PARTYLEDGERNAME>${txX(W.bank)}</PARTYLEDGERNAME>
+      <NARRATION>${txX(c.narr)}</NARRATION>
+      <PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>
+      <ISINVOICE>No</ISINVOICE>
+      <ALLLEDGERENTRIES.LIST>
+       <LEDGERNAME>${txX(W.wages)}</LEDGERNAME>
+       <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+       <ISLASTDEEMEDPOSITIVE>Yes</ISLASTDEEMEDPOSITIVE>
+       <ISPARTYLEDGER>No</ISPARTYLEDGER>
+       <AMOUNT>-${txAmt(amt)}</AMOUNT>${udf}
+      </ALLLEDGERENTRIES.LIST>
+      <ALLLEDGERENTRIES.LIST>
+       <LEDGERNAME>${txX(W.bank)}</LEDGERNAME>
+       <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>
+       <ISPARTYLEDGER>Yes</ISPARTYLEDGER>
+       <AMOUNT>${txAmt(amt)}</AMOUNT>
+       <BANKALLOCATIONS.LIST>
+        <DATE>${d}</DATE>
+        <INSTRUMENTDATE>${d}</INSTRUMENTDATE>
+        <TRANSACTIONTYPE>Cheque</TRANSACTIONTYPE>
+        <PAYMENTFAVOURING>${txX(W.fav || c.emp)}</PAYMENTFAVOURING>
+        <CHEQUECROSSCOMMENT>A/c Payee</CHEQUECROSSCOMMENT>
+        <PAYMENTMODE>Transacted</PAYMENTMODE>
+        <BANKPARTYNAME>${txX(W.wages)}</BANKPARTYNAME>
+        <AMOUNT>${txAmt(amt)}</AMOUNT>
+       </BANKALLOCATIONS.LIST>
+      </ALLLEDGERENTRIES.LIST>
+     </VOUCHER>
+    </TALLYMESSAGE>`;
+}
+function txXml(W, list){
+  return `<ENVELOPE>
+ <HEADER>
+  <TALLYREQUEST>Import Data</TALLYREQUEST>
+ </HEADER>
+ <BODY>
+  <IMPORTDATA>
+   <REQUESTDESC>
+    <REPORTNAME>Vouchers</REPORTNAME>
+   </REQUESTDESC>
+   <REQUESTDATA>${list.map(c => txVoucher(W, c)).join('')}
+   </REQUESTDATA>
+  </IMPORTDATA>
+ </BODY>
+</ENVELOPE>
+`;
+}
+// what stops a sheet from going into the file
+function txProb(c){
+  if (c.busy) return 'still reading';
+  if (c.err) return c.err;
+  if (!(c.lines || []).length) return 'no rows';
+  if (!txSum(c)) return 'amount is 0';
+  if ((c.lines || []).some(l => +l.amt && !String(l.enq || '').trim())) return 'an ENQ number is empty';
+  return '';
+}
+function txCard(c, i){
+  const W = txW(), p = txProb(c), tot = txSum(c), diff = c.total && Math.abs(c.total - tot) > 0.5;
+  const head = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><label style="display:flex;gap:6px;align-items:center;font-weight:700"><input type="checkbox" class="wgon" data-wq="${i}" ${c.on && !p ? 'checked' : ''} ${p ? 'disabled' : ''}> 📄 ${esc(c.name)}</label>${c.busy ? '<span class="pill">Reading…</span>' : p ? `<span style="color:#b42318;font-size:12px;font-weight:600">${esc(p)}</span>` : `<span class="pill" style="background:#ecfdf3;color:#067647">Ready</span>`}<span style="flex:1"></span>${c.err ? `<button class="btn sm" data-act="txRe" data-i="${i}">Try again</button>` : ''}${c.busy ? '' : `<button class="btn sm" data-act="txDel" data-i="${i}">Remove</button>`}</div>`;
+  if (c.busy || c.err) return `<div class="card" style="margin-bottom:10px;padding:12px">${head}</div>`;
+  const inp = (j, k, v, st, t = 'text') => `<input class="wgi" data-wq="${i}" data-l="${j}" data-k="${k}" type="${t}" ${t === 'number' ? 'step="0.01"' : ''} value="${esc(v ?? '')}" style="${st}" aria-label="${k}">`;
+  const rows = (c.lines || []).map((l, j) => `<tr><td>${inp(j, 'enq', l.enq, 'width:90px')}</td><td>${inp(j, 'amt', l.amt, 'width:100px;text-align:right', 'number')}</td><td>${inp(j, 'rmk', l.rmk, 'width:100%;min-width:260px')}<div class="mut" style="font-size:11px;text-align:right" id="wgc_${i}_${j}">${String(l.rmk || '').length}/50</div></td><td><button class="btn sm" data-act="txRow" data-i="${i}" data-j="${j}" aria-label="Remove line">✕</button></td></tr>`).join('');
+  return `<div class="card" style="margin-bottom:10px;padding:12px">${head}
+    <div class="bar sfb" style="margin:0 0 8px">
+      <label class="sf"><span>Employee</span><input class="wgh" data-wq="${i}" data-k="emp" value="${esc(c.emp)}"></label>
+      <label class="sf"><span>Period</span><input class="wgh" data-wq="${i}" data-k="period" value="${esc(c.period)}"></label>
+      <label class="sf" style="flex:2;min-width:240px"><span>Narration</span><input class="wgh" data-wq="${i}" data-k="narr" value="${esc(c.narr)}"></label>
+    </div>
+    <div style="overflow-x:auto"><table class="tbl" style="width:100%"><thead><tr><th>ENQ no</th><th style="text-align:right">Amount</th><th>Remarks (max 50)</th><th></th></tr></thead><tbody>${rows}</tbody>
+    <tfoot><tr><td><button class="btn sm" data-act="txRow" data-i="${i}" data-j="-1">+ Line</button></td><td style="text-align:right;font-weight:800" id="wgt_${i}">${inr(tot)}</td><td colspan="2" id="wgd_${i}" style="${diff ? 'color:#b42318;font-weight:600' : 'color:#667085'}">${c.total ? (diff ? `Sheet total is ${inr(c.total)}: check the amounts` : `Matches the sheet total ${inr(c.total)}`) : ''}</td></tr></tfoot></table></div></div>`;
+}
+function txFoot(){ const ok = txW().q.filter(c => c.on && !txProb(c)); return `${ok.length} voucher${ok.length === 1 ? '' : 's'} · ${inr(ok.reduce((s, c) => s + txSum(c), 0))}`; }
+function viewTxVch(){
+  const W = txW(), led = co => [...D.ledgers.values()].filter(l => (l.co || 'E') === co);
+  const banks = led(W.co).filter(l => /bank accounts|bank od/i.test(l.group || '')).map(l => l.name), wl = led(W.co).filter(l => /wages/i.test(l.name || '')).map(l => l.name);
+  const ok = W.q.filter(c => c.on && !txProb(c));
+  const typeCard = `<div class="card" style="padding:14px;margin-bottom:12px">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h3 style="margin:0 0 2px;font-size:17px">Payment – Wages</h3><p class="mut" style="margin:0;font-size:13px">Upload HR wages sheets (photo or PDF, up to 10 at a time). Each sheet becomes one Payment voucher: Dr Wages with the ENQ, amount and remark lines, Cr bank. Tally gives the next Payment number: open the right company in Tally, then Import → Vouchers.</p></div>
+    <label class="btn pri" for="txwf" style="cursor:pointer">⬆ Upload image or PDF</label><input id="txwf" type="file" multiple accept="image/*,application/pdf,.pdf" style="position:absolute;opacity:0;width:1px;height:1px"></div>
+    <div class="bar sfb" style="margin:10px 0 0">
+      <label class="sf"><span>Company</span><select class="wgs" data-k="co">${['B', 'E'].map(k => `<option value="${k}" ${W.co === k ? 'selected' : ''}>${esc(COS[k].name)}</option>`).join('')}</select></label>
+      <label class="sf"><span>Voucher date</span><input class="wgs" data-k="date" type="date" value="${esc(W.date)}"></label>
+      <label class="sf"><span>Debit (Dr)</span><input class="wgs" data-k="wages" list="txwl" value="${esc(W.wages)}"></label><datalist id="txwl">${wl.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <label class="sf"><span>Credit (Cr) bank</span><input class="wgs" data-k="bank" list="txbl" value="${esc(W.bank)}"></label><datalist id="txbl">${banks.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <label class="sf"><span>Favouring</span><input class="wgs" data-k="fav" value="${esc(W.fav)}"></label>
+    </div></div>`;
+  const others = `<div class="card" style="padding:14px;opacity:.6"><b>More voucher types</b><p class="mut" style="margin:4px 0 0;font-size:13px">Other vouchers will be added here one by one.</p></div>`;
+  const foot = W.q.length ? `<div class="card" style="padding:10px 12px;margin-bottom:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:sticky;bottom:0;z-index:2"><b id="wgft">${txFoot()}</b><span style="flex:1"></span><button class="btn" data-act="txClr">Clear all</button><button class="btn pri" data-act="txDl" ${ok.length ? '' : 'disabled'}>⬇ Download Tally XML</button></div>` : '';
+  return `<div class="head"><div><h1>List of Vouchers</h1><p class="sub">Tally XML Import · make Tally vouchers from documents and download them as one XML file</p></div></div>
+    ${typeCard}${W.q.map(txCard).join('')}${foot}${others}`;
+}
+const TXACT = {
+  txDel:t => { const W = txW(); W.q.splice(+t.dataset.i, 1); forceRender = true; render(); },
+  txRe:async t => { const c = txW().q[+t.dataset.i]; if (!c || c.busy) return; c.busy = true; c.err = ''; forceRender = true; render(); try { txFromAI(c, await aiDoc(c.file, 'wages')); } catch(e){ c.err = e.message || String(e); } c.busy = false; forceRender = true; render(); },
+  txClr:() => { txW().q = []; forceRender = true; render(); },
+  txRow:t => { const c = txW().q[+t.dataset.i]; if (!c) return; const j = +t.dataset.j; if (j < 0) c.lines.push({enq:'', amt:'', rmk:''}); else c.lines.splice(j, 1); forceRender = true; render(); },
+  txDl:() => { const W = txW(), list = W.q.filter(c => c.on && !txProb(c)); if (!list.length) return;
+    if (!/^\d{4}-\d\d-\d\d$/.test(W.date)) return toast('Pick the voucher date.');
+    if (!String(W.wages).trim() || !String(W.bank).trim()) return toast('Fill the Debit and Credit ledger names.');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txXml(W, list)], {type:'text/xml'})); a.download = `Payment_Wages_${COS[W.co].name.split(' ')[0]}_${W.date}.xml`;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    toast(`${list.length} voucher${list.length === 1 ? '' : 's'} downloaded.`); },
+};
+document.addEventListener('change', ev => { const t = ev.target;
+  if (t.id === 'txwf' && t.files && t.files.length){ const L = [...t.files]; t.value = ''; if (txCan()) txPick(L); return; }
+  if (t.classList && t.classList.contains('wgon')){ const c = txW().q[+t.dataset.wq]; if (c){ c.on = t.checked; forceRender = true; render(); } return; }
+  if (t.classList && t.classList.contains('wgs')){ const W = txW(), k = t.dataset.k; W[k] = t.value; if (k === 'co'){ W.bank = TXBANK[t.value]; } forceRender = true; render(); return; }
+});
+document.addEventListener('input', ev => { const t = ev.target; if (!t.classList) return;
+  if (t.classList.contains('wgh')){ const c = txW().q[+t.dataset.wq]; if (c) c[t.dataset.k] = t.value; return; }
+  if (t.classList.contains('wgs') && t.tagName !== 'SELECT'){ txW()[t.dataset.k] = t.value; return; }
+  if (!t.classList.contains('wgi')) return; const i = +t.dataset.wq, c = txW().q[i]; if (!c) return; const l = c.lines[+t.dataset.l]; if (!l) return;
+  let v = t.value; if (t.dataset.k === 'rmk' && v.length > 50){ v = v.slice(0, 50); t.value = v; } l[t.dataset.k] = v;
+  if (t.dataset.k === 'rmk'){ const e = document.getElementById(`wgc_${i}_${t.dataset.l}`); if (e) e.textContent = v.length + '/50'; }
+  if (t.dataset.k === 'amt' || t.dataset.k === 'enq'){ const e = document.getElementById('wgt_' + i); if (e) e.textContent = inr(txSum(c)); const f = document.getElementById('wgft'); if (f) f.textContent = txFoot(); }
+});
+
 const NAV = [
   ['dashboard','Dashboard',()=>expAdvCard() + (purDash() ? viewPurDash() : !noSales() ? viewDashboard() : '<div class="head"><div><h1>Dashboard</h1></div></div>'),()=>purDash() || !noSales() || !!expAdvMine() || (expMulti() && expVisible().length > 0)],['wa','Send WhatsApp Alert',viewWA,()=>canAlert() && waPeople().length > 0],['mail','Send Payment Mail',viewMail,canAlert],['create','Create',viewCreate,isAdm],['outstanding','Outstanding',viewOutstanding,()=>!noSales() && salesOut()],['cus_out','CUS Outstanding',viewCusOut,isAdm],['billing','Billing',viewBilling,()=>!noSales() && salesOut()],['collection','Collection',viewCollection,()=>!noSales() && salesOut()],['contacts','Customer Contacts',viewContacts,isTop],['inv_stock','Stock List',viewStock,canStock],['inv_item','Create Stock Item',viewInvItems,canStock],['po_new','Create Purchase Order',viewPOnew,canPurV],['mat_in_new','Create GRN',()=>viewMatIn('new'),canPur],['mat_in','GRN Register',()=>viewMatIn('list'),canPur],['mat_po','Purchase Order List',viewPOReg,canPurV],['pi_new','Create Purchase Invoice',()=>viewAvNew('pi'),canPurV],['mat_pi','Purchase Register',()=>viewAvReg('pi'),canPurV],['so_new','Create Sales Order',()=>viewAvNew('so'),canStock],['mat_so','Sales Order Register',()=>viewAvReg('so'),canSalV],['si_new','Create Sales Invoice',()=>viewAvNew('si'),canStock],['mat_si','Sales Invoice Register',()=>viewAvReg('si'),canSalV],['po_rep','PO vs Received',viewPORep,canPur],['gm','Gross Margin',viewGM,()=>canGM() || S.me === ANBU],['enq_gm','Enquiry-wise Margin',viewEnqGM,()=>canGM() || S.me === ANBU],['dc_new','Create Delivery Challan',()=>viewMatOut('dc','dc'),canStock],['rdc_new','Create Returnable DC',()=>viewMatOut('dc','rdc'),canStock],['mat_dc','Delivery Challan Register',()=>viewMatOut('dc'),canSalV],['mat_rdc','Returnable DC Register',()=>viewMatOut('dc'),canSalV],['rn_new','Create Receipt Note',()=>viewMatOut('rn','new'),canPur],['mat_rn','Receipt Note Register',()=>viewMatOut('rn'),canPur],['backup','Backup Download',viewBackup,isAdm],['ledgers','Ledgers',viewLedgers,canLedger],['cn_new','Create Credit Note',()=>viewAvNew('cn'),canStock],['mat_cn','Credit Note List',()=>viewAvReg('cn'),canSalV],['dn_new','Create Debit Note',()=>viewAvNew('dn'),canPur],['mat_dn','Debit Note List',()=>viewAvReg('dn'),canPur],['pay_new','Create Payment',()=>viewAcNew('pay'),()=>canAcc() || canPur()],['mat_pay','Payment List',()=>viewAcReg('pay'),()=>canAcc() || canPur()],['rcpt_new','Create Receipt',()=>viewAcNew('rcpt'),canAcc],['mat_rcpt','Receipt List',()=>viewAcReg('rcpt'),canAcc],['jv_new','Create Journal',()=>viewAcNew('jv'),canAcc],['mat_jv','Journal List',()=>viewAcReg('jv'),canAcc],['enq_exp','Enquiry-wise Expense',viewEnqExp,()=>canAcc() || canPur()],['cust_list','Customer List',viewCustList,()=>isTop() || (role() === 'Manager' && !noSales())],['ps_new','Create Physical Stock',()=>viewPS('new'),canStock],['cls_stock','Closing Stock Details',viewClosing,()=>true],['mat_ps','Physical Stock Register',()=>viewPS('list'),canStock],['sj_new','Create Stock Journal',()=>viewSJ('new'),canStock],['mat_sj','Stock Journal Register',()=>viewSJ('list'),canStock],['smp_pend','Pending Samples',viewSamplesPending,()=>true],['inv_brand','Brand',()=>viewMaster('brand'),canStock],['inv_cat','Category',()=>viewMaster('cat'),canStock],['inv_sub','Sub Category',()=>viewMaster('sub'),canStock],['inv_unit','Units',()=>viewMaster('unit'),canStock],['inv_gst','GST Percentage',()=>viewMaster('gst'),canStock],['chat','Chat',viewChat,()=>true],
-  ['exp_pend','Pending Vouchers',viewExpPend,()=>expCanSee()],['inw_po','Pending PO',viewInwPO,()=>inwMenuPur()],['inw_new','Inward Request',viewInwNew,()=>inwMenuPur()],['inw_tr','In Transit',viewInwTr,()=>inwMenuAll()],['inw_rcv','Received Stock',viewInwRcv,()=>inwMenuAll()],['inw_done','Completed PO',viewInwDone,()=>inwMenuPur()],
+  ['exp_pend','Pending Vouchers',viewExpPend,()=>expCanSee()],['tx_vch','List of Vouchers',viewTxVch,()=>txCan()],['inw_po','Pending PO',viewInwPO,()=>inwMenuPur()],['inw_new','Inward Request',viewInwNew,()=>inwMenuPur()],['inw_tr','In Transit',viewInwTr,()=>inwMenuAll()],['inw_rcv','Received Stock',viewInwRcv,()=>inwMenuAll()],['inw_done','Completed PO',viewInwDone,()=>inwMenuPur()],
   ['dlv_so','Pending SO',viewDlvSO,()=>dlvCanRaise()],['dlv_new','Delivery Request',viewDlvNew,()=>dlvCanRaise()],
   ['por_new','Raise PO Request',viewPorNew,()=>porCan()],['por_mine','Pending PO Request',viewPorMine,()=>!isTop() && !isPoDesk() && (role() === 'Executive' || role() === 'Manager')],['por_recv','Request Received',viewPorRecv,()=>porDesk()],
   ['dlv_my','Delivery Request',viewDlvMy,()=>dlvMenu() && !isDlvTeam() && role() === 'Executive'],['dlv_all','Delivery Request',viewDlvAll,()=>isDlvTeam() || isTop() || role() === 'Manager' || isDlvView()],['dlv_done','Delivered',viewDlvDone,()=>dlvMenu() || isDlvView()],['dlv_inv','Invoice Requests',viewDlvInv,()=>finDesk()],['dlv_trip','Trip sheet',viewTrip,()=>tripCan()],['dlv_trips','Trip sheets',viewTrips,()=>tripCan() || isTop()],['pb_pend','Pending Supplier Bills',viewPbPend,()=>!!me() && me().prDept !== 'Sales'],['pb_up','Upload Purchase Bill',viewPbUp,()=>!!me() && me().prDept !== 'Sales'],['pb_book','Invoice Booked',viewPbBook,()=>!!me() && me().prDept !== 'Sales'],['cpo_up','Upload Customer PO',viewCpoUp,()=>!!me() && cpoCan()],
@@ -7965,7 +8141,7 @@ const INWACT = {
     if (!await dlvAsk('Cancel this inward request?', `${r.no}: its quantity goes back to pending on ${r.poNo}. The request stays in the records as Cancelled.`, 'Cancel request', 'Keep it', true)) return;
     try { await Store.set('inw', r.id, {...r, status:'Cancelled', log:[...(r.log || []), {at:nowISO(), by:S.me, what:'Cancelled'}]}); } catch(e){ toast('Could not cancel: ' + (e.message || e)); return; } forceRender = true; render(); }
 };
-Object.assign(ACT, MATACT, ENQXACT, EGMACT); Object.assign(ACT, SMACT); Object.assign(ACT, INWACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, PDACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
+Object.assign(ACT, MATACT, ENQXACT, EGMACT); Object.assign(ACT, TXACT); Object.assign(ACT, SMACT); Object.assign(ACT, INWACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, PDACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
 let armed = null;
 function confirmDel(t, text){ if (armed === t.dataset.id){ armed = null; return true; } armed = t.dataset.id; t.textContent = 'Click again to confirm'; setTimeout(() => { if (armed === t.dataset.id){ armed = null; if (t.isConnected) t.textContent = 'Delete'; } }, 4000); return false; }
 document.addEventListener('click', ev => {

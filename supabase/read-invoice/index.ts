@@ -191,7 +191,22 @@ Return:
 Never invent values; use "" or 0 when not shown. Return only JSON.`;
 const UPI_SCHEMA = { type: 'OBJECT', properties: { is_payment: { type: 'BOOLEAN' }, status: { type: 'STRING', enum: ['Success', 'Failed', 'Pending', 'Unknown'] }, amount: { type: 'NUMBER' }, paid_to: { type: 'STRING' }, upi_id: { type: 'STRING' }, paid_from: { type: 'STRING' }, ref: { type: 'STRING' }, date: { type: 'STRING' }, time: { type: 'STRING' }, note: { type: 'STRING' } },
   required: ['is_payment', 'status', 'amount', 'paid_to', 'upi_id', 'paid_from', 'ref', 'date', 'time', 'note'] };
-const KINDS: Record<string, [string, unknown]> = { upi: [UPI, UPI_SCHEMA], sales: [SALES, SALES_SCHEMA], supplier: [PROMPT, schema], purchase: [PURCHASE, PURCHASE_SCHEMA], dc: [DC, DC_SCHEMA], po: [PO, PO_SCHEMA], sale: [SALE, SALE_SCHEMA], dlvdoc: [DLVDOC, DLVDOC_SCHEMA], pbill: [PBILL, PBILL_SCHEMA], cpo: [CPO, CPO_SCHEMA] };
+// Wages sheet from HR (Santhosh 19-12-2026): one employee's wages for some days, each day with ENQ numbers, customer, work, time
+// and amount. Becomes a Tally Payment voucher (Dr Wages, Cr bank) with one ENQ / amount / remark line per ENQ (Tally XML Import).
+const WAGES = `This is a wages sheet (printed form, often with handwritten ENQ numbers) of an Indian company: one employee's daily wages for a period.
+Extract:
+- employee: the employee name. department: as printed or "". request_date: as YYYY-MM-DD or "".
+- period: the wages period as printed, including handwritten corrections (if a printed period is struck out and another is written, use the written one), e.g. "Dec 5 to 13".
+- rate_per_day: wages per day (number, 0 if not printed). total: the TOTAL amount printed at the bottom (number, 0 if not printed).
+- rows: one entry per table row (S.No), in order. For each row:
+  date: as YYYY-MM-DD (the sheet uses DD/MM/YYYY).
+  enqs: every enquiry number written in the ENQ NO cell of that row (usually 4 digits, sometimes with a letter suffix like 6663-D). Read handwriting carefully; one string per number. [] if none.
+  customer: the customer name(s) as written. work: the WORK text as written. time: the time text as written (e.g. "9.30 am-6.30pm =9"). hours: the number of hours (e.g. 9 or 8.5, 0 if not shown). amount: the AMOUNT of the row (number).
+Numbers must be plain numbers without commas. Never invent rows or values; use "" or 0 when not shown. Return only JSON.`;
+const WAGES_SCHEMA = { type: 'OBJECT', properties: { employee: { type: 'STRING' }, department: { type: 'STRING' }, request_date: { type: 'STRING' }, period: { type: 'STRING' }, rate_per_day: { type: 'NUMBER' }, total: { type: 'NUMBER' },
+  rows: { type: 'ARRAY', items: { type: 'OBJECT', properties: { date: { type: 'STRING' }, enqs: { type: 'ARRAY', items: { type: 'STRING' } }, customer: { type: 'STRING' }, work: { type: 'STRING' }, time: { type: 'STRING' }, hours: { type: 'NUMBER' }, amount: { type: 'NUMBER' } }, required: ['date', 'enqs', 'customer', 'work', 'time', 'hours', 'amount'] } } },
+  required: ['employee', 'department', 'request_date', 'period', 'rate_per_day', 'total', 'rows'] };
+const KINDS: Record<string, [string, unknown]> = { wages: [WAGES, WAGES_SCHEMA], upi: [UPI, UPI_SCHEMA], sales: [SALES, SALES_SCHEMA], supplier: [PROMPT, schema], purchase: [PURCHASE, PURCHASE_SCHEMA], dc: [DC, DC_SCHEMA], po: [PO, PO_SCHEMA], sale: [SALE, SALE_SCHEMA], dlvdoc: [DLVDOC, DLVDOC_SCHEMA], pbill: [PBILL, PBILL_SCHEMA], cpo: [CPO, CPO_SCHEMA] };
 
 async function ask(model: string, mime: string, data: string, ms: number, prompt = PROMPT, sch: unknown = schema) {
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -283,10 +298,11 @@ Never invent values that were not said, except the date (today) and priority (Me
     const t0 = Date.now();
     let last: Error | null = null;
     for (let i = 0; i < MODELS.length; i++) {
-      const m = MODELS[i], left = (body.kind === 'sales' ? 52_000 : 38_000) - (Date.now() - t0);
+      const slow = body.kind === 'sales' || body.kind === 'wages';
+      const m = MODELS[i], left = (slow ? 52_000 : 38_000) - (Date.now() - t0);
       if (left < 4_000) break;
       // a slow or busy model must leave time for the next one (07-12-2026: one model timed out and used the whole wait)
-      const cap = i < MODELS.length - 1 ? Math.min(left, body.kind === 'sales' ? 30_000 : 17_000) : left;
+      const cap = i < MODELS.length - 1 ? Math.min(left, slow ? 30_000 : 17_000) : left;
       try { return json({ ok: true, model: m, ms: Date.now() - t0, result: await ask(m, mime, data, cap, kind[0], kind[1]) }); }
       catch (e) { last = e as Error; console.log('gemini', m, last.name, last.message); if ((e as { status?: number }).status === 400 && !/model/i.test(last.message)) break; }
     }
