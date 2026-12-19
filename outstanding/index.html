@@ -5929,8 +5929,8 @@ async function txPick(files){
   }
   forceRender = true; render();
   // two at a time: a 13-page PDF finishes in a couple of minutes without overloading the AI
-  const todo = W.q.filter(c => c.busy && !c.started), run = async () => { for (let c; (c = todo.shift());){ c.started = 1; try { txFromAI(c, await aiDoc(c.file, 'wages')); c.err = ''; } catch(e){ c.err = e.message || String(e); } c.busy = false; forceRender = true; render(); } };
-  await Promise.all([run(), run()]);
+  const todo = W.q.filter(c => c.busy && !c.started), run = async () => { for (let c; (c = todo.shift());){ c.started = 1; try { txFromAI(c, await aiDoc(c.file, 'wages')); c.err = ''; } catch(e){ c.err = e.message || String(e); } c.busy = false; forceRender = true; render(); txTick(); } };
+  await Promise.all([run(), run()]); txTick();
 }
 function txVoucher(W, c){
   const amt = txSum(c), d = txD(W.date), udf = (c.lines || []).filter(l => +l.amt).map(l => `
@@ -6020,7 +6020,11 @@ function txCard(c, i){
     <div style="overflow-x:auto"><table class="tbl" style="width:100%"><thead><tr><th>ENQ no</th><th style="text-align:right">Amount</th><th>Remarks (max 50)</th><th></th></tr></thead><tbody>${rows}</tbody>
     <tfoot><tr><td><button class="btn sm" data-act="txRow" data-i="${i}" data-j="-1">+ Line</button></td><td style="text-align:right;font-weight:800" id="wgt_${i}">${inr(tot)}</td><td colspan="2" id="wgd_${i}" style="${diff ? 'color:#b42318;font-weight:600' : 'color:#667085'}">${c.total ? (diff ? `Sheet total is ${inr(c.total)}: check the amounts` : `Matches the sheet total ${inr(c.total)}`) : ''}</td></tr></tfoot></table></div></div>`;
 }
-function txFoot(){ const ok = txW().q.filter(c => c.on && !txProb(c)); return `${ok.length} voucher${ok.length === 1 ? '' : 's'} · ${inr(ok.reduce((s, c) => s + txSum(c), 0))}`; }
+// summary (Santhosh 19-12-2026): pages read out of pages uploaded, then the vouchers going into the XML and their total value
+function txFoot(){ const q = txW().q.filter(c => c.file), rd = q.filter(c => !c.busy && !c.err).length, ok = q.filter(c => c.on && !txProb(c));
+  return `Read ${rd}/${q.length} page${q.length === 1 ? '' : 's'} · ${ok.length} voucher${ok.length === 1 ? '' : 's'} in the XML · Total ${inr(ok.reduce((s, c) => s + txSum(c), 0))}`; }
+// keep the summary right even when a page finishes while the user is typing (no full redraw then)
+function txTick(){ const f = document.getElementById('wgft'); if (f) f.textContent = txFoot(); }
 function viewTxVch(){
   const W = txW(), led = co => [...D.ledgers.values()].filter(l => (l.co || 'E') === co);
   const banks = led(W.co).filter(l => /bank accounts|bank od/i.test(l.group || '')).map(l => l.name), wl = led(W.co).filter(l => /wages/i.test(l.name || '')).map(l => l.name);
@@ -6035,7 +6039,7 @@ function viewTxVch(){
       <label class="sf"><span>Credit (Cr) bank</span><input class="wgs" data-k="bank" list="txbl" value="${esc(W.bank)}"></label><datalist id="txbl">${banks.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
     </div></div>`;
   const others = `<div class="card" style="padding:14px;opacity:.6"><b>More voucher types</b><p class="mut" style="margin:4px 0 0;font-size:13px">Other vouchers will be added here one by one.</p></div>`;
-  const foot = W.q.length ? `<div class="card" style="padding:10px 12px;margin-bottom:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:sticky;bottom:0;z-index:2"><b id="wgft">${txFoot()}</b><span style="flex:1"></span><button class="btn" data-act="txClr">Clear all</button><button class="btn pri" data-act="txDl" ${ok.length ? '' : 'disabled'}>⬇ Download Tally XML</button></div>` : '';
+  const foot = W.q.length ? `<div class="card" style="padding:10px 12px;margin-bottom:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:sticky;bottom:0;z-index:2"><b id="wgft">${txFoot()}</b><span style="flex:1"></span><button class="btn" data-act="txRef" title="Count the pages and amounts again">↻ Refresh</button><button class="btn" data-act="txClr">Clear all</button><button class="btn pri" data-act="txDl" ${ok.length ? '' : 'disabled'}>⬇ Download Tally XML</button></div>` : '';
   const hist = [...D.txlog.values()].sort((a, b) => String(b.at).localeCompare(String(a.at))), hq = (F.txhq || '').trim().toLowerCase(), hf = hist.filter(x => !hq || [x.emp, x.period, x.narr, x.file, x.by, fmtD(x.date), String(x.total)].join(' ').toLowerCase().includes(hq));
   const histH = hist.length ? `<div class="card" style="padding:14px;margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><b style="flex:1">Exported earlier (${hist.length})</b><label class="sf" style="margin:0"><input id="txhq" data-f="txhq" type="search" placeholder="Search employee, period, amount" value="${esc(F.txhq || '')}" autocomplete="off"></label></div>
     <div style="overflow-x:auto"><table class="tbl" style="width:100%"><thead><tr><th>Exported</th><th>Voucher date</th><th>Company</th><th>Employee</th><th>Period</th><th style="text-align:right">ENQ lines</th><th style="text-align:right">Amount</th><th>By</th></tr></thead><tbody>${hf.slice(0, 50).map(x => `<tr><td>${fmtD(String(x.at || '').slice(0, 10))}</td><td>${fmtD(x.date)}</td><td>${esc((COS[x.co] || {}).name || '')}</td><td>${esc(x.emp)}</td><td>${esc(x.period)}</td><td style="text-align:right">${x.n || ''}</td><td style="text-align:right">${inr(x.total)}</td><td>${esc(x.by)}</td></tr>`).join('') || '<tr><td colspan="8" class="mut">No match</td></tr>'}</tbody></table></div></div>` : '';
@@ -6044,7 +6048,8 @@ function viewTxVch(){
 }
 const TXACT = {
   txDel:t => { const W = txW(); W.q.splice(+t.dataset.i, 1); forceRender = true; render(); },
-  txRe:async t => { const c = txW().q[+t.dataset.i]; if (!c || c.busy || !c.file) return; c.busy = true; c.err = ''; forceRender = true; render(); try { txFromAI(c, await aiDoc(c.file, 'wages')); } catch(e){ c.err = e.message || String(e); } c.busy = false; forceRender = true; render(); },
+  txRe:async t => { const c = txW().q[+t.dataset.i]; if (!c || c.busy || !c.file) return; c.busy = true; c.err = ''; forceRender = true; render(); try { txFromAI(c, await aiDoc(c.file, 'wages')); } catch(e){ c.err = e.message || String(e); } c.busy = false; forceRender = true; render(); txTick(); },
+  txRef:() => { forceRender = true; render(); txTick(); },
   txClr:() => { txW().q = []; forceRender = true; render(); },
   txRow:t => { const c = txW().q[+t.dataset.i]; if (!c) return; const j = +t.dataset.j; if (j < 0) c.lines.push({enq:'', amt:'', rmk:''}); else c.lines.splice(j, 1); forceRender = true; render(); },
   txDl:() => { const W = txW(), list = W.q.filter(c => c.on && !txProb(c)); if (!list.length) return;
