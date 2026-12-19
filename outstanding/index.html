@@ -5896,16 +5896,39 @@ function txDup(c){
   const W = txW(), i = W.q.indexOf(c), o = W.q.slice(0, i).find(x => !x.busy && !x.err && ((c.fh && x.fh === c.fh) || txSig(x) === sg));
   return o ? `Same as ${o.name} above` : '';
 }
+// a scanned PDF of many wages sheets (one sheet per page, Santhosh 19-12-2026): every page becomes its own picture and its own voucher
+async function txPdfPages(f){
+  if (!window.pdfjsLib){ await new Promise((ok, no) => { const x = document.createElement('script'); x.src = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js'; x.onload = ok; x.onerror = () => no(new Error('Could not open the PDF reader.')); document.head.appendChild(x); });
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; }
+  const doc = await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise, out = [];
+  for (let n = 1; n <= doc.numPages; n++){
+    const pg = await doc.getPage(n), v0 = pg.getViewport({scale:1}), vp = pg.getViewport({scale:Math.min(3, 2000 / Math.max(v0.width, v0.height))});
+    const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    await pg.render({canvasContext:g, viewport:vp}).promise;
+    const b = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.88));
+    out.push(new File([b], `${f.name.replace(/\.pdf$/i, '')} – page ${n}.jpg`, {type:'image/jpeg'}));
+  }
+  return out;
+}
 async function txPick(files){
   const W = txW();
   for (const f of files){
     if (!(/pdf/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type))){ toast(f.name + ': send a PDF or a photo.'); continue; }
-    if (f.size > 10485760){ toast(f.name + ': the file is over 10 MB.'); continue; }
+    if (f.size > 26214400){ toast(f.name + ': the file is over 25 MB.'); continue; }
     let fh = ''; try { fh = await fileHash(f); } catch(e){}
+    if (/pdf/i.test(f.type) || /\.pdf$/i.test(f.name)){
+      const tmp = {k:uid('w'), name:f.name, busy:true, lines:[], on:false, started:1, err:'', note:'Opening the PDF…'}; W.q.push(tmp); forceRender = true; render();
+      let pages = []; try { pages = await txPdfPages(f); } catch(e){ tmp.busy = false; tmp.err = e.message || String(e); forceRender = true; render(); continue; }
+      W.q.splice(W.q.indexOf(tmp), 1);
+      pages.forEach((pf, n) => W.q.push({k:uid('w'), file:pf, fh:fh ? fh + ':p' + (n + 1) : '', name:pf.name, busy:true, lines:[], emp:'', period:'', narr:'', total:0, on:true}));
+      if (pages.length > 1) toast(`${f.name}: ${pages.length} pages, one voucher per page.`);
+      continue;
+    }
+    if (f.size > 10485760){ toast(f.name + ': the photo is over 10 MB.'); continue; }
     W.q.push({k:uid('w'), file:f, fh, name:f.name, busy:true, lines:[], emp:'', period:'', narr:'', total:0, on:true});
   }
   forceRender = true; render();
-  // two at a time: ten sheets finish in a few minutes without overloading the AI
+  // two at a time: a 13-page PDF finishes in a couple of minutes without overloading the AI
   const todo = W.q.filter(c => c.busy && !c.started), run = async () => { for (let c; (c = todo.shift());){ c.started = 1; try { txFromAI(c, await aiDoc(c.file, 'wages')); c.err = ''; } catch(e){ c.err = e.message || String(e); } c.busy = false; forceRender = true; render(); } };
   await Promise.all([run(), run()]);
 }
@@ -5984,7 +6007,7 @@ function txProb(c){
 }
 function txCard(c, i){
   const W = txW(), p = txProb(c), tot = txSum(c), diff = c.total && Math.abs(c.total - tot) > 0.5;
-  const head = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><label style="display:flex;gap:6px;align-items:center;font-weight:700"><input type="checkbox" class="wgon" data-wq="${i}" ${c.on && !p ? 'checked' : ''} ${p ? 'disabled' : ''}> 📄 ${esc(c.name)}</label>${c.busy ? '<span class="pill">Reading…</span>' : p ? `<span style="color:#b42318;font-size:12px;font-weight:600">${esc(p)}</span>` : `<span class="pill" style="background:#ecfdf3;color:#067647">Ready</span>`}<span style="flex:1"></span>${c.err ? `<button class="btn sm" data-act="txRe" data-i="${i}">Try again</button>` : ''}${!c.busy && !c.err && txDup(c) && isAdm() ? `<button class="btn sm" data-act="txForce" data-i="${i}" title="Only if the earlier XML was not imported in Tally">Export again anyway</button>` : ''}${c.busy ? '' : `<button class="btn sm" data-act="txDel" data-i="${i}">Remove</button>`}</div>`;
+  const head = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><label style="display:flex;gap:6px;align-items:center;font-weight:700"><input type="checkbox" class="wgon" data-wq="${i}" ${c.on && !p ? 'checked' : ''} ${p ? 'disabled' : ''}> 📄 ${esc(c.name)}</label>${c.busy ? `<span class="pill">${c.note || 'Reading…'}</span>` : p ? `<span style="color:#b42318;font-size:12px;font-weight:600">${esc(p)}</span>` : `<span class="pill" style="background:#ecfdf3;color:#067647">Ready</span>`}<span style="flex:1"></span>${c.err ? `<button class="btn sm" data-act="txRe" data-i="${i}">Try again</button>` : ''}${!c.busy && !c.err && txDup(c) && isAdm() ? `<button class="btn sm" data-act="txForce" data-i="${i}" title="Only if the earlier XML was not imported in Tally">Export again anyway</button>` : ''}${c.busy ? '' : `<button class="btn sm" data-act="txDel" data-i="${i}">Remove</button>`}</div>`;
   if (c.busy || c.err) return `<div class="card" style="margin-bottom:10px;padding:12px">${head}</div>`;
   const inp = (j, k, v, st, t = 'text') => `<input class="wgi" data-wq="${i}" data-l="${j}" data-k="${k}" type="${t}" ${t === 'number' ? 'step="0.01"' : ''} value="${esc(v ?? '')}" style="${st}" aria-label="${k}">`;
   const rows = (c.lines || []).map((l, j) => `<tr><td>${inp(j, 'enq', l.enq, 'width:90px')}</td><td>${inp(j, 'amt', l.amt, 'width:100px;text-align:right', 'number')}</td><td>${inp(j, 'rmk', l.rmk, 'width:100%;min-width:260px')}<div class="mut" style="font-size:11px;text-align:right" id="wgc_${i}_${j}">${String(l.rmk || '').length}/50</div></td><td><button class="btn sm" data-act="txRow" data-i="${i}" data-j="${j}" aria-label="Remove line">✕</button></td></tr>`).join('');
@@ -6003,7 +6026,7 @@ function viewTxVch(){
   const banks = led(W.co).filter(l => /bank accounts|bank od/i.test(l.group || '')).map(l => l.name), wl = led(W.co).filter(l => /wages/i.test(l.name || '')).map(l => l.name);
   const ok = W.q.filter(c => c.on && !txProb(c));
   const typeCard = `<div class="card" style="padding:14px;margin-bottom:12px">
-    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h3 style="margin:0 0 2px;font-size:17px">Payment – Wages</h3><p class="mut" style="margin:0;font-size:13px">Upload HR wages sheets (photo or PDF, up to 10 at a time). Each sheet becomes one Payment voucher: Dr Wages with the ENQ, amount and remark lines, Cr bank. Tally gives the next Payment number: open the right company in Tally, then Import → Vouchers.</p></div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h3 style="margin:0 0 2px;font-size:17px">Payment – Wages</h3><p class="mut" style="margin:0;font-size:13px">Upload HR wages sheets: photos, or a scanned PDF with one sheet per page (each page is read separately). Each sheet becomes one Payment voucher: Dr Wages with the ENQ, amount and remark lines, Cr bank. Tally gives the next Payment number: open the right company in Tally, then Import → Vouchers.</p></div>
     <label class="btn pri" for="txwf" style="cursor:pointer">⬆ Upload image or PDF</label><input id="txwf" type="file" multiple accept="image/*,application/pdf,.pdf" style="position:absolute;opacity:0;width:1px;height:1px"></div>
     <div class="bar sfb" style="margin:10px 0 0">
       <label class="sf"><span>Company</span><select class="wgs" data-k="co">${['B', 'E'].map(k => `<option value="${k}" ${W.co === k ? 'selected' : ''}>${esc(COS[k].name)}</option>`).join('')}</select></label>
@@ -6021,7 +6044,7 @@ function viewTxVch(){
 }
 const TXACT = {
   txDel:t => { const W = txW(); W.q.splice(+t.dataset.i, 1); forceRender = true; render(); },
-  txRe:async t => { const c = txW().q[+t.dataset.i]; if (!c || c.busy) return; c.busy = true; c.err = ''; forceRender = true; render(); try { txFromAI(c, await aiDoc(c.file, 'wages')); } catch(e){ c.err = e.message || String(e); } c.busy = false; forceRender = true; render(); },
+  txRe:async t => { const c = txW().q[+t.dataset.i]; if (!c || c.busy || !c.file) return; c.busy = true; c.err = ''; forceRender = true; render(); try { txFromAI(c, await aiDoc(c.file, 'wages')); } catch(e){ c.err = e.message || String(e); } c.busy = false; forceRender = true; render(); },
   txClr:() => { txW().q = []; forceRender = true; render(); },
   txRow:t => { const c = txW().q[+t.dataset.i]; if (!c) return; const j = +t.dataset.j; if (j < 0) c.lines.push({enq:'', amt:'', rmk:''}); else c.lines.splice(j, 1); forceRender = true; render(); },
   txDl:() => { const W = txW(), list = W.q.filter(c => c.on && !txProb(c)); if (!list.length) return;
@@ -7403,7 +7426,7 @@ function pbMarks(i){ const c = F.pbq && F.pbq[i]; if (!c || c.busy) return; cons
 function pbCard(c, i){
   if (c.reject) return `<div class="card" role="alert" style="margin-bottom:10px;padding:12px;border:1px solid #f04438;background:#fef3f2"><b style="color:#b42318">❌ ${esc(c.name || 'File')}</b><p style="margin:6px 0 8px;color:#b42318;font-weight:600">${esc(c.reject)}</p><div style="display:flex;gap:8px"><button class="btn sm" data-act="pbRead" data-i="${i}">↻ Check again</button><button class="btn sm" data-act="pbDrop" data-i="${i}">Remove</button></div></div>`;
   const x = c.x, f = (k, lb, t, o = '') => `<label class="sf"><span>${lb}</span><input class="mdi" data-pbq="${i}" data-k="${k}" type="${t || 'text'}" value="${esc(x[k] ?? '')}" ${o}><small class="pbmf" style="display:none;color:#92400e;font-size:11px;font-weight:600">Mandatory – fill</small>${k === 'po' ? `<small id="pbpo_${i}" style="color:var(--ink2);font-size:11px"></small>` : ''}</label>`;
-  return `<div class="card" style="margin-bottom:10px;padding:12px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><b>📄 ${esc(c.name || (c.edit ? 'Edit bill' : 'Bill'))}</b>${c.busy ? '<span class="pill">Reading…</span>' : `<span class="mut" style="font-size:12px;${c.bad ? 'color:#b42318' : ''}">${esc(c.msg || '')}</span>`}</div>
+  return `<div class="card" style="margin-bottom:10px;padding:12px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><b>📄 ${esc(c.name || (c.edit ? 'Edit bill' : 'Bill'))}</b>${c.busy ? `<span class="pill">${c.note || 'Reading…'}</span>` : `<span class="mut" style="font-size:12px;${c.bad ? 'color:#b42318' : ''}">${esc(c.msg || '')}</span>`}</div>
     <div class="bar sfb" style="margin:0"><label class="sf"><span>Bill to *</span><select class="mdi" data-pbq="${i}" data-k="co"><option value="">Select</option>${['E', 'B'].map(k => `<option value="${k}" ${x.co === k ? 'selected' : ''}>${PB_CO[k]}</option>`).join('')}</select><small class="pbmf" style="display:none;color:#92400e;font-size:11px;font-weight:600">Mandatory – fill</small></label>${f('supplier', 'Supplier *')}${f('invNo', 'Bill no *')}${f('invDate', 'Bill date *', 'date')}${f('amount', 'Bill amount (with GST) *', 'number', 'step="0.01" min="0"')}${f('enq', 'ENQ')}${f('po', pbNeedPo() ? 'PO no *' : 'PO no')}${f('remarks', 'Remarks')}</div>
     <div class="err" id="pbe_${i}" role="alert"></div><div style="display:flex;gap:8px;margin-top:6px"><button class="btn pri sm" data-act="pbSave" data-i="${i}" ${c.busy || c.saving || (!c.edit && !c.ok) ? 'disabled' : ''}>${c.saving ? 'Saving…' : 'Save'}</button>${c.bad && c.file && !c.busy ? `<button class="btn sm" data-act="pbRead" data-i="${i}">↻ Read again</button>` : ''}<button class="btn sm" data-act="pbDrop" data-i="${i}">Cancel</button></div></div>`;
 }
@@ -7621,7 +7644,7 @@ function cpoCard(c, i){
   if (c.reject) return `<div class="card" role="alert" style="margin-bottom:10px;padding:12px;border:1px solid #f04438;background:#fef3f2"><b style="color:#b42318">❌ ${esc(c.name || 'File')}</b><p style="margin:6px 0 8px;color:#b42318;font-weight:600">${esc(c.reject)}</p><div style="display:flex;gap:8px"><button class="btn sm" data-act="cpoRead" data-i="${i}">↻ Check again</button><button class="btn sm" data-act="cpoDrop" data-i="${i}">Remove</button></div></div>`;
   const x = c.x, f = (k, lb, t, o = '') => `<label class="sf"><span>${lb}</span><input class="mdi" data-cpq="${i}" data-k="${k}" type="${t || 'text'}" value="${esc(x[k] ?? '')}" ${o}></label>`;
   const ln = (x.lines || []).map((l, j) => `<tr><td><input class="mdi" data-cpq="${i}" data-l="${j}" data-k="name" value="${esc(l.name)}" style="min-width:220px" aria-label="Product"></td><td><input class="mdi" data-cpq="${i}" data-l="${j}" data-k="qty" type="number" step="any" value="${esc(l.qty)}" style="width:80px" aria-label="Qty"></td><td><input class="mdi" data-cpq="${i}" data-l="${j}" data-k="rate" type="number" step="any" value="${esc(l.rate)}" style="width:100px" aria-label="Rate"></td><td class="r num">${inr(cpoLineAmt(l))}</td><td><button class="btn sm" data-act="cpoLnDel" data-i="${i}" data-j="${j}" aria-label="Remove product">✕</button></td></tr>`).join('');
-  return `<div class="card" style="margin-bottom:10px;padding:12px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><b>📄 ${esc(c.name || 'Customer PO')}</b>${c.busy ? '<span class="pill">Reading…</span>' : `<span class="mut" style="font-size:12px;${c.bad ? 'color:#b42318' : ''}">${esc(c.msg || '')}</span>`}</div>
+  return `<div class="card" style="margin-bottom:10px;padding:12px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><b>📄 ${esc(c.name || 'Customer PO')}</b>${c.busy ? `<span class="pill">${c.note || 'Reading…'}</span>` : `<span class="mut" style="font-size:12px;${c.bad ? 'color:#b42318' : ''}">${esc(c.msg || '')}</span>`}</div>
     <div class="bar sfb" style="margin:0">${f('poDate', 'PO date *', 'date')}${f('poNo', 'Customer PO no *')}${f('customer', 'Customer *')}${f('enq', 'ENQ')}${f('basic', 'Basic value *', 'number', 'step="0.01" min="0"')}${f('net', 'Net value (with GST)', 'number', 'step="0.01" min="0"')}${f('remarks', 'Remarks')}</div>
     <div class="tw" style="margin-top:8px"><table><thead><tr><th>Product</th><th>Qty</th><th>Rate</th><th class="r">Value</th><th></th></tr></thead><tbody>${ln || '<tr><td colspan="5" class="empty">No products read.</td></tr>'}</tbody></table></div><button class="btn sm" data-act="cpoLnAdd" data-i="${i}" style="margin-top:6px">+ Add product</button>
     <div class="err" id="cpe_${i}" role="alert"></div><div style="display:flex;gap:8px;margin-top:6px"><button class="btn pri sm" data-act="cpoSave" data-i="${i}" ${c.busy || c.saving || (!c.edit && !c.ok) ? 'disabled' : ''}>${c.saving ? 'Saving…' : 'Save'}</button>${c.bad && c.file && !c.busy ? `<button class="btn sm" data-act="cpoRead" data-i="${i}">↻ Read again</button>` : ''}<button class="btn sm" data-act="cpoDrop" data-i="${i}">Cancel</button></div></div>`; }
