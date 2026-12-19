@@ -7081,6 +7081,11 @@ async function poMailSend(id){
   const r = await fetch(SB.url + '/functions/v1/advice-mail', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + ss.access_token, apikey:SB.key}, body:JSON.stringify({kind:'po', id})});
   const j = await r.json().catch(() => ({})); if (!j.ok) throw new Error(j.error || 'mail not sent'); return j;
 }
+async function porReqMail(id){
+  const ss = (await Store.sb.auth.getSession()).data.session; if (!ss) throw new Error('Please sign in again.');
+  const r = await fetch(SB.url + '/functions/v1/advice-mail', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + ss.access_token, apikey:SB.key}, body:JSON.stringify({kind:'porreq', id})});
+  const j = await r.json().catch(() => ({})); if (!j.ok) throw new Error(j.error || 'mail not sent'); return j;
+}
 async function porMail(id, resend){
   const ss = (await Store.sb.auth.getSession()).data.session; if (!ss) throw new Error('Please sign in again.');
   const r = await fetch(SB.url + '/functions/v1/advice-mail', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + ss.access_token, apikey:SB.key}, body:JSON.stringify({kind:'por', id, resend:!!resend})});
@@ -7132,6 +7137,8 @@ const PORACT = {
     const id = uid('por'), doc = {id, no:'POR/…', date:TODAY, by:S.me, mgr:me()?.managerId || '', remarks:d.remarks.trim(), status:'Pending', at:nowISO(), fh, sig, log:[{at:nowISO(), by:S.me, what:'Requested'}]};
     try { if (Store.sb){ const {data:row, error} = await Store.sb.from('docs').insert({col:'por', id, data:doc}).select('data').single(); if (error) throw error; Object.assign(doc, row.data, {id}); D.por.set(id, doc); } else await Store.set('por', id, doc);
       if (Store.sb){ const r = await porUpload(id, d.files, 'int'); if (r.bad.length) toast('Not attached: ' + r.bad.join('; ')); }
+      // mail to accounts2@ + accounts3@ (CC me, my manager, Bala, Sam); the PO comes back as a reply-all on it (Santhosh 19-12-2026)
+      if (Store.sb) porReqMail(id).then(j => toastOk(`${doc.no}: mail sent to ${j.to}`)).catch(err => toast(`${doc.no} is saved, but the request mail was not sent: ${err.message || err}`));
     } catch(err){ t.disabled = false; t.textContent = 'Send Request to Hariharan'; e.textContent = porDupErr(err) || ('Could not send: ' + (err.message || err)); return; }
     if (PO_DESK !== S.me) Store.set('chats', uid('c'), {from:S.me, to:PO_DESK, text:`🧾 New PO request ${doc.no} from ${me()?.name || ''}${doc.remarks ? '\nRemarks: ' + doc.remarks : ''}\nOpen Raise PO Request → Request Received.`, at:nowISO()}).catch(() => {});
     await logAct('Inventory', `PO request sent: ${doc.no}`); F.porN = null; toastOk(`${doc.no} sent to Hariharan.`); if (NAV.some(n => n[0] === 'por_mine' && n[3]())) ACT.nav({dataset:{k:'por_mine'}}); else { forceRender = true; render(); } },

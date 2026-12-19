@@ -68,6 +68,35 @@ Deno.serve(async (req) => {
     // Purchase Order mails (kind 'por' = PO request raised in Tally, kind 'po' = a PO from the Purchase Order List): sent from
     // accounts3@ by the PO desk (Hariharan) or an Admin. To = the executive, CC = their manager + management. The Tally PO is attached when there is one.
     const pb = req.method === 'POST' ? await req.clone().json().catch(() => ({})) : {};
+    // PO request mail (kind 'porreq', Santhosh 19-12-2026): when an executive sends a PO request, a mail goes from accounts@ in their name
+    // To = accounts2@ + accounts3@ (PO desk), CC = the requester, their manager, Bala, Sam. The internal-app PO is attached.
+    // The message id is kept (advmail porreq_<id>) so the "PO Raised" mail goes back as a reply-all on this same mail.
+    if (pb.kind === 'porreq') {
+      const por = await getDoc('por', String(pb.id || '')); if (!por) return json({ error: 'PO request not found' }, 404);
+      if (!me || me.active === false || !(por.by === user.id || me.role === 'Admin')) return json({ error: 'Only the person who made the request can send its mail' }, 403);
+      if (!PASS) return json({ error: 'Mail not set up: ACCOUNTS_APP_PASSWORD missing' }, 400);
+      const u = await getDoc('users', por.by), ue = u && ok(u.email) ? String(u.email).trim() : '';
+      const mid = por.mgr || u?.managerId || u?.prManagerId, m = mid ? await getDoc('users', mid) : null;
+      const to = ['accounts2@expertcorporatesolutions.com', 'accounts3@expertcorporatesolutions.com'];
+      const cc = withMust(to, [...(ue ? [ue] : []), ...(m && ok(m.email) ? [String(m.email).trim()] : []), ...MGMT_NO_SH], FROM);
+      const files: any[] = [], dir = 'por/' + por.id, { data: FL } = await admin.storage.from('pr-files').list(dir, { limit: 100 });
+      for (const f of (FL || []).filter((x: any) => /^int_/.test(x.name)).slice(0, 5)) {
+        const { data: blob } = await admin.storage.from('pr-files').download(dir + '/' + f.name);
+        if (blob) { const u8 = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < u8.length; i += 32768) bin += String.fromCharCode(...u8.subarray(i, i + 32768));
+          files.push({ filename: String(f.name).replace(/^int_[a-z0-9]+_/, ''), content: btoa(bin), encoding: 'base64', contentType: blob.type || 'application/pdf' }); }
+      }
+      const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`, nm = (u && u.name) || 'Executive';
+      const subject = `PO Request – ${por.no} – ${nm}`;
+      const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p('Dear Accounts Team,') +
+        p('Please raise the Purchase Order in Tally for the attached PO and send it back on this mail.') +
+        p([['Request No', por.no], ['Date', String(por.date || '').split('-').reverse().join('-')], ['Requested by', nm], ['Manager', m?.name], ['Remarks', por.remarks]].filter(([, v]) => v).map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
+        `<p style="margin:0">Regards,<br>${E(nm)}<br>Expert Corporate Solutions</p></div>`;
+      const msgId = `<por-req-${String(por.id).replace(/[^A-Za-z0-9_-]/g, '')}-${Date.now().toString(36)}@expertcorporatesolutions.com>`;
+      const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: FROM, pass: PASS } });
+      await tr.sendMail({ from: { name: `${nm} via ExpertOne`, address: FROM }, ...(ue ? { replyTo: ue } : {}), to, cc, subject, html, attachments: files, messageId: msgId });
+      await admin.from('docs').upsert({ col: 'advmail', id: 'porreq_' + por.id, data: { id: por.id, at: new Date().toISOString(), by: user.id, to, cc, subject, msgId, files: files.length } });
+      return json({ ok: true, to: to.join(', '), cc });
+    }
     if (pb.kind === 'por' || pb.kind === 'po') {
       if (!me || me.active === false || !(me.role === 'Admin' || user.id === '964ec079-0dc3-4bb5-b24b-2988749362e0')) return json({ error: 'Only Hariharan or an Admin can send PO mails' }, 403);
       if (!PO_PASS) return json({ error: 'PO mail not set up: add ACCOUNTS3_APP_PASSWORD (Gmail app password of accounts3@) in Supabase' }, 400);
@@ -99,14 +128,16 @@ Deno.serve(async (req) => {
         L.map((l, i) => `<tr><td ${td}>${i + 1}</td><td ${td}>${E(l.name)}</td><td ${td} align="right">${E(l.qty)} ${E(l.unit || '')}</td><td ${td} align="right">${n2(l.rate)}</td><td ${td} align="right">${n2(l.value)}</td><td ${td} align="right">${E(l.gst || 0)}</td></tr>`).join('') + '</table>' : '';
       const pm = poNo ? (await admin.from('pr_po').select('enq').ilike('po_num', poNo).limit(1).maybeSingle()).data : null;
       const EQ = enqOf([po?.enq, ...L.map((l) => l.enq), pm?.enq], L.map((l) => l.name));
-      const subject = `Purchase Order – ${poNo} – ${sup}${val ? ' – ₹' + n2(val) : ''}${por ? ' (' + por.no + ')' : ''} – ${enqTxt(EQ)}`;
+      // a PO request that was mailed (porreq): the PO goes back as a reply-all on that request mail (Santhosh 19-12-2026)
+      const rq = por ? await getDoc('advmail', 'porreq_' + por.id) : null;
+      const subject = rq && rq.subject ? 'Re: ' + rq.subject : `Purchase Order – ${poNo} – ${sup}${val ? ' – ₹' + n2(val) : ''}${por ? ' (' + por.no + ')' : ''} – ${enqTxt(EQ)}`;
       const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p(`Dear ${E(u.name || 'Sir/Madam')},`) +
         p(por ? `Your PO request <b>${E(por.no)}</b> has been raised.` : `Please find the purchase order <b>${E(poNo)}</b> below.`) +
         p([['ENQ', EQ.join(', ') || 'not given'], ['PO Number', poNo], ['PO Date', po?.date ? po.date.split('-').reverse().join('-') : ''], ['Supplier', sup], ['PO Value (with GST)', val ? '₹' + n2(val) : ''], ['Your remarks', por?.remarks]].filter(([, v]) => v).map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
         tbl + (files.length ? p('The PO is attached for your reference.') : '') + `<p style="margin:0">Regards,<br>Hariharan<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
       const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: PO_FROM, pass: PO_PASS } });
-      const cc2 = withMust([to], cc, PO_FROM);
-      await tr.sendMail({ from: { name: 'Accounts - Expert Corporate Solutions', address: PO_FROM }, to: [to], cc: cc2, subject, html, attachments: files });
+      const cc2 = withMust([to], rq ? [...cc, ...(rq.to || []), ...(rq.cc || [])] : cc, PO_FROM);
+      await tr.sendMail({ from: { name: 'Accounts - Expert Corporate Solutions', address: PO_FROM }, to: [to], cc: cc2, subject, html, attachments: files, ...(rq && rq.msgId ? { inReplyTo: rq.msgId, references: [rq.msgId] } : {}) });
       const key = 'po_' + ((po && po.id) || pb.id), prev = await getDoc('advmail', key);
       await admin.from('docs').upsert({ col: 'advmail', id: key, data: { id: (po && po.id) || pb.id, at: new Date().toISOString(), by: user.id, to, cc: cc2, subject, pdf: !!files.length, sends: ((prev && prev.sends) || 0) + 1, firstAt: (prev && prev.firstAt) || new Date().toISOString() } });
       return json({ ok: true, to, cc: cc2, pdf: files.length > 0 });
