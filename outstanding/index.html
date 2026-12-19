@@ -455,7 +455,7 @@ async function hashPw(pw, salt){
 }
 
 /* ---------- storage (shared db when available, local fallback) ---------- */
-const COLS_DB = ['expadv','cbe_items','cbe_dc','cbe_rn','cbe_ps','cbe_cust','cpo','dtrip','pbill','mat_sj','por','dlv','ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','salesmail','advmail','inw','inwpo','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps','gm_cost','enq_map','acl'];   // acl: department access matrix (Users & Access, Admin only)   // enq_map: ENQ → purchase / sales executive, from the order process sheets   // gm_cost: purchase rate typed by Admin / Sub Admin on the Gross Margin page   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
+const COLS_DB = ['txlog','expadv','cbe_items','cbe_dc','cbe_rn','cbe_ps','cbe_cust','cpo','dtrip','pbill','mat_sj','por','dlv','ledgers','mat_cn','mat_dn','mat_pay','mat_rcpt','mat_jv','mat_pi','mat_so','mat_si','users','entries','followups','payments','activity','edits','meta','chats','billing','wasent','contacts','mailthread','salesmail','advmail','inw','inwpo','inv_items','inv_brands','inv_cats','inv_subs','inv_units','inv_gst','mat_po','mat_in','mat_dc','mat_rn','mat_map','cust_addr','mat_ps','gm_cost','enq_map','acl'];   // acl: department access matrix (Users & Access, Admin only)   // enq_map: ENQ → purchase / sales executive, from the order process sheets   // gm_cost: purchase rate typed by Admin / Sub Admin on the Gross Margin page   // contacts: customer To/CC; mailthread: payment mail thread per customer (written by the send-mail service)   // wasent: last WhatsApp alert sent per person + type
 const D = {}; COLS_DB.forEach(c => D[c] = new Map());
 /* ---------- Coimbatore branch (Santhosh 10-12-2026) ----------
    A separate branch inside the app: its own stock items, Delivery Challan / Returnable DC, Receipt Note, Physical Stock, stock value,
@@ -5885,12 +5885,24 @@ function txFromAI(c, x){
   c.narr = `Wages ${c.emp}${c.period ? ' ' + c.period : ''}`.trim();
 }
 const txSum = c => r2((c.lines || []).reduce((s, l) => s + (+l.amt || 0), 0));
+// duplicate stop (Santhosh 19-12-2026): every downloaded voucher is logged (col txlog). The same file, or the same employee with
+// the same ENQ + amount lines, is not put in the XML again (also two copies of one sheet in the same upload).
+const txNorm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const txSig = c => txNorm(c.emp) + '#' + (c.lines || []).filter(l => +l.amt).map(l => String(l.enq || '').trim().toUpperCase() + '|' + txAmt(l.amt)).sort().join(',');
+function txDup(c){
+  if (c.force) return '';
+  const sg = txSig(c), lg = [...D.txlog.values()].find(x => (c.fh && x.fh === c.fh) || x.sig === sg);
+  if (lg) return `Already exported on ${fmtD(String(lg.at || '').slice(0, 10))}${lg.by ? ' by ' + lg.by : ''} (${lg.narr || lg.emp || ''}, ${inr(lg.total)})`;
+  const W = txW(), i = W.q.indexOf(c), o = W.q.slice(0, i).find(x => !x.busy && !x.err && ((c.fh && x.fh === c.fh) || txSig(x) === sg));
+  return o ? `Same as ${o.name} above` : '';
+}
 async function txPick(files){
   const W = txW();
   for (const f of files){
     if (!(/pdf/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type))){ toast(f.name + ': send a PDF or a photo.'); continue; }
     if (f.size > 10485760){ toast(f.name + ': the file is over 10 MB.'); continue; }
-    W.q.push({k:uid('w'), file:f, name:f.name, busy:true, lines:[], emp:'', period:'', narr:'', total:0, on:true});
+    let fh = ''; try { fh = await fileHash(f); } catch(e){}
+    W.q.push({k:uid('w'), file:f, fh, name:f.name, busy:true, lines:[], emp:'', period:'', narr:'', total:0, on:true});
   }
   forceRender = true; render();
   // two at a time: ten sheets finish in a few minutes without overloading the AI
@@ -5968,11 +5980,11 @@ function txProb(c){
   if (!(c.lines || []).length) return 'no rows';
   if (!txSum(c)) return 'amount is 0';
   if ((c.lines || []).some(l => +l.amt && !String(l.enq || '').trim())) return 'an ENQ number is empty';
-  return '';
+  return txDup(c);
 }
 function txCard(c, i){
   const W = txW(), p = txProb(c), tot = txSum(c), diff = c.total && Math.abs(c.total - tot) > 0.5;
-  const head = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><label style="display:flex;gap:6px;align-items:center;font-weight:700"><input type="checkbox" class="wgon" data-wq="${i}" ${c.on && !p ? 'checked' : ''} ${p ? 'disabled' : ''}> 📄 ${esc(c.name)}</label>${c.busy ? '<span class="pill">Reading…</span>' : p ? `<span style="color:#b42318;font-size:12px;font-weight:600">${esc(p)}</span>` : `<span class="pill" style="background:#ecfdf3;color:#067647">Ready</span>`}<span style="flex:1"></span>${c.err ? `<button class="btn sm" data-act="txRe" data-i="${i}">Try again</button>` : ''}${c.busy ? '' : `<button class="btn sm" data-act="txDel" data-i="${i}">Remove</button>`}</div>`;
+  const head = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><label style="display:flex;gap:6px;align-items:center;font-weight:700"><input type="checkbox" class="wgon" data-wq="${i}" ${c.on && !p ? 'checked' : ''} ${p ? 'disabled' : ''}> 📄 ${esc(c.name)}</label>${c.busy ? '<span class="pill">Reading…</span>' : p ? `<span style="color:#b42318;font-size:12px;font-weight:600">${esc(p)}</span>` : `<span class="pill" style="background:#ecfdf3;color:#067647">Ready</span>`}<span style="flex:1"></span>${c.err ? `<button class="btn sm" data-act="txRe" data-i="${i}">Try again</button>` : ''}${!c.busy && !c.err && txDup(c) && isAdm() ? `<button class="btn sm" data-act="txForce" data-i="${i}" title="Only if the earlier XML was not imported in Tally">Export again anyway</button>` : ''}${c.busy ? '' : `<button class="btn sm" data-act="txDel" data-i="${i}">Remove</button>`}</div>`;
   if (c.busy || c.err) return `<div class="card" style="margin-bottom:10px;padding:12px">${head}</div>`;
   const inp = (j, k, v, st, t = 'text') => `<input class="wgi" data-wq="${i}" data-l="${j}" data-k="${k}" type="${t}" ${t === 'number' ? 'step="0.01"' : ''} value="${esc(v ?? '')}" style="${st}" aria-label="${k}">`;
   const rows = (c.lines || []).map((l, j) => `<tr><td>${inp(j, 'enq', l.enq, 'width:90px')}</td><td>${inp(j, 'amt', l.amt, 'width:100px;text-align:right', 'number')}</td><td>${inp(j, 'rmk', l.rmk, 'width:100%;min-width:260px')}<div class="mut" style="font-size:11px;text-align:right" id="wgc_${i}_${j}">${String(l.rmk || '').length}/50</div></td><td><button class="btn sm" data-act="txRow" data-i="${i}" data-j="${j}" aria-label="Remove line">✕</button></td></tr>`).join('');
@@ -6001,8 +6013,11 @@ function viewTxVch(){
     </div></div>`;
   const others = `<div class="card" style="padding:14px;opacity:.6"><b>More voucher types</b><p class="mut" style="margin:4px 0 0;font-size:13px">Other vouchers will be added here one by one.</p></div>`;
   const foot = W.q.length ? `<div class="card" style="padding:10px 12px;margin-bottom:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:sticky;bottom:0;z-index:2"><b id="wgft">${txFoot()}</b><span style="flex:1"></span><button class="btn" data-act="txClr">Clear all</button><button class="btn pri" data-act="txDl" ${ok.length ? '' : 'disabled'}>⬇ Download Tally XML</button></div>` : '';
+  const hist = [...D.txlog.values()].sort((a, b) => String(b.at).localeCompare(String(a.at))), hq = (F.txhq || '').trim().toLowerCase(), hf = hist.filter(x => !hq || [x.emp, x.period, x.narr, x.file, x.by, fmtD(x.date), String(x.total)].join(' ').toLowerCase().includes(hq));
+  const histH = hist.length ? `<div class="card" style="padding:14px;margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><b style="flex:1">Exported earlier (${hist.length})</b><label class="sf" style="margin:0"><input id="txhq" data-f="txhq" type="search" placeholder="Search employee, period, amount" value="${esc(F.txhq || '')}" autocomplete="off"></label></div>
+    <div style="overflow-x:auto"><table class="tbl" style="width:100%"><thead><tr><th>Exported</th><th>Voucher date</th><th>Company</th><th>Employee</th><th>Period</th><th style="text-align:right">ENQ lines</th><th style="text-align:right">Amount</th><th>By</th></tr></thead><tbody>${hf.slice(0, 50).map(x => `<tr><td>${fmtD(String(x.at || '').slice(0, 10))}</td><td>${fmtD(x.date)}</td><td>${esc((COS[x.co] || {}).name || '')}</td><td>${esc(x.emp)}</td><td>${esc(x.period)}</td><td style="text-align:right">${x.n || ''}</td><td style="text-align:right">${inr(x.total)}</td><td>${esc(x.by)}</td></tr>`).join('') || '<tr><td colspan="8" class="mut">No match</td></tr>'}</tbody></table></div></div>` : '';
   return `<div class="head"><div><h1>List of Vouchers</h1><p class="sub">Tally XML Import · make Tally vouchers from documents and download them as one XML file</p></div></div>
-    ${typeCard}${W.q.map(txCard).join('')}${foot}${others}`;
+    ${typeCard}${W.q.map(txCard).join('')}${foot}${histH}${others}`;
 }
 const TXACT = {
   txDel:t => { const W = txW(); W.q.splice(+t.dataset.i, 1); forceRender = true; render(); },
@@ -6014,7 +6029,11 @@ const TXACT = {
     if (!String(W.wages).trim() || !String(W.bank).trim()) return toast('Fill the Debit and Credit ledger names.');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txXml(W, list)], {type:'text/xml'})); a.download = `Payment_Wages_${COS[W.co].name.split(' ')[0]}_${W.date}.xml`;
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
-    toast(`${list.length} voucher${list.length === 1 ? '' : 's'} downloaded.`); },
+    const at = new Date().toISOString(), by = (me() && me().name) || '';
+    Store.setMany('txlog', list.map(c => ({id:uid('tx'), kind:'wages', co:W.co, date:W.date, emp:c.emp, period:c.period, narr:c.narr, total:txSum(c), n:(c.lines || []).filter(l => +l.amt).length, sig:txSig(c), fh:c.fh || '', file:c.name, at, by})))
+      .then(() => { list.forEach(c => { c.force = 0; }); forceRender = true; render(); toast(`${list.length} voucher${list.length === 1 ? '' : 's'} downloaded and noted: they cannot be exported again.`); })
+      .catch(e => toast('Downloaded, but not noted (duplicates will not be stopped): ' + (e.message || e))); },
+  txForce:t => { const c = txW().q[+t.dataset.i]; if (!c || !isAdm()) return; c.force = 1; c.on = true; forceRender = true; render(); },
 };
 document.addEventListener('change', ev => { const t = ev.target;
   if (t.id === 'txwf' && t.files && t.files.length){ const L = [...t.files]; t.value = ''; if (txCan()) txPick(L); return; }
