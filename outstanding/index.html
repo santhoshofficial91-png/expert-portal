@@ -5865,7 +5865,9 @@ const TXBANK = {B:'ICICI BANK', E:'ICICI BANK LIMITED'};
 const txX = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[^\x09\x0a\x0d\x20-\x7e]/g, c => '&#' + c.codePointAt(0) + ';');
 const txD = s => String(s || '').replace(/-/g, '');
 const txAmt = n => (Math.round((+n || 0) * 100) / 100).toFixed(2);
-function txW(){ if (!F.txw){ const co = curCo() === 'E' ? 'E' : 'B'; F.txw = {co, date:new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10), wages:'Wages', bank:TXBANK[co], fav:'HR Expenses Adv', q:[]}; } return F.txw; }
+// defaults (Santhosh 19-12-2026): Branditude, Dr Wages, Cr ICICI BANK, favouring "Wages - WH"; only the date is usually changed.
+// Company → Expert puts Expert's ICICI bank ledger in Credit; favouring is typed by hand then.
+function txW(){ if (!F.txw) F.txw = {co:'B', date:new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10), wages:'Wages', bank:TXBANK.B, fav:'Wages - WH', q:[]}; return F.txw; }
 // a day's amount split equally over its ENQs (the last ENQ takes the paise left over)
 function txLines(r){
   const enqs = (r.enqs || []).map(x => String(x).trim()).filter(Boolean), amt = +r.amount || 0, n = Math.max(1, enqs.length);
