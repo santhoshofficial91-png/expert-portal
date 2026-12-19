@@ -5861,13 +5861,13 @@ const ico = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAVIC[k] || ''}<
    (UDF ECS_AddSubFormAgg, like Payment_344.xml), Cr the bank. No voucher number and no company name in the
    file, so Tally gives the next number and imports into the company that is open. Nothing is saved here. */
 const txCan = () => isTop() && !VIEWONLY();
-const TXBANK = {B:'ICICI BANK', E:'ICICI BANK LIMITED'};
+const TXBANK = {B:'ICICI BANK', E:'ICICI BANK LIMITED'}, TXWAGES = {B:'Wages - WH', E:'Wages - Warehouse'};
 const txX = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[^\x09\x0a\x0d\x20-\x7e]/g, c => '&#' + c.codePointAt(0) + ';');
 const txD = s => String(s || '').replace(/-/g, '');
 const txAmt = n => (Math.round((+n || 0) * 100) / 100).toFixed(2);
-// defaults (Santhosh 19-12-2026): Branditude, Dr Wages, Cr ICICI BANK, favouring "Wages - WH"; only the date is usually changed.
-// Company → Expert puts Expert's ICICI bank ledger in Credit; favouring is typed by hand then.
-function txW(){ if (!F.txw) F.txw = {co:'B', date:new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10), wages:'Wages', bank:TXBANK.B, fav:'Wages - WH', q:[]}; return F.txw; }
+// defaults (Santhosh 19-12-2026): Branditude, Dr "Wages - WH" (the Tally ledger), Cr ICICI BANK; only the date is usually changed.
+// Company → Expert puts Expert's ledgers (Wages - Warehouse, ICICI BANK LIMITED). No favouring field (not needed).
+function txW(){ if (!F.txw) F.txw = {co:'B', date:new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10), wages:TXWAGES.B, bank:TXBANK.B, q:[]}; return F.txw; }
 // a day's amount split equally over its ENQs (the last ENQ takes the paise left over)
 function txLines(r){
   const enqs = (r.enqs || []).map(x => String(x).trim()).filter(Boolean), amt = +r.amount || 0, n = Math.max(1, enqs.length);
@@ -5936,8 +5936,6 @@ function txVoucher(W, c){
         <DATE>${d}</DATE>
         <INSTRUMENTDATE>${d}</INSTRUMENTDATE>
         <TRANSACTIONTYPE>Cheque</TRANSACTIONTYPE>
-        <PAYMENTFAVOURING>${txX(W.fav || c.emp)}</PAYMENTFAVOURING>
-        <CHEQUECROSSCOMMENT>A/c Payee</CHEQUECROSSCOMMENT>
         <PAYMENTMODE>Transacted</PAYMENTMODE>
         <BANKPARTYNAME>${txX(W.wages)}</BANKPARTYNAME>
         <AMOUNT>${txAmt(amt)}</AMOUNT>
@@ -6000,7 +5998,6 @@ function viewTxVch(){
       <label class="sf"><span>Voucher date</span><input class="wgs" data-k="date" type="date" value="${esc(W.date)}"></label>
       <label class="sf"><span>Debit (Dr)</span><input class="wgs" data-k="wages" list="txwl" value="${esc(W.wages)}"></label><datalist id="txwl">${wl.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
       <label class="sf"><span>Credit (Cr) bank</span><input class="wgs" data-k="bank" list="txbl" value="${esc(W.bank)}"></label><datalist id="txbl">${banks.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
-      <label class="sf"><span>Favouring</span><input class="wgs" data-k="fav" value="${esc(W.fav)}"></label>
     </div></div>`;
   const others = `<div class="card" style="padding:14px;opacity:.6"><b>More voucher types</b><p class="mut" style="margin:4px 0 0;font-size:13px">Other vouchers will be added here one by one.</p></div>`;
   const foot = W.q.length ? `<div class="card" style="padding:10px 12px;margin-bottom:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:sticky;bottom:0;z-index:2"><b id="wgft">${txFoot()}</b><span style="flex:1"></span><button class="btn" data-act="txClr">Clear all</button><button class="btn pri" data-act="txDl" ${ok.length ? '' : 'disabled'}>⬇ Download Tally XML</button></div>` : '';
@@ -6022,7 +6019,7 @@ const TXACT = {
 document.addEventListener('change', ev => { const t = ev.target;
   if (t.id === 'txwf' && t.files && t.files.length){ const L = [...t.files]; t.value = ''; if (txCan()) txPick(L); return; }
   if (t.classList && t.classList.contains('wgon')){ const c = txW().q[+t.dataset.wq]; if (c){ c.on = t.checked; forceRender = true; render(); } return; }
-  if (t.classList && t.classList.contains('wgs')){ const W = txW(), k = t.dataset.k; W[k] = t.value; if (k === 'co'){ W.bank = TXBANK[t.value]; } forceRender = true; render(); return; }
+  if (t.classList && t.classList.contains('wgs')){ const W = txW(), k = t.dataset.k; W[k] = t.value; if (k === 'co'){ W.bank = TXBANK[t.value]; W.wages = TXWAGES[t.value]; } forceRender = true; render(); return; }
 });
 document.addEventListener('input', ev => { const t = ev.target; if (!t.classList) return;
   if (t.classList.contains('wgh')){ const c = txW().q[+t.dataset.wq]; if (c) c[t.dataset.k] = t.value; return; }
