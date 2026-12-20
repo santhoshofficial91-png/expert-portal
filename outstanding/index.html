@@ -4213,9 +4213,10 @@ const LED_KIND = {sup:'Supplier', cust:'Customer', oth:'Other'};
 // Ledgers page (ledger list + statement with all vouchers): Admin, Bala, Anbu, Sam and the managers only.
 // Changing ledgers (Tally ledger import, opening balances): Admin and Anbu only; the others only see them.
 const LED_ANBU = '1a526353-236f-4bfe-9312-4f6e7cfc015a';
-const LEDGER_IDS = ['f52adf78-9847-404e-a5c6-49d91e6f886d', LED_ANBU, '0f0d4950-b35c-4dea-8f00-4fd19535c57d'];
+const LED_HARI = '964ec079-0dc3-4bb5-b24b-2988749362e0';   // Hariharan: ledgers like Anbu (Santhosh, 20-12-2026)
+const LEDGER_IDS = ['f52adf78-9847-404e-a5c6-49d91e6f886d', LED_ANBU, '0f0d4950-b35c-4dea-8f00-4fd19535c57d', LED_HARI];
 const canLedger = () => isAdm() || role() === 'Manager' || LEDGER_IDS.includes(S.me);
-const canLedEdit = () => isAdm() || S.me === LED_ANBU;
+const canLedEdit = () => isAdm() || S.me === LED_ANBU || S.me === LED_HARI;
 const pkc = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const ledId = (co, name) => 'L' + co + '_' + pkc(name).slice(0, 100);
 const drcr = v => { v = r2(+v || 0); return v ? `${inr(Math.abs(v))} ${v > 0 ? 'Dr' : 'Cr'}` : '—'; };
@@ -4247,7 +4248,7 @@ function tallyLedgers(text){
 }
 async function ledXmlFile(t){
   const file = t.files[0]; if (!file) return; t.value = '';
-  if (!canLedEdit()){ toast('Only the Admin and Anbu can import or change ledgers.'); return; }
+  if (!canLedEdit()){ toast('Only the Admin, Anbu and Hariharan can import or change ledgers.'); return; }
   let R; try { R = tallyLedgers(await xmlText(file)); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
   if (!R.list.length){ toast('No ledger found in this XML. In Tally: Gateway → Display → List of Accounts → Alt+E → XML (Data Interchange).'); return; }
   const co = curCo(), cname = COS[co].name;
