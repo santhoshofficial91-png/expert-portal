@@ -104,3 +104,6 @@ create table if not exists public.tally_drop_keys (
   created_at timestamptz not null default now()
 );
 alter table public.tally_drop_keys enable row level security;
+
+-- 20-12-2026 (later): Anbu (Sub Admin) may also run the auto import: public.tally_can_import() replaces
+-- the Admin-only checks in the three policies and the claim / finish / retry functions (migration tally_inbox_importers).
