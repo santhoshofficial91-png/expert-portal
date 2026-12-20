@@ -2652,7 +2652,7 @@ function sjDiffHTML(d){ const o = sjVal(d.out), i = sjVal(d.lines), df = r2(i - 
   return `Source ${inr(o)} · Destination ${inr(i)} · ${Math.abs(df) < 0.5 ? '<b style="color:#067647">Values match</b>' : `<b style="color:#b42318">Difference ${inr(df)}</b>`}`; }
 function sjRows(m, L, st){
   return L.map((l, i) => { const s = st.get(l.item);
-    return `<tr><td><select class="mdi" id="${m}_l${i}_item" data-m="${m}" data-l="${i}" data-k="item" aria-label="Stock item">${itemOpts(l.item)}</select>${l.tname && !l.item ? `<div style="font-size:11px;color:#b42318;margin-top:2px">Tally: ${esc(l.tname)} – pick the matching stock item</div>` : ''}</td><td class="mut">${l.item ? qtyF(s ? s.q : 0) + ' now' : ''}</td><td>${lInp(m, i, 'qty', l.qty, {num:1, al:'Quantity'})}</td><td>${lInp(m, i, 'rate', l.rate, {num:1, al:'Rate'})}</td><td>${lInp(m, i, 'value', l.value, {num:1, al:'Value'})}</td><td><button class="btn sm dng" data-act="matDelL" data-m="${m}" data-i="${i}" aria-label="Remove row ${i + 1}">✕</button></td></tr>`; }).join(''); }
+    return `<tr><td><select class="mdi" id="${m}_l${i}_item" data-m="${m}" data-l="${i}" data-k="item" aria-label="Stock item">${itemOpts(l.item)}</select>${l.tname && !l.item ? (m === 'sj' && F.sj && F.sj.tally ? `<div style="font-size:11px;color:#475467;margin-top:2px">Tally: <b>${esc(l.tname)}</b> – not in the Stock List, kept with this name (Gross Margin finds it by name and ENQ). Pick an item only to link it.</div>` : `<div style="font-size:11px;color:#b42318;margin-top:2px">Tally: ${esc(l.tname)} – pick the matching stock item</div>`) : ''}</td><td class="mut">${l.item ? qtyF(s ? s.q : 0) + ' now' : ''}</td><td>${lInp(m, i, 'qty', l.qty, {num:1, al:'Quantity'})}</td><td>${lInp(m, i, 'rate', l.rate, {num:1, al:'Rate'})}</td><td>${lInp(m, i, 'value', l.value, {num:1, al:'Value'})}</td><td><button class="btn sm dng" data-act="matDelL" data-m="${m}" data-i="${i}" aria-label="Remove row ${i + 1}">✕</button></td></tr>`; }).join(''); }
 function sjFormHTML(){
   const box = SJX && SJX.list ? '' : sjXmlBox(), d = F.sj, st = stockMap(d.id), head = '<thead><tr><th>Stock item *</th><th>In stock</th><th>Quantity *</th><th>Rate</th><th>Value</th><th></th></tr></thead>';
   const tbl = (m, L, title, help) => `<h3 style="margin:14px 0 4px">${title}</h3><p class="mut" style="margin:0 0 6px;font-size:12px">${help}</p>
@@ -2744,7 +2744,8 @@ async function sjSave(t){
   const out = keep(d.out), lines = keep(d.lines);
   if (!d.date) return bad('Fill in the date.');
   if (!out.length) return bad('Add at least one Source item.'); if (!lines.length) return bad('Add at least one Destination item.');
-  for (const [L, nm] of [[out, 'Source'], [lines, 'Destination']]){ const w = L.findIndex(l => !l.item || !(+l.qty > 0)); if (w >= 0) return bad(`${nm} row ${w + 1}: pick the stock item and fill the quantity.`); }
+  // a Tally record may keep the Tally item name without a Stock List item (no stock change; Gross Margin reads the name + ENQ)
+  for (const [L, nm] of [[out, 'Source'], [lines, 'Destination']]){ const w = L.findIndex(l => !(l.item || (d.tally && l.tname)) || !(+l.qty > 0)); if (w >= 0) return bad(`${nm} row ${w + 1}: pick the stock item and fill the quantity.`); }
   const sco = d.co === 'B' || d.co === 'E' ? d.co : coOf(d, 'mat_sj');
   if (d.tallyNo && [...D.mat_sj.values()].some(x => x.id !== d.id && coOf(x, 'mat_sj') === sco && String(x.tallyNo || '') === String(d.tallyNo).trim() && x.date === d.date)) return bad('Tally voucher ' + d.tallyNo + ' of this date is already saved.');
   err.textContent = '';
