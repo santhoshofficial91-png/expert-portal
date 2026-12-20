@@ -4584,6 +4584,8 @@ function viewLedger0(L){
   const open = r2(bal), shown = M.filter(r => (!fr || r.date >= fr) && (!to || r.date <= to));
   let dr = 0, cr = 0;
   const rowsA = shown.map(r => { bal += r.dr - r.cr; dr += r.dr; cr += r.cr; return `<tr class="clk" data-act="ledVch" data-m="${r.m || ''}" data-a="${r.a || ''}" data-id="${esc(r.id)}" tabindex="0"><td>${fmtD(r.date)}</td><td>${r.type}</td><td class="mono">${esc(r.no)}</td><td>${esc(r.ref)}</td><td class="r num">${r.dr ? inr(r.dr) : ''}</td><td class="r num">${r.cr ? inr(r.cr) : ''}</td><td class="r num">${drcr(bal)}</td></tr>`; });
+  // opens on the last page (the latest vouchers, like the end of Tally's list); Prev goes back. Again after the dates change.
+  const lsig = L.id + '|' + fr + '|' + to; if (F.ledPgSig !== lsig){ F.ledPgSig = lsig; F.pgs.ledst = Math.max(1, Math.ceil(rowsA.length / 20)); }
   const LP = pg(rowsA, 'ledst', 20), rows = LP.items.join('');   // 20 vouchers a page (Santhosh, 02-12-2026)
   // Monthly (like Tally): debit, credit and closing balance of each month; a month opens its vouchers
   let monB = '';
@@ -4601,7 +4603,8 @@ function viewLedger0(L){
   <p class="mut" style="font-size:12px">Opening balance, invoices, credit / debit notes, payments, receipts and journals of ${COS[L.co].name}. Click a voucher to open it.</p>`;
 }
 const LEDACT = {
-  ledOpen:t => { F.ledI = t.dataset.id; F.ledOut = false; F.ledMon = false; F.pgs = {}; F.ledF = ''; F.ledT = ''; forceRender = true; render(); window.scrollTo(0, 0); },
+  // a ledger opens on the current month (Santhosh 20-12-2026); the dates can be changed or cleared afterwards
+  ledOpen:t => { F.ledI = t.dataset.id; F.ledOut = false; F.ledMon = false; F.pgs = {}; F.ledF = TODAY.slice(0, 7) + '-01'; F.ledT = monLast(TODAY.slice(0, 7)); forceRender = true; render(); window.scrollTo(0, 0); },
   ledBack:() => { F.ledI = null; forceRender = true; render(); },
   ledPrint:() => window.print(),
   coMode:t => { F.coMode = t.dataset.k; F.pgs = {}; forceRender = true; render(); },
