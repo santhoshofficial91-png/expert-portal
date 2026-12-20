@@ -1763,7 +1763,7 @@ function viewPOOne(po){
   const rows = X.map((l, i) => { const x = D.inv_items.get(l.item); return `<tr><td class="c">${i + 1}</td><td class="wrap"><b>${esc(l.name)}</b></td><td class="mono">${esc(l.enq || '')}</td><td class="wrap">${x ? `<span class="mono">${esc(x.part)}</span> ${esc(x.name)}` : '<span class="mut">Not linked</span>'}</td><td class="mono">${esc(l.hsn || x?.hsn || '')}</td><td class="r">${esc(String(+l.gst || 0))}%</td><td class="r num">${qtyF(l.qty)} ${esc(String(l.unit || (x ? unitOf(x.id) : '')).toUpperCase())}</td><td class="r num">${inr(l.rate)}</td><td class="r num">${inr(l.value)}</td><td class="r num">${qtyF(l.recv)}</td></tr>`; }).join('');
   const f = (k, v) => `<div><div class="mut" style="font-size:12px">${k}</div><b>${v || '—'}</b></div>`;
   return `<div class="head"><div><button class="btn sm" data-act="poBack">← Purchase Order List</button><h1 style="margin-top:8px">${esc(po.no)}</h1><p class="sub">${esc(po.supName)} · ${poPill(st)}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${poRowActs(po)}</div></div>
-  <div class="card"><div class="igrid">${f('PO number', esc(po.no))}${f('PO date', esc(fmtD(po.date)))}${f('Supplier', esc(po.supName))}${f('Supplier GST', esc(po.supGst || s.gstin || ''))}${f('Team', esc(compOf(po.comp)))}${f('Executive', esc(po.execName || userName(po.exec)))}${f('ENQ', esc(po.enq || ''))}${f('Company', 'Branditude')}${f('Remarks', esc(po.remarks || ''))}</div></div>
+  <div class="card"><div class="igrid">${f('PO number', esc(po.no))}${f('PO date', esc(fmtD(po.date)))}${f('Supplier', esc(po.supName))}${f('Supplier GST', esc(po.supGst || s.gstin || ''))}${f('Team', esc(compOf(po.comp)))}${f('Executive', esc(po.execName || userName(po.exec)))}${f('ENQ', esc(po.enq || ''))}${f('Company', 'Branditude')}${f('Remarks', esc(po.narration || !tallyDoc(po) ? po.remarks || '' : ''))}${narrOf(po) ? f('Narration (Tally)', esc(narrOf(po))) : ''}</div></div>
   <div class="tw" style="margin-top:12px"><table><thead><tr><th>Sl</th><th>Product as on PO</th><th>ENQ</th><th>Stock item</th><th>HSN</th><th class="r">GST</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th><th class="r">Received</th></tr></thead><tbody>${rows}</tbody>
   <tfoot><tr><td colspan="8" class="r">Taxable value</td><td class="r num">${inr(sub)}</td><td></td></tr><tr><td colspan="8" class="r">GST</td><td class="r num">${inr(gst)}</td><td></td></tr>${+po.other ? `<tr><td colspan="8" class="r">${esc(po.otherLabel || 'Other amount')}</td><td class="r num">${inr(po.other)}</td><td></td></tr>` : ''}<tr><td colspan="8" class="r"><b>Total</b></td><td class="r num"><b>${inr(poGross(po))}</b></td><td></td></tr></tfoot></table></div>`;
 }
@@ -2408,7 +2408,7 @@ function viewMatIn(mode){
   if (mode === 'new'){
     if (!F.mi) F.mi = {invNo:'', invDate:TODAY, supName:'', supGst:'', comp:'', lines:[blankLine('mi')]};
     loadPrDir();
-    return `<div class="head"><div><h1>${F.mi.id ? 'Edit GRN' : 'Create GRN'}</h1><p class="sub">Goods received from a supplier. Upload the purchase invoice and AI fills the entry, or type it.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${F.mi.id ? '' : matXmlBtn('mi')}<button class="btn" data-act="go" data-k="mat_in">GRN List</button></div></div>
+    return `<div class="head"><div><h1>${F.mi.id ? 'Edit GRN' : 'Create GRN'}</h1>${narrOf(F.mi) ? `<p class="mut" style="margin:2px 0 0;font-size:13px"><b>Narration (Tally):</b> ${esc(narrOf(F.mi))}</p>` : ''}<p class="sub">Goods received from a supplier. Upload the purchase invoice and AI fills the entry, or type it.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${F.mi.id ? '' : matXmlBtn('mi')}<button class="btn" data-act="go" data-k="mat_in">GRN List</button></div></div>
     ${F.mi.id ? '' : aiBar('mi', 'purchase invoice')}${F.mi.id || F.mi.po ? '' : (L => L.length ? `<div class="bar" style="margin:6px 0 10px"><label class="sf"><span>Or receive against an open purchase order</span><select id="mi_pofill"><option value="">Pick a PO…</option>${L.map(po => `<option value="${esc(po.id)}">${esc(po.no + ' · ' + po.supName + (po.enq ? ' · ENQ ' + po.enq : ''))}</option>`).join('')}</select></label></div>` : '')([...D.mat_po.values()].filter(poOpen).sort((a, b) => String(b.date).localeCompare(String(a.date))))}${miFormHTML()}`;
   }
   return regHTML('mi', 'GRN List', `${D.mat_in.size} GRN${D.mat_in.size === 1 ? '' : 's'} · saved items add to the closing stock`, '<button class="btn pri" data-act="go" data-k="mat_in_new">+ Create GRN</button>', {extra:[{h:'PO number', v:d => miKind(d) === 'sample' ? '<span class="pill">Sample</span>' : esc(d.poNo || '—'), t:d => miKind(d) === 'sample' ? 'Sample' : d.poNo || ''}, {h:'ENQ', v:d => esc(grnEnq(d) || '—'), t:d => grnEnq(d)}, {h:'Team', v:d => esc(compOf(d.comp) || '—')}, {h:'Executive', v:d => esc(d.execName || userName(d.exec) || '—')}]});
@@ -2450,11 +2450,11 @@ function viewMatOut(m, mode){
   if (mode === 'dc' || mode === 'rdc'){
     if (!F.dc || (!F.dc.id && dcKind(F.dc) !== mode)) F.dc = {kind:mode, no:vno('mat_dc', mode === 'dc' ? 'DC' : 'RDC'), date:TODAY, comp:'Expert', party:'', exec:BRM ? cbeExec() : '', mgr:BRM ? CBE_MGR : '', remarks:'', lines:[]};
     const k = dcKind(F.dc);
-    return `<div class="head"><div><h1>${F.dc.id ? 'Edit ' : 'Create '}${k === 'dc' ? 'DC' : 'Returnable DC'}</h1><p class="sub">${k === 'dc' ? 'Stock going out (not samples)' : 'Samples an executive takes to a customer and brings back'}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${F.dc.id ? '' : matXmlBtn(k)}<button class="btn" data-act="go" data-k="${k === 'dc' ? 'mat_dc' : 'mat_rdc'}">${k === 'dc' ? 'Delivery Challan Register' : 'Returnable DC Register'}</button></div></div>${k === 'dc' ? saleBox(F.dc) : ''}${dcFormHTML()}`;
+    return `<div class="head"><div><h1>${F.dc.id ? 'Edit ' : 'Create '}${k === 'dc' ? 'DC' : 'Returnable DC'}</h1>${narrOf(F.dc) ? `<p class="mut" style="margin:2px 0 0;font-size:13px"><b>Narration (Tally):</b> ${esc(narrOf(F.dc))}</p>` : ''}<p class="sub">${k === 'dc' ? 'Stock going out (not samples)' : 'Samples an executive takes to a customer and brings back'}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${F.dc.id ? '' : matXmlBtn(k)}<button class="btn" data-act="go" data-k="${k === 'dc' ? 'mat_dc' : 'mat_rdc'}">${k === 'dc' ? 'Delivery Challan Register' : 'Returnable DC Register'}</button></div></div>${k === 'dc' ? saleBox(F.dc) : ''}${dcFormHTML()}`;
   }
   if (mode === 'new'){
     if (!F.rn) F.rn = {co:curCo(), no:vno('mat_rn', 'RN', 'no', TODAY, curCo()), date:TODAY, party:'', dc:'', remarks:'', lines:[]};
-    return `<div class="head"><div><h1>${F.rn.id ? 'Edit' : 'Create'} Receipt Note</h1><p class="sub">Samples coming back from a customer, against a returnable DC</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${F.rn.id ? '' : matXmlBtn('rn')}<button class="btn" data-act="go" data-k="mat_rn">Receipt Note Register</button></div></div>${rnFormHTML()}`;
+    return `<div class="head"><div><h1>${F.rn.id ? 'Edit' : 'Create'} Receipt Note</h1>${narrOf(F.rn) ? `<p class="mut" style="margin:2px 0 0;font-size:13px"><b>Narration (Tally):</b> ${esc(narrOf(F.rn))}</p>` : ''}<p class="sub">Samples coming back from a customer, against a returnable DC</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${F.rn.id ? '' : matXmlBtn('rn')}<button class="btn" data-act="go" data-k="mat_rn">Receipt Note Register</button></div></div>${rnFormHTML()}`;
   }
   // Coimbatore branch: Returnable DC only – no Delivery Challan tab, count or button (Santhosh 11-12-2026)
   if (m === 'dc' && BRM){ const nR = [...D.mat_dc.values()].filter(d => dcKind(d) === 'rdc').length;
@@ -2551,6 +2551,11 @@ function docHTML(M){
    ${M.foot ? M.foot.map(t => `<div class="cg">${esc(t)}</div>`).join('') : '<div class="cg">This is a Computer Generated Document</div>'}
   </div></div></body></html>`;
 }
+// Tally narration (Santhosh 20-12-2026): every voucher imported from Tally keeps Tally's narration in \`narration\`, shown on screen,
+// never printed. Vouchers imported before this kept it in \`remarks\`: for those the remarks are the narration (shown, not printed).
+const tallyDoc = d => !!(d && (d.src === 'tally_xml' || d.src === 'xml' || d.tally));
+const narrOf = d => (d && (d.narration || (tallyDoc(d) ? d.remarks : ''))) || '';
+const printRem = d => (d.narration || !tallyDoc(d)) ? (d.remarks || '') : '';
 function docModel(m, d){
   // the company printed is fixed per document: Purchase Order and GRN in Branditude, DC / Returnable DC / Receipt Note in Expert
   const cid = COS[coOf(d, AVK[m] ? AVK[m].col : MATCOL[m])].key, co = COINFO[cid], it = id => D.inv_items.get(id) || {};
@@ -2562,7 +2567,7 @@ function docModel(m, d){
     const sup = {label:'Supplier (Bill from)', title:d.supName, lines:[s.addr1, s.addr2, s.addr3, g ? 'GSTIN/UIN : ' + g : '', stName(g) ? 'State Name : ' + stName(g) : '', s.mobile ? 'Contact : ' + s.mobile : ''].filter(Boolean)};
     return {kind:'po', po:true, title:'PURCHASE ORDER', tag:'PO', no:d.no, co:coBlock, parties:[d.ship && d.ship.same === false ? shipParty(d.ship, 'Consignee (Ship to)') : us('Consignee (Ship to)'), sup], inter:isInter(g), inputTax:true, hsnSummary:false,
       meta:[['Voucher No.', d.no, 'Dated', fd(d.date)], ['', '', 'Mode/Terms of Payment', d.terms || ''], ['Reference No. & Date.', d.no, 'Other References', d.enq || ''], ['Dispatched through', d.dispatch || '', 'Destination', d.dest || '']],
-      todLabel:'Terms of Delivery', tod:d.tod || '', remarks:d.remarks || '', other:{label:d.otherLabel || 'Other amount', amt:+d.other || 0},
+      todLabel:'Terms of Delivery', tod:d.tod || '', remarks:printRem(d), other:{label:d.otherLabel || 'Other amount', amt:+d.other || 0},
       lines:(d.lines || []).map(l => ({name:l.name || it(l.item).name || '', hsn:l.hsn || it(l.item).hsn || '', gst:+l.gst || 0, due:fd(d.date), qty:+l.qty || 0, unit:String(l.unit || unitOf(l.item) || 'nos').toLowerCase(), rate:+l.rate || 0, amt:+l.value || 0})),
       leftHtml:'<div style="border:1px solid #000;padding:4px 6px;font-size:9.5px;line-height:1.35">The supplier must mandatorily mention our Purchase Order (PO) number on the invoice. Invoices will be processed only if they strictly match the PO in terms of PO number, quantity, and value. Invoices without a PO reference or with discrepancies will not be accepted.</div>'};
   }
@@ -2582,13 +2587,13 @@ function docModel(m, d){
         meta:[['Invoice No.', d.no, 'Dated', fd(d.date)], ['e-Way Bill No.', X.ewb || '', 'Mode/Terms of Payment', X.terms || ''], ['Delivery Note', X.delNote || '', 'Delivery Note Date', X.delNoteDate ? fd(X.delNoteDate) : ''],
           ['Reference No. & Date.', (X.refNo || d.ref || '') + (X.refNo && X.refDate ? ' dt. ' + fd(X.refDate) : ''), 'Other References', X.other || d.enq || ''], ["Buyer's Order No.", X.orderNo || '', 'Dated', X.orderDate ? fd(X.orderDate) : ''],
           ['Dispatch Doc No.', X.dispDoc || '', 'Dispatched through', X.dispatch || ''], ['Destination', X.dest || '', '', '']],
-        todLabel:'Terms of Delivery', tod:X.tod || '', remarks:d.remarks || '', other:{label:d.otherLabel || 'Other amount', amt:+d.other || 0},
+        todLabel:'Terms of Delivery', tod:X.tod || '', remarks:printRem(d), other:{label:d.otherLabel || 'Other amount', amt:+d.other || 0},
         lines:(d.lines || []).map(l => ({name:l.name || '', hsn:l.hsn || '', gst:+l.gst || 0, qty:+l.qty || 0, unit:String(l.unit || 'nos').toLowerCase(), rate:+l.rate || 0, amt:+l.value || r2((+l.qty || 0) * (+l.rate || 0))})),
         leftHtml:co.decl ? `<u>Declaration</u><div style="margin-top:6px">${esc(co.decl)}</div>${co.tnc ? `<div style="font-size:9.5px;margin-top:4px">${esc(co.tnc)}</div>` : ''}` : '', bankHtml:bank, sign:co.sign ? new URL(co.sign, location.href).href : '', seal:co.seal ? new URL(co.seal, location.href).href : '', foot:['SUBJECT TO TAMILNADU JURISDICTION', 'This is a Computer Generated Invoice']};
     }
     return {kind:m, title:T[0], tag:T[1], no:d.no, co:coBlock, parties, inter:isInter(g), inputTax:m === 'pi' || m === 'dn', hsnSummary:m !== 'so',
       meta:[['Voucher No.', d.no, 'Dated', fd(d.date)], [AVK[m].ref, d.ref || '', 'Other References', d.enq || '']],
-      todLabel:'Remarks', tod:d.remarks || '', other:{label:d.otherLabel || 'Other amount', amt:+d.other || 0},
+      todLabel:'Remarks', tod:printRem(d), other:{label:d.otherLabel || 'Other amount', amt:+d.other || 0},
       lines:(d.lines || []).map(l => ({name:l.name || '', hsn:l.hsn || '', gst:+l.gst || 0, qty:+l.qty || 0, unit:String(l.unit || 'nos').toLowerCase(), rate:+l.rate || 0, amt:+l.value || r2((+l.qty || 0) * (+l.rate || 0))}))};
   }
   if (m === 'mi'){
@@ -2596,7 +2601,7 @@ function docModel(m, d){
     const sup = {label:'Supplier (Bill from)', title:d.supName, lines:[a.addr1, a.addr2, a.addr3, d.supGst ? 'GSTIN/UIN : ' + d.supGst : '', stName(d.supGst) ? 'State Name : ' + stName(d.supGst) : '', s.mobile ? 'Contact : ' + s.mobile : ''].filter(Boolean)};
     return {kind:'mi', title:'GOODS RECEIPT NOTE', tag:'GRN', no:d.grnNo, co:coBlock, parties:[us('Consignee (Ship to)'), sup], inter:isInter(d.supGst), inputTax:true, hsnSummary:true,
       meta:[['GRN No.', d.grnNo || '', 'Dated', fd(d.at || d.invDate)], ["Supplier's Invoice No.", d.invNo, 'Dated', fd(d.invDate)], ['Reference No. & Date.', d.refNo || '', 'Other References', d.otherRef || ''], ['Received by', '', 'Checked by', '']],
-      todLabel:'Remarks', tod:d.remarks || '', lines:(d.lines || []).map(l => ({name:it(l.item).name || l.name, sub:it(l.item).part ? 'Part No. ' + it(l.item).part : '', hsn:l.hsn || it(l.item).hsn || '', qty:+l.qty || 0, unit:(l.unit || unitOf(l.item)).toLowerCase(), rate:+l.rate || 0, amt:+l.taxable || 0, gst:+l.gst || 0})).concat(+d.frt ? [{name:'Transport charges', sub:'', hsn:'9965', qty:0, unit:'', rate:0, amt:r2(+d.frt), gst:d.frtGst === '' || d.frtGst == null ? 18 : +d.frtGst}] : []),
+      todLabel:'Remarks', tod:printRem(d), lines:(d.lines || []).map(l => ({name:it(l.item).name || l.name, sub:it(l.item).part ? 'Part No. ' + it(l.item).part : '', hsn:l.hsn || it(l.item).hsn || '', qty:+l.qty || 0, unit:(l.unit || unitOf(l.item)).toLowerCase(), rate:+l.rate || 0, amt:+l.taxable || 0, gst:+l.gst || 0})).concat(+d.frt ? [{name:'Transport charges', sub:'', hsn:'9965', qty:0, unit:'', rate:0, amt:r2(+d.frt), gst:d.frtGst === '' || d.frtGst == null ? 18 : +d.frtGst}] : []),
       other:{label:'Transport charges (no GST)', amt:+d.frtNt || 0}, rof:d.rof, leftFoot:'Recd. in Good Condition'};
   }
   const isRn = m === 'rn', dc = isRn ? (D.mat_dc.get(d.dc) || {}) : d, g = dc.gstin || gstOfParty(d.party || dc.party);
@@ -2607,7 +2612,7 @@ function docModel(m, d){
   const lines = (d.lines || []).map(l => ({name:it(l.item).name || '', sub:it(l.item).part ? 'Part No. ' + it(l.item).part : '', note:l.note || '', hsn:it(l.item).hsn || '', qty:+l.qty || 0, unit:unitOf(l.item), rate:+l.rate || 0, amt:+l.value || 0, gst:itemGst(l.item) || 0}));
   if (isRn) return {kind:'rn', title:'Receipt Note', tag:'RN', no:d.no, co:coBlock, parties:[shp ? shipParty(shp, 'Consignee (Ship to)') : us('Consignee (Bill to / Ship to)'), {label:'Bill from', ...cust}], inter:isInter(g), inputTax:true, hsnSummary:false,
     meta:[['Receipt Note No.', d.no, 'Dated', fd(d.date)], ['Reference No. & Date.', dc.no ? `${dc.no} dt. ${fd(dc.date)}` : '', 'Other References', ex ? 'Executive: ' + ex : '']],
-    todLabel:'', tod:d.remarks || '', lines, rof:d.rof, leftFoot:'Recd. in Good Condition'};
+    todLabel:'', tod:printRem(d), lines, rof:d.rof, leftFoot:'Recd. in Good Condition'};
   const rdc = dcKind(d) === 'rdc';
   return {kind:'dc', title:rdc ? 'RETURNABLE DELIVERY CHALLAN' : 'DELIVERY CHALLAN', copy:'ORIGINAL FOR CONSIGNEE', tag:rdc ? 'RDC' : 'DC', no:d.no, co:coBlock, parties:[shp ? shipParty(shp, 'Consignee (Ship to)') : {label:'Consignee (Ship to)', ...cust}, {label:'Buyer (Bill to)', ...cust}], inter:isInter(g), inputTax:false, hsnSummary:!rdc, qtyOnly:rdc,
     meta:[[rdc ? 'Returnable DC No.' : 'Delivery Note No.', d.no, 'Dated', fd(d.date)], ['Executive', ex, 'Mode/Terms of Payment', d.terms || ''], ...(d.invNo ? [['Invoice No.', d.invNo, 'Invoice Date', d.invDate ? fd(d.invDate) : '']] : []), ['Reference No. & Date.', d.refNo && d.refNo !== d.invNo ? d.refNo : '', 'Other References', d.otherRef || (mg ? 'Manager: ' + mg : '')], ["Buyer's Order No.", d.orderNo || '', 'Dated', d.orderDate ? fd(d.orderDate) : ''], ['Dispatch Doc No.', d.dispDoc || '', '', ''], ['Dispatched through', d.dispatch || '', 'Destination', d.dest || '']],
@@ -3593,7 +3598,7 @@ function viewAvOne(m, x, back){
   const K = AVK[m], T = avTot(x), f = (k, v) => `<div><div class="mut" style="font-size:12px">${k}</div><b>${v || '—'}</b></div>`;
   const rows = (x.lines || []).map((l, i) => `<tr><td class="c">${i + 1}</td><td class="wrap"><b>${esc(l.name)}</b></td><td class="mono">${esc(l.hsn || '')}</td><td class="r">${esc(String(+l.gst || 0))}%</td><td class="r num">${qtyF(l.qty)} ${esc(String(l.unit || '').toUpperCase())}</td><td class="r num">${inr(l.rate)}</td><td class="r num">${inr(l.value)}</td></tr>`).join('');
   return `<div class="head"><div><button class="btn sm" data-act="avBack" data-m="${back || m}">← ${back ? AVK[back].reg : K.reg}</button><h1 style="margin-top:8px">${esc(x.no)}</h1><p class="sub">${esc(x.party)} · ${COS[coOf(x, K.col)].name}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${avActs(m, x)}</div></div>
-  <div class="card"><div class="igrid">${f('Voucher no', esc(x.no))}${f('Date', esc(fmtD(x.date)))}${f(K.party, esc(x.party))}${f('GSTIN', esc(x.gstin || ''))}${f('Address', esc([x.addr1, x.addr2, x.addr3].filter(Boolean).join(', ')))}${f(K.ref, esc(x.ref || ''))}${f('ENQ', esc(x.enq || ''))}${f('Remarks', esc(x.remarks || ''))}</div></div>
+  <div class="card"><div class="igrid">${f('Voucher no', esc(x.no))}${f('Date', esc(fmtD(x.date)))}${f(K.party, esc(x.party))}${f('GSTIN', esc(x.gstin || ''))}${f('Address', esc([x.addr1, x.addr2, x.addr3].filter(Boolean).join(', ')))}${f(K.ref, esc(x.ref || ''))}${f('ENQ', esc(x.enq || ''))}${f('Remarks', esc(x.narration || !tallyDoc(x) ? x.remarks || '' : ''))}${narrOf(x) ? f('Narration (Tally)', esc(narrOf(x))) : ''}</div></div>
   <div class="tw" style="margin-top:12px"><table><thead><tr><th>Sl</th><th>Product</th><th>HSN</th><th class="r">GST</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>${rows}</tbody>
   <tfoot><tr><td colspan="6" class="r">Taxable value</td><td class="r num">${inr(T.tx)}</td></tr><tr><td colspan="6" class="r">GST</td><td class="r num">${inr(T.tax)}</td></tr>${T.oth ? `<tr><td colspan="6" class="r">${esc(x.otherLabel || 'Other amount')}</td><td class="r num">${inr(T.oth)}</td></tr>` : ''}<tr><td colspan="6" class="r"><b>Total</b></td><td class="r num"><b>${inr(T.total)}</b></td></tr></tfoot></table></div>`;
 }
@@ -3623,7 +3628,9 @@ async function avXmlFile(t){
     // already in the register: Tally's print details (xi) and bill-wise details (bills: New Ref / Agst Ref, e.g. a purchase invoice
     // adjusted against the advance PO/860/26-27) are brought up to date; vouchers imported before 04-12-2026 had no bills (Santhosh 09-12-2026)
     if (old){ const nb = (x.bills || []).length ? x.bills : null, chXi = x.xi && Object.keys(x.xi).length && JSON.stringify(old.xi || {}) !== JSON.stringify(x.xi), chB = nb && JSON.stringify(old.bills || []) !== JSON.stringify(nb);
-      if (chXi || chB){ try { await Store.set(AVK[m].col, old.id, {...old, ...(chXi ? {xi:x.xi} : {}), ...(chB ? {bills:nb} : {})}); nXi++; if (chB) nBl++; } catch(e){} } else skip++; continue; }
+      // the narration as it is in Tally now (older imports kept a cut copy in remarks: that copy goes)
+      const nn = String(x.notes || '').trim(), chN = nn !== String(old.narration || ''), nr = chN && !old.narration && old.remarks && nn.startsWith(String(old.remarks).trim()) ? {remarks:''} : {};
+      if (chXi || chB || chN){ try { await Store.set(AVK[m].col, old.id, {...old, ...(chXi ? {xi:x.xi} : {}), ...(chB ? {bills:nb} : {}), ...(chN ? {narration:nn, ...nr} : {})}); nXi++; if (chB) nBl++; } catch(e){} } else skip++; continue; }
     if (m === 'pi'){
       let g = String(x.supplier_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); if (OUR_GSTS.includes(g) || !/^\d{2}[A-Z0-9]{13}$/.test(g)) g = '';
       const sd = {supName:String(x.supplier_name || '').replace(/\s+/g, ' ').trim(), supGst:g, supAddr:{addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || ''}};
@@ -3631,7 +3638,7 @@ async function avXmlFile(t){
       if (sm) x.supplier_name = sm.name;
       else if (sd.supName && Array.isArray(SUPL)){ try { await poSupplier(sd, 'Purchase Invoice'); x.supplier_name = sd.supName; nSup++; } catch(e){ if (!/already in the (supplier )?list/i.test(e.message || '')) bad.push(x.po_no + ': supplier ' + sd.supName + ' not created (' + (e.message || e) + ')'); } }
     }
-    const doc = avClean(m, {co:curCo(), no:x.po_no, date:x.po_date || TODAY, party:x.supplier_name, gstin:x.supplier_gstin || '', addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || '', ref:(m === 'cn' || m === 'dn') ? ((x.bills || []).find(b => b.type === 'agst') || {}).ref || x.ref_no || '' : '', bills:x.bills || [], enq:x.enq || '', remarks:String(x.notes || '').trim().slice(0, 300), total:x.total || 0, ...xmlOther(x), ...(x.xi && Object.keys(x.xi).length ? {xi:x.xi} : {}),
+    const doc = avClean(m, {co:curCo(), no:x.po_no, date:x.po_date || TODAY, party:x.supplier_name, gstin:x.supplier_gstin || '', addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || '', ref:(m === 'cn' || m === 'dn') ? ((x.bills || []).find(b => b.type === 'agst') || {}).ref || x.ref_no || '' : '', bills:x.bills || [], enq:x.enq || '', remarks:'', narration:String(x.notes || '').trim(), total:x.total || 0, ...xmlOther(x), ...(x.xi && Object.keys(x.xi).length ? {xi:x.xi} : {}),
       lines:x.lines.map(l => ({name:l.name, item:l.item || undefined, hsn:l.hsn, qty:l.qty, unit:l.unit, rate:l.rate, value:l.amount, gst:l.gst})), src:'tally_xml'});
     try { await avStore(m, doc); n++; } catch(e){ bad.push(x.po_no + ': ' + (e.message || e)); }
   }
@@ -3967,7 +3974,7 @@ function acPrintHTML(t, x){
   <div class="ttl">${K.one.toUpperCase()} VOUCHER</div><div class="meta"><span>No. : <b>${esc(x.no)}</b></span><span>Dated : <b>${fmtD(x.date)}</b></span></div>
   <table><thead><tr><th>Particulars</th><th class="r" style="width:22%">Debit</th><th class="r" style="width:22%">Credit</th></tr></thead><tbody>${rows}</tbody>
   <tfoot><tr><td class="r"><b>Total</b></td><td class="r"><b>${pn(T.dr)}</b></td><td class="r"><b>${pn(T.cr)}</b></td></tr></tfoot></table>
-  <div class="nar"><b>Amount (in words):</b> ${inWords(x.total)}</div>${x.narration ? `<div class="nar"><b>Narration:</b> ${esc(x.narration)}</div>` : ''}
+  <div class="nar"><b>Amount (in words):</b> ${inWords(x.total)}</div>
   <div class="sig"><span>Receiver's Signature</span><span>Authorised Signatory</span></div></body></html>`;
 }
 // Tally XML: Payment / Receipt / Journal vouchers with their ledger entries and bill-wise details
@@ -4636,7 +4643,7 @@ async function matXmlFile(t){
         const sm = supFind({supGst:g, supName:party}), invNo = String(x.ref_no || vn).trim(), supName = sm ? sm.name : party;
         if ([...D.mat_in.values()].some(y => normName(y.invNo) === normName(invNo) && normName(y.supName) === normName(supName))){ R.skip++; continue; }
         const team = sm && TEAMS.includes(sm.team) ? sm.team : '';
-        d = {bulk:true, invNo, invDate:x.ref_date || x.po_date || TODAY, supName, supGst:sm && sm.gstin ? sm.gstin : g, comp:team, exec:'', execName:'',
+        d = {bulk:true, narration:String(x.notes || '').trim(), invNo, invDate:x.ref_date || x.po_date || TODAY, supName, supGst:sm && sm.gstin ? sm.gstin : g, comp:team, exec:'', execName:'',
           ns:{on:!sm && /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(g), addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || ''},
           lines:(x.lines || []).filter(l => +l.qty > 0).map(l => { const it = mxItem(l), gst = GSTR.includes(Math.round(+l.gst)) ? Math.round(+l.gst) : (it && itemGst(it)) || 18, tx = r2(+l.amount || (+l.qty || 0) * (+l.rate || 0));
             return {name:String(l.name || '').trim(), item:it || '', hsn:l.hsn || '', qty:+l.qty, unit:l.unit || '', rate:r2(+l.rate || (l.qty ? tx / l.qty : 0)), taxable:tx, gst, rateTyped:1, enq:enqOf(l.name) || ''}; })};
@@ -4646,7 +4653,7 @@ async function matXmlFile(t){
         if (m === 'dc'){
           const k = /returnable|rdc|sample/i.test(x.vtype || '') ? 'rdc' : 'dc';
           if (vn && [...D.mat_dc.values()].some(y => normName(y.no) === normName(vn))){ R.skip++; continue; }
-          d = {bulk:true, kind:k, no:vn || vno('mat_dc', k === 'dc' ? 'DC' : 'RDC', 'no', x.po_date), date:x.po_date || TODAY, comp:'Expert', party, exec:'', mgr:'', remarks:String(x.notes || '').trim(),
+          d = {bulk:true, kind:k, no:vn || vno('mat_dc', k === 'dc' ? 'DC' : 'RDC', 'no', x.po_date), date:x.po_date || TODAY, comp:'Expert', party, exec:'', mgr:'', remarks:'', narration:String(x.notes || '').trim(),
             addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || '', gstin:String(x.supplier_gstin || '').toUpperCase(),
             lines:lines.map(({l, it}) => ({item:it, qty:+l.qty, rate:r2(+l.rate || 0), value:r2(+l.amount || (+l.qty || 0) * (+l.rate || 0))}))};
         } else {
@@ -4656,7 +4663,7 @@ async function matXmlFile(t){
           const fits = y => { const p = dcPending(y); return lines.every(({l, it}) => ((p.find(z => z.item === it) || {}).left || 0) + 1e-9 >= +l.qty); };
           const dc = open.find(y => x.ref_no && normName(y.no) === normName(x.ref_no)) || open.find(fits);
           if (!dc){ say(`no open returnable DC of ${party || 'this customer'} with these items`); continue; }
-          d = {bulk:true, co:xco, no:vn || vno('mat_rn', 'RN', 'no', x.po_date, xco), date:x.po_date || TODAY, party:dc.party, dc:dc.id, remarks:String(x.notes || '').trim(), lines:lines.map(({l, it}) => ({item:it, qty:+l.qty, rate:r2(+l.rate || 0), value:r2(+l.amount || 0)}))};
+          d = {bulk:true, co:xco, no:vn || vno('mat_rn', 'RN', 'no', x.po_date, xco), date:x.po_date || TODAY, party:dc.party, dc:dc.id, remarks:'', narration:String(x.notes || '').trim(), lines:lines.map(({l, it}) => ({item:it, qty:+l.qty, rate:r2(+l.rate || 0), value:r2(+l.amount || 0)}))};
         }
       }
       d.tally = 1; F[m] = d; const ok = await MATACT.matSave2({dataset:{m}, disabled:false});
@@ -4678,7 +4685,7 @@ async function poFill(x, say, quiet, reviseId){
       const sm = supFind({supGst:g, supName:String(x.supplier_name || '').trim()});
       const lines = (x.lines || []).filter(l => l && String(l.name || '').trim() && (+l.qty > 0 || +l.amount > 0)).map(l => { const nm = String(l.name || '').replace(/\s+/g, ' ').trim(), it = guessItem(nm, l.hsn) || guessItem(enqStrip(nm), l.hsn); return {name:nm, enq:enqOf(nm) || String(x.enq || '').replace(/[^\dA-Za-z\-]/g, '').toUpperCase(), item:it || '', brand:l.brand, category:l.category, sub_category:l.sub_category, hsn:String(l.hsn || '').replace(/\D/g, ''), qty:r2(l.qty) || '', unit:String(l.unit || '').toUpperCase(), rate:r2(l.rate) || (+l.qty ? r2(l.amount / l.qty) : ''), value:r2(l.amount) || r2((+l.qty || 0) * (+l.rate || 0)), gst:+l.gst || 18}; });
       const no = String(x.po_no || '').trim(), dup = [...D.mat_po.values()].find(d => normName(d.no) === normName(no));
-      F.po = {...(x.fromXml ? xmlOther(x) : {}), no, date:ymdOk(x.po_date) || TODAY, supName:sm ? sm.name : String(x.supplier_name || '').replace(/\s+/g, ' ').trim(), supGst:sm && sm.gstin ? sm.gstin : g, supAddr:{addr1:String(x.supplier_addr1 || '').trim(), addr2:String(x.supplier_addr2 || '').trim(), addr3:String(x.supplier_addr3 || '').trim()}, comp:(sm && TEAMS.includes(sm.team) ? sm.team : '') || myTeam(), remarks:String(x.notes || '').trim().slice(0, 300), aiTotal:r2(x.total) || 0, lines:lines.length ? lines : [blankPOL()]};
+      F.po = {...(x.fromXml ? xmlOther(x) : {}), no, date:ymdOk(x.po_date) || TODAY, supName:sm ? sm.name : String(x.supplier_name || '').replace(/\s+/g, ' ').trim(), supGst:sm && sm.gstin ? sm.gstin : g, supAddr:{addr1:String(x.supplier_addr1 || '').trim(), addr2:String(x.supplier_addr2 || '').trim(), addr3:String(x.supplier_addr3 || '').trim()}, comp:(sm && TEAMS.includes(sm.team) ? sm.team : '') || myTeam(), ...(x.fromXml ? {remarks:'', narration:String(x.notes || '').trim()} : {remarks:String(x.notes || '').trim().slice(0, 300)}), aiTotal:r2(x.total) || 0, lines:lines.length ? lines : [blankPOL()]};
       if (dup && dup.id !== reviseId){ F.po = {no:'', date:TODAY, supName:'', supGst:'', comp:myTeam(), remarks:'', lines:[blankPOL()]}; forceRender = true; render(); say(`${no} is already in the Purchase Order List, so it was not taken again.`, true); return false; }
       // already in the PO Master (entered by the executive): the register still gets it; the PO Master row stays as it is
       const pm = await poMasterInfo(no); F.po.inMaster = !!pm;
