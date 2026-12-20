@@ -3004,7 +3004,7 @@ function viewBackup(){
     <p id="bkst" role="status" aria-live="polite" class="mut" style="margin:12px 0 0">${F.bkMsg ? esc(F.bkMsg) + (L ? ` · Last backup: ${esc(new Date(L.at).toLocaleString('en-IN'))}` : '') : L ? `Last backup: ${esc(new Date(L.at).toLocaleString('en-IN'))} by ${esc(L.by || '')}` : 'No backup taken yet.'}</p>
     <p class="mut" style="margin:10px 0 0;font-size:12px">Excel: one sheet per register, easy to read. JSON: the complete copy, kept for restoring if ever needed.</p>
   </div>
-  ${isAdm() ? allXmlCard() : ''}`;
+  ${isAdm() ? allXmlCard() + tsCard() : ''}`;
 }
 /* ---------- Import all vouchers from one Tally XML (Day Book of a few months) – Admin (Santhosh, 02-12-2026) ----------
    Every voucher goes to its own register: Sales → Sales Invoice, Credit Note, Debit Note, Purchase → Purchase Invoice,
@@ -3095,6 +3095,7 @@ async function allXmlPrep(file, coName){
 }
 async function allXmlRead(inp){
   const file = inp.files[0]; if (!file) return; inp.value = ''; if (!isAdm()) return;
+  if (TS.busy){ toast('Tally import is running now. Try again in a minute.'); return; }
   F.allX = {busy:true, msg:`Reading ${file.name}…`, steps:[]}; forceRender = true; render(); await yieldUI();
   const P = await allXmlPrep(file);
   if (!P.steps){ F.allX = {msg:P.msg, steps:[]}; forceRender = true; render(); return; }
@@ -3123,6 +3124,76 @@ async function allXmlGo(){
   forceRender = true; render();
 }
 document.addEventListener('change', ev => { if (ev.target.id === 'allxml') allXmlRead(ev.target); });
+/* ---------- Tally → ExpertOne (Santhosh 20-12-2026): in TallyPrime, Ctrl+K on the Day Book or any voucher register
+   (ExpertOne_TallySend.tdl) sends the Day Book of the period on screen (tally-drop edge function → tally_inbox + "tally-inbox" bucket).
+   On the computer where an Admin turns "Auto import" on, this tab takes each waiting file and imports it with the same code as the
+   "Import Tally XML (all vouchers)" and "Import Tally ledgers (XML)" buttons. Keep that tab open (e.g. on the Tally PC). */
+const TS = {busy:false, rows:null, st:null, msg:'', loading:false, at:0};
+const tsOn = () => { try { return localStorage.getItem('eo_tally_auto') === '1'; } catch(e){ return false; } };
+async function tsLoad(){
+  const sb = Store.sb; if (!sb || !isAdm()) return;
+  const [a, b] = await Promise.all([
+    sb.from('tally_inbox').select('id,company,kind,bytes,from_date,to_date,received_at,status,result,done_at').order('id', {ascending:false}).limit(15),
+    sb.from('tally_sync_state').select('company,last_seen,note').order('company')]);
+  if (!a.error) TS.rows = a.data || []; if (!b.error) TS.st = b.data || []; TS.at = Date.now();
+}
+const tsCo = name => /branditude|excoso/i.test(name) ? 'B' : /expert/i.test(name) ? 'E' : curCo();
+// one waiting file → imported; false when nothing is waiting
+async function tsOne(){
+  const sb = Store.sb, c = await sb.rpc('tally_inbox_claim'); if (c.error) throw new Error(c.error.message);
+  const row = (c.data || [])[0]; if (!row) return false;
+  let ok = false, res = ''; const co0 = F.co;
+  try {
+    const dl = await sb.storage.from('tally-inbox').download(row.path); if (dl.error) throw new Error(dl.error.message);
+    const per = row.from_date ? ' ' + row.from_date + (row.to_date && row.to_date !== row.from_date ? ' to ' + row.to_date : '') : '';
+    const file = new File([dl.data], `Tally ${row.kind === 'masters' ? 'ledgers' : 'Day Book'} ${row.company}${per}.xml`, {type:'text/xml'});
+    if (row.kind === 'vouchers'){
+      const P = await allXmlPrep(file, row.company);
+      if (!P.steps){ ok = true; res = P.msg; }   // nothing to import here (e.g. only Contra) is not a failure
+      else { ALLXF = P; await allXmlGo(); const R = F.allX || {}; ok = !(R.steps || []).some(x => x.st === 'bad'); res = (R.steps || []).map(x => `${x.lab} ${x.n}: ${x.msg || ''}`).join(' · '); }
+    } else {
+      F.co = tsCo(row.company); F.ledRes = null; await ledXmlFile({files:[file], value:''});
+      const R = F.ledRes || {}; ok = !R.bad && !!R.msg; res = R.msg || 'Ledgers: nothing imported (is this Admin allowed to import ledgers?)';
+    }
+  } catch(e){ res = 'Stopped: ' + (e.message || e); }
+  finally { F.co = co0; try { localStorage.setItem('eo_co', co0); } catch(e){} }
+  const f = await sb.rpc('tally_inbox_finish', {p_id:row.id, p_ok:ok, p_result:res}); if (f.error) throw new Error(f.error.message);
+  if (ok) logAct('Backup', `Tally Ctrl+K: ${row.kind === 'masters' ? 'ledgers' : 'Day Book'} of ${row.company} imported`).catch(() => {});
+  return true;
+}
+async function tsTick(){
+  if (!tsOn() || TS.busy || !Store.sb || !S.me || !isAdm()) return;
+  if ((F.allX && F.allX.busy) || (F.ledRes && F.ledRes.busy) || ALLXF) return;   // a manual import is running or waiting
+  TS.busy = true; if (S.view === 'backup'){ forceRender = true; render(); }
+  try { for (let i = 0; i < 20 && await tsOne(); i++){} TS.msg = ''; }
+  catch(e){ TS.msg = 'Auto import stopped: ' + (e.message || e) + '. It tries again in 2 minutes.'; }
+  finally { TS.busy = false; }
+  try { await tsLoad(); } catch(e){}
+  if (S.view === 'backup'){ forceRender = true; render(); }
+}
+setInterval(tsTick, 120000); setTimeout(tsTick, 20000);
+const tsAgo = t => { const m = Math.round((Date.now() - Date.parse(t)) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
+const tsWhen = t => t ? new Date(t).toLocaleString('en-IN', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'}) : '';
+function tsCard(){
+  if (!TS.rows && !TS.loading && Store.sb){ TS.loading = true; tsLoad().catch(() => {}).finally(() => { TS.loading = false; TS.rows = TS.rows || []; forceRender = true; render(); }); }
+  const on = tsOn(), st = TS.st || [], rows = TS.rows || [];
+  const stRows = st.map(x => `<tr><td>${esc(x.company)}</td><td>${esc(tsAgo(x.last_seen))}</td><td class="wrap">${esc(x.note || '')}</td></tr>`).join('');
+  const kb = n => n == null ? '' : n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+  const stIcon = {pending:'⏳ Waiting', running:'🔄 Importing', done:'✅ Imported', failed:'⚠️ Failed'};
+  const fRows = rows.map(x => `<tr><td>${esc(tsWhen(x.received_at))}</td><td>${esc(x.company)}</td><td>${x.kind === 'masters' ? 'Ledgers' : 'Day Book' + (x.from_date ? ' ' + esc(fmtD(x.from_date)) + (x.to_date && x.to_date !== x.from_date ? ' – ' + esc(fmtD(x.to_date)) : '') : '')}</td><td class="r">${kb(x.bytes)}</td><td>${stIcon[x.status] || esc(x.status)}${x.status === 'failed' ? ` <button class="btn sm" data-act="tsRetry" data-id="${x.id}">Try again</button>` : ''}</td><td class="wrap mut" style="font-size:12px">${esc(String(x.result || '').slice(0, 400))}</td></tr>`).join('');
+  return `<div class="card" style="max-width:960px;margin-top:14px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Tally → ExpertOne (Ctrl+K in Tally)</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="tsRefresh">Refresh</button><button class="btn ${on ? '' : 'pri'}" data-act="tsToggle">${on ? 'Turn auto import off on this computer' : 'Turn auto import on on this computer'}</button></div></div>
+    <p class="mut" style="margin:6px 0 10px">In TallyPrime (ExpertOne_TallySend.tdl loaded), open the Day Book or any voucher register, choose the period (F2) and press Ctrl+K: the vouchers of that period come here and are imported into their registers. ${on ? `<b style="color:#067647">Auto import is ON on this computer${TS.busy ? ' · importing now…' : ''}.</b> Keep this tab open (signed in as Admin); waiting files are imported every 2 minutes.` : '<b>Auto import is OFF on this computer.</b> Turn it on on one computer that stays on (e.g. the Tally cloud server) and keep ExpertOne open there, or open this page after sending and turn it on.'}</p>
+    ${TS.msg ? `<div class="note" style="margin-bottom:10px">${esc(TS.msg)}</div>` : ''}
+    ${st.length ? `<div class="tw"><table><thead><tr><th>Tally company</th><th>Last sent</th><th>Note</th></tr></thead><tbody>${stRows}</tbody></table></div>` : `<p class="mut">${TS.loading ? 'Loading…' : 'Nothing received from Tally yet. Load ExpertOne_TallySend.tdl in TallyPrime, open the Day Book and press Ctrl+K.'}</p>`}
+    ${rows.length ? `<div class="tw" style="margin-top:10px;max-height:360px;overflow:auto"><table><thead><tr><th>Received</th><th>Company</th><th>File</th><th class="r">Size</th><th>Status</th><th>Result</th></tr></thead><tbody>${fRows}</tbody></table></div>` : ''}
+  </div>`;
+}
+const TSYNCACT = {
+  tsToggle:() => { const v = !tsOn(); try { localStorage.setItem('eo_tally_auto', v ? '1' : '0'); } catch(e){ toast('This browser does not allow saving the setting.'); return; } toastOk(v ? 'Auto import is on for this computer. Keep this tab open.' : 'Auto import is off for this computer.'); forceRender = true; render(); if (v) tsTick(); },
+  tsRefresh:async () => { try { await tsLoad(); } catch(e){} forceRender = true; render(); },
+  tsRetry:async t => { const r = await Store.sb.rpc('tally_inbox_retry', {p_id:+t.dataset.id}); if (r.error){ toast(r.error.message); return; } await tsLoad(); forceRender = true; render(); tsTick(); }
+};
 /* ---------- QR labels for GRN and Physical Stock (3 labels across, thermal label printer) ---------- */
 const QRDEF = {w:32, h:25, gap:3, cols:3, side:1};   // mm — TVS LP 46 Neo (203 DPI, 108 mm head), 32×25 mm 3-up roll (104 mm). Change in the label window, kept on this computer
 const qrSet = () => { try { return {...QRDEF, ...JSON.parse(localStorage.getItem('qr_label') || '{}')}; } catch(e){ return {...QRDEF}; } };
@@ -8204,7 +8275,7 @@ const INWACT = {
     if (!await dlvAsk('Cancel this inward request?', `${r.no}: its quantity goes back to pending on ${r.poNo}. The request stays in the records as Cancelled.`, 'Cancel request', 'Keep it', true)) return;
     try { await Store.set('inw', r.id, {...r, status:'Cancelled', log:[...(r.log || []), {at:nowISO(), by:S.me, what:'Cancelled'}]}); } catch(e){ toast('Could not cancel: ' + (e.message || e)); return; } forceRender = true; render(); }
 };
-Object.assign(ACT, MATACT, ENQXACT, EGMACT); Object.assign(ACT, TXACT); Object.assign(ACT, SMACT); Object.assign(ACT, INWACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, PDACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
+Object.assign(ACT, MATACT, ENQXACT, EGMACT); Object.assign(ACT, TSYNCACT); Object.assign(ACT, TXACT); Object.assign(ACT, SMACT); Object.assign(ACT, INWACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, PDACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
 let armed = null;
 function confirmDel(t, text){ if (armed === t.dataset.id){ armed = null; return true; } armed = t.dataset.id; t.textContent = 'Click again to confirm'; setTimeout(() => { if (armed === t.dataset.id){ armed = null; if (t.isConnected) t.textContent = 'Delete'; } }, 4000); return false; }
 document.addEventListener('click', ev => {
