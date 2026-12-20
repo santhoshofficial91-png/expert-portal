@@ -1174,11 +1174,12 @@ const COS = {B:{key:'Excoso', name:'Branditude'}, E:{key:'Expert', name:'Expert'
 const CO_DEF = {mat_sj:'E', mat_in:'B', mat_po:'B', mat_pi:'B', mat_dc:'E', mat_rn:'E', mat_ps:'E', mat_so:'E', mat_si:'E'};   // vouchers saved before this change: the company they printed in
 // stock vouchers always belong to one company: GRN in Branditude; DC, Returnable DC, Receipt Note and Physical Stock in Expert. Stock itself is one, for both.
 // Stock Journal: both companies, like Receipt / Payment / Journal (Santhosh 20-12-2026); old ones count as Expert (CO_DEF)
-const FIXED_CO = {mat_in:'B', mat_dc:'E', mat_rn:'E', mat_ps:'E'};
+// Receipt Note: Branditude + Expert tabs (Santhosh 20-12-2026); old ones count as Expert (CO_DEF)
+const FIXED_CO = {mat_in:'B', mat_dc:'E', mat_ps:'E'};
 const coOf = (d, col) => FIXED_CO[col] || (d && (d.co === 'B' || d.co === 'E') ? d.co : (CO_DEF[col] || 'E'));
 const curCo = () => { if (F.co !== 'B' && F.co !== 'E'){ try { F.co = localStorage.getItem('eo_co') === 'E' ? 'E' : 'B'; } catch(e){ F.co = 'B'; } } return F.co; };
 const inCo = (col, co) => d => coOf(d, col) === (co || curCo());
-const CO_VIEWS = {enq_gm:1, po_new:'po', pi_new:'pi', so_new:'so', si_new:'si', mat_po:1, mat_pi:1, mat_so:1, mat_si:1, po_rep:1, gm:1, ledgers:1, cn_new:'cn', dn_new:'dn', mat_cn:1, mat_dn:1, pay_new:1, rcpt_new:1, jv_new:1, mat_pay:1, mat_rcpt:1, mat_jv:1, enq_exp:1, mat_sj:1, sj_new:'sj'};
+const CO_VIEWS = {enq_gm:1, po_new:'po', pi_new:'pi', so_new:'so', si_new:'si', mat_po:1, mat_pi:1, mat_so:1, mat_si:1, po_rep:1, gm:1, ledgers:1, cn_new:'cn', dn_new:'dn', mat_cn:1, mat_dn:1, pay_new:1, rcpt_new:1, jv_new:1, mat_pay:1, mat_rcpt:1, mat_jv:1, enq_exp:1, mat_sj:1, sj_new:'sj', mat_rn:1, rn_new:'rn'};
 function coBar(){ const c = curCo(), sam = S.view === 'gm' && F.gmSam, oth = S.view === 'gm' && (F.gmSam || F.gmOv); return `<div class="cobar" role="tablist" aria-label="Company">${['B', 'E'].map(k => `<button class="cotab${c === k && !oth ? ' on' : ''}" role="tab" aria-selected="${c === k && !oth}" data-act="coSet" data-co="${k}">${COS[k].name}</button>`).join('')}${S.view === 'gm' ? `<button class="cotab${sam ? ' on' : ''}" role="tab" aria-selected="${!!sam}" data-act="gmSamOn">Samraj Marketing</button><button class="cotab${F.gmOv ? ' on' : ''}" role="tab" aria-selected="${!!F.gmOv}" data-act="gmOvOn">Overall</button>` : ''}</div>`; }
 const coWrap = (v, html) => { const m = typeof CO_VIEWS[v] === 'string' ? CO_VIEWS[v] : ''; if (m && F[m] && !F[m].id && F[m].co !== curCo()) F[m].co = curCo(); return CO_VIEWS[v] ? coBar() + html : html; };
 const isInter = g => /^\d{2}[A-Z]/.test(String(g || '').toUpperCase()) && String(g).slice(0, 2) !== '33';
@@ -2452,7 +2453,7 @@ function viewMatOut(m, mode){
     return `<div class="head"><div><h1>${F.dc.id ? 'Edit ' : 'Create '}${k === 'dc' ? 'DC' : 'Returnable DC'}</h1><p class="sub">${k === 'dc' ? 'Stock going out (not samples)' : 'Samples an executive takes to a customer and brings back'}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${F.dc.id ? '' : matXmlBtn(k)}<button class="btn" data-act="go" data-k="${k === 'dc' ? 'mat_dc' : 'mat_rdc'}">${k === 'dc' ? 'Delivery Challan Register' : 'Returnable DC Register'}</button></div></div>${k === 'dc' ? saleBox(F.dc) : ''}${dcFormHTML()}`;
   }
   if (mode === 'new'){
-    if (!F.rn) F.rn = {no:vno('mat_rn', 'RN'), date:TODAY, party:'', dc:'', remarks:'', lines:[]};
+    if (!F.rn) F.rn = {co:curCo(), no:vno('mat_rn', 'RN', 'no', TODAY, curCo()), date:TODAY, party:'', dc:'', remarks:'', lines:[]};
     return `<div class="head"><div><h1>${F.rn.id ? 'Edit' : 'Create'} Receipt Note</h1><p class="sub">Samples coming back from a customer, against a returnable DC</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${F.rn.id ? '' : matXmlBtn('rn')}<button class="btn" data-act="go" data-k="mat_rn">Receipt Note Register</button></div></div>${rnFormHTML()}`;
   }
   // Coimbatore branch: Returnable DC only – no Delivery Challan tab, count or button (Santhosh 11-12-2026)
@@ -2462,7 +2463,8 @@ function viewMatOut(m, mode){
     const tabs = `<div class="mtabs" role="tablist">${[['all', 'All'], ['dc', 'Delivery DC'], ['rdc', 'Returnable DC']].map(([k, l]) => `<button role="tab" aria-selected="${ty === k}" class="${ty === k ? 'on' : ''}" data-act="dcTy" data-t="${k}">${l}</button>`).join('')}</div>`;
     return regHTML('dc', SV() === 'mat_rdc' ? 'Returnable DC Register' : 'Delivery Challan Register', `${nD} delivery · ${nR} returnable`, '<button class="btn pri" data-act="go" data-k="dc_new">+ Create Delivery Challan</button><button class="btn pri" data-act="go" data-k="rdc_new">+ Create Returnable DC</button>',
       {tabs, filter:d => ty === 'all' || dcKind(d) === ty, extra:[{h:'Type', v:d => dcKind(d) === 'dc' ? 'Delivery' : 'Returnable'}]}); }
-  return regHTML('rn', 'Receipt Note Register', `${D.mat_rn.size} receipt note${D.mat_rn.size === 1 ? '' : 's'}`, '<button class="btn pri" data-act="go" data-k="rn_new">+ Create Receipt Note</button>');
+  const rnN = [...D.mat_rn.values()].filter(inCo('mat_rn')).length;
+  return regHTML('rn', 'Receipt Note Register', `${COS[curCo()].name} · ${rnN} receipt note${rnN === 1 ? '' : 's'}`, '<button class="btn pri" data-act="go" data-k="rn_new">+ Create Receipt Note</button>', {filter:inCo('mat_rn')});
 }
 
 /* ---------- printed documents (black and white, A4) ---------- */
@@ -3018,7 +3020,7 @@ const ALLX = [
   {k:'pi', lab:'Purchase Invoice', run:f => avXmlFile({files:[f], dataset:{m:'pi'}, value:''}), res:() => F.avRes_pi},
   {k:'si', lab:'Sales Invoice', run:f => avXmlFile({files:[f], dataset:{m:'si'}, value:''}), res:() => F.avRes_si},
   {k:'dc', lab:'Delivery Note → DC / Returnable DC', co:'E', run:f => matXmlFile({files:[f], dataset:{pg:'dc'}, value:''}), res:() => mxRes()},
-  {k:'rn', lab:'Rejection In → Receipt Note', co:'E', run:f => matXmlFile({files:[f], dataset:{pg:'rn'}, value:''}), res:() => mxRes()},
+  {k:'rn', lab:'Rejection In → Receipt Note', run:f => matXmlFile({files:[f], dataset:{pg:'rn'}, value:''}), res:() => mxRes()},
   {k:'sj', lab:'Stock Journal', run:sjAllRun, res:() => F.sjAllRes},
   {k:'po', lab:'Purchase Order', cnt:t => tallyPOXml(t).length, run:f => { F.poXmlRes = null; return poXmlFile({files:[f], value:''}); }, res:() => F.poXmlRes || {msg:'All already in the Purchase Order List (skipped).'}},
   {k:'cn', lab:'Credit Note', cnt:t => tallyXml(t, 'cn').length, run:f => avXmlFile({files:[f], dataset:{m:'cn'}, value:''}), res:() => F.avRes_cn},
@@ -4616,7 +4618,7 @@ function mxItem(l){ const nm = String(l.name || '').replace(/\s+/g, ' ').trim();
 async function matXmlFile(t){
   const pg = t.dataset.pg, file = t.files[0]; if (!file) return; t.value = '';
   const kind = pg === 'mi' ? 'grn' : pg === 'rn' ? 'rnx' : 'dcx', NAME = {mi:'GRN (Tally Receipt Note)', dc:'Delivery Note', rdc:'Delivery Note', rn:'Rejection In / Receipt'}[pg];
-  let L; try { L = tallyXml(await xmlText(file), kind); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
+  let L, xco = curCo(); try { const txt = await xmlText(file), cur = (txt.match(/<SVCURRENTCOMPANY>([^<]*)</i) || [])[1] || ''; if (/branditude|excoso/i.test(cur)) xco = 'B'; else if (/expert/i.test(cur)) xco = 'E'; L = tallyXml(txt, kind); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
   if (!L.length){ toast(`No ${NAME} voucher found in this XML file. In Tally open the Day Book or the voucher register, press Alt+E, pick XML (Data Interchange) and export.`); return; }
   const m = pg === 'mi' ? 'mi' : pg === 'rn' ? 'rn' : 'dc', R = F.matXmlRes = {pg, busy:true, n:L.length, done:[], fail:[], skip:0};
   ACT.nav({dataset:{k:MX_REG[pg]}}); forceRender = true; render();
@@ -4644,13 +4646,13 @@ async function matXmlFile(t){
             addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || '', gstin:String(x.supplier_gstin || '').toUpperCase(),
             lines:lines.map(({l, it}) => ({item:it, qty:+l.qty, rate:r2(+l.rate || 0), value:r2(+l.amount || (+l.qty || 0) * (+l.rate || 0))}))};
         } else {
-          if (vn && [...D.mat_rn.values()].some(y => normName(y.no) === normName(vn))){ R.skip++; continue; }
+          if (vn && [...D.mat_rn.values()].some(y => coOf(y, 'mat_rn') === xco && normName(y.no) === normName(vn))){ R.skip++; continue; }
           // the returnable DC it came back against: the DC number in the reference, else the latest open one of this customer that still has these items out
           const open = [...D.mat_dc.values()].filter(y => dcKind(y) === 'rdc' && normName(y.party) === normName(party)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
           const fits = y => { const p = dcPending(y); return lines.every(({l, it}) => ((p.find(z => z.item === it) || {}).left || 0) + 1e-9 >= +l.qty); };
           const dc = open.find(y => x.ref_no && normName(y.no) === normName(x.ref_no)) || open.find(fits);
           if (!dc){ say(`no open returnable DC of ${party || 'this customer'} with these items`); continue; }
-          d = {bulk:true, no:vn || vno('mat_rn', 'RN', 'no', x.po_date), date:x.po_date || TODAY, party:dc.party, dc:dc.id, remarks:String(x.notes || '').trim(), lines:lines.map(({l, it}) => ({item:it, qty:+l.qty, rate:r2(+l.rate || 0), value:r2(+l.amount || 0)}))};
+          d = {bulk:true, co:xco, no:vn || vno('mat_rn', 'RN', 'no', x.po_date, xco), date:x.po_date || TODAY, party:dc.party, dc:dc.id, remarks:String(x.notes || '').trim(), lines:lines.map(({l, it}) => ({item:it, qty:+l.qty, rate:r2(+l.rate || 0), value:r2(+l.amount || 0)}))};
         }
       }
       d.tally = 1; F[m] = d; const ok = await MATACT.matSave2({dataset:{m}, disabled:false});
@@ -4813,7 +4815,7 @@ const MATACT = {
       if (!B && m === 'dc' && dcKind(d) === 'rdc' && !d.exec) return bad('Pick the executive who takes the samples.');
       if (BRM && (m === 'dc' || m === 'rn') && !custRowsBr().some(r => normName(r.party) === normName(d.party))) return bad(`${d.party} is not in the Coimbatore Customer List. Create the customer first (Coimbatore → Customer List → + Create Customer), then make the ${m === 'dc' ? 'Returnable DC' : 'Receipt Note'}.`);
       { const iv = d.invNo || (d.sale && d.refNo); if (m === 'dc' && iv && [...D.mat_dc.values()].some(x => x.id !== d.id && (normName(x.invNo) === normName(iv) || (x.sale && normName(x.refNo) === normName(iv))))) return bad('A DC for sales invoice ' + iv + ' is already saved.'); }
-      if ([...D[col].values()].some(x => x.id !== d.id && normName(x.no) === normName(d.no))) return bad('This number is already used.');
+      if ([...D[col].values()].some(x => x.id !== d.id && (m !== 'rn' || coOf(x, col) === coOf(d, col)) && normName(x.no) === normName(d.no))) return bad('This number is already used.');
       if (!lines.length) return bad('Add at least one item.');
       const w = lines.findIndex(l => !l.item || !(+l.qty > 0) || (m === 'ps' && !(+l.rate > 0))); if (w >= 0) return bad(m === 'ps' ? `Row ${w + 1}: pick the stock item and fill the quantity and taxable value per piece.` : `Row ${w + 1}: pick the stock item and fill the quantity.`);
       const st = stockMap(d.id), need = {}; lines.forEach(l => need[l.item] = (need[l.item] || 0) + (+l.qty));
