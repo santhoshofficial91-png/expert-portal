@@ -3493,7 +3493,7 @@ function tallyXml(text, kind){
       state:one(v, 'STATENAME', 'PLACEOFSUPPLY'), from:lst('DISPATCHFROMADDRESS'),
       ship:shipName ? {name:shipName, lines:shipLines, gstin:one(v, 'CONSIGNEEGSTIN'), state:one(v, 'CONSIGNEESTATENAME')} : null};
     Object.keys(xi).forEach(k => { if (xi[k] === '' || xi[k] == null || (Array.isArray(xi[k]) && !xi[k].length)) delete xi[k]; });
-    out.push({fromXml:true, xi, bills, xl, vtype:type, vno:one(v, 'VOUCHERNUMBER'), ref_no:one(v, 'REFERENCE'), ref_date:ymd(one(v, 'REFERENCEDATE')), po_no:one(v, 'VOUCHERNUMBER', 'REFERENCE'), po_date:ymd(one(v, 'DATE')), supplier_name:party, supplier_gstin:one(v, 'PARTYGSTIN', 'GSTREGISTRATIONNUMBER'),
+    out.push({fromXml:true, xi, bills, xl, mid:parseInt(one(v, 'MASTERID')) || 0, vtype:type, vno:one(v, 'VOUCHERNUMBER'), ref_no:one(v, 'REFERENCE'), ref_date:ymd(one(v, 'REFERENCEDATE')), po_no:one(v, 'VOUCHERNUMBER', 'REFERENCE'), po_date:ymd(one(v, 'DATE')), supplier_name:party, supplier_gstin:one(v, 'PARTYGSTIN', 'GSTREGISTRATIONNUMBER'),
       supplier_addr1:addr[0] || '', supplier_addr2:addr[1] || '', supplier_addr3:addr.slice(2).join(', ') + (one(v, 'PARTYPINCODE') && !addr.join(' ').includes(one(v, 'PARTYPINCODE')) ? ' ' + one(v, 'PARTYPINCODE') : ''),
       enq:(String(ref).match(/\d{3,6}(?:-[A-Za-z]{1,3})?/) || [''])[0], notes:one(v, 'NARRATION'), total:partyAmt || r2(taxable + tax), lines});
   });
@@ -3637,9 +3637,9 @@ async function avXmlFile(t){
     // adjusted against the advance PO/860/26-27) are brought up to date; vouchers imported before 04-12-2026 had no bills (Santhosh 09-12-2026)
     if (old){ const nb = (x.bills || []).length ? x.bills : null, chXi = x.xi && Object.keys(x.xi).length && JSON.stringify(old.xi || {}) !== JSON.stringify(x.xi), chB = nb && JSON.stringify(old.bills || []) !== JSON.stringify(nb);
       // the narration as it is in Tally now (older imports kept a cut copy in remarks: that copy goes)
-      const xo = xmlOther(x), chL = Array.isArray(x.xl) && JSON.stringify(old.xl || null) !== JSON.stringify(x.xl);
+      const xo = xmlOther(x), chL = Array.isArray(x.xl) && JSON.stringify(old.xl || null) !== JSON.stringify(x.xl), chM = !!x.mid && old.mid !== x.mid;
       const nn = String(x.notes || '').trim(), chN = nn !== String(old.narration || ''), nr = chN && !old.narration && old.remarks && nn.startsWith(String(old.remarks).trim()) ? {remarks:''} : {};
-      if (chXi || chB || chN || chL){ try { await Store.set(AVK[m].col, old.id, chL ? avClean(m, {...old, ...xo, total:x.total || old.total, ...(chXi ? {xi:x.xi} : {}), ...(chB ? {bills:nb} : {}), ...(chN ? {narration:nn, ...nr} : {})}) : {...old, ...(chXi ? {xi:x.xi} : {}), ...(chB ? {bills:nb} : {}), ...(chN ? {narration:nn, ...nr} : {})}); nXi++; if (chB) nBl++; } catch(e){} } else skip++; continue; }
+      if (chXi || chB || chN || chL || chM){ const up = {...(chXi ? {xi:x.xi} : {}), ...(chB ? {bills:nb} : {}), ...(chN ? {narration:nn, ...nr} : {}), ...(chM ? {mid:x.mid} : {})}; try { await Store.set(AVK[m].col, old.id, chL ? avClean(m, {...old, ...xo, total:x.total || old.total, ...up}) : {...old, ...up}); nXi++; if (chB) nBl++; } catch(e){} } else skip++; continue; }
     if (m === 'pi'){
       let g = String(x.supplier_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); if (OUR_GSTS.includes(g) || !/^\d{2}[A-Z0-9]{13}$/.test(g)) g = '';
       const sd = {supName:String(x.supplier_name || '').replace(/\s+/g, ' ').trim(), supGst:g, supAddr:{addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || ''}};
@@ -3647,7 +3647,7 @@ async function avXmlFile(t){
       if (sm) x.supplier_name = sm.name;
       else if (sd.supName && Array.isArray(SUPL)){ try { await poSupplier(sd, 'Purchase Invoice'); x.supplier_name = sd.supName; nSup++; } catch(e){ if (!/already in the (supplier )?list/i.test(e.message || '')) bad.push(x.po_no + ': supplier ' + sd.supName + ' not created (' + (e.message || e) + ')'); } }
     }
-    const doc = avClean(m, {co:curCo(), no:x.po_no, date:x.po_date || TODAY, party:x.supplier_name, gstin:x.supplier_gstin || '', addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || '', ref:(m === 'cn' || m === 'dn') ? ((x.bills || []).find(b => b.type === 'agst') || {}).ref || x.ref_no || '' : '', bills:x.bills || [], enq:x.enq || '', remarks:'', narration:String(x.notes || '').trim(), total:x.total || 0, ...xmlOther(x), ...(x.xi && Object.keys(x.xi).length ? {xi:x.xi} : {}),
+    const doc = avClean(m, {co:curCo(), no:x.po_no, date:x.po_date || TODAY, party:x.supplier_name, gstin:x.supplier_gstin || '', addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || '', ref:(m === 'cn' || m === 'dn') ? ((x.bills || []).find(b => b.type === 'agst') || {}).ref || x.ref_no || '' : '', bills:x.bills || [], enq:x.enq || '', remarks:'', narration:String(x.notes || '').trim(), ...(x.mid ? {mid:x.mid} : {}), total:x.total || 0, ...xmlOther(x), ...(x.xi && Object.keys(x.xi).length ? {xi:x.xi} : {}),
       lines:x.lines.map(l => ({name:l.name, item:l.item || undefined, hsn:l.hsn, qty:l.qty, unit:l.unit, rate:l.rate, value:l.amount, gst:l.gst})), src:'tally_xml'});
     try { await avStore(m, doc); n++; } catch(e){ bad.push(x.po_no + ': ' + (e.message || e)); }
   }
@@ -3787,11 +3787,11 @@ function vchEntries(co){
   if (VE_MEMO[co] && VE_MEMO[co].sig === sig) return VE_MEMO[co].out;
   const out = [];
   const inv = (m, sign, type) => [...D[AVK[m].col].values()].filter(x => coOf(x, AVK[m].col) === co).forEach(x => { const t = avTot(x).total;
-    out.push({date:x.date, type, no:x.no, ref:x.ref || '', led:x.party, gst:String(x.gstin || '').toUpperCase(), dr:sign > 0 ? t : 0, cr:sign < 0 ? t : 0, m, id:x.id,
+    out.push({date:x.date, mid:+x.mid || 0, type, no:x.no, ref:x.ref || '', led:x.party, gst:String(x.gstin || '').toUpperCase(), dr:sign > 0 ? t : 0, cr:sign < 0 ? t : 0, m, id:x.id,
       bills:(x.bills && x.bills.length) ? sgBills(x.bills.map(b => ({...b, amt:b.amt || t})), t) : (m === 'cn' || m === 'dn') && x.ref ? [{type:'agst', ref:x.ref, amt:t}] : [{type:'new', ref:x.no, amt:t}]}); });
   inv('pi', -1, 'Purchase'); inv('dn', 1, 'Debit Note'); inv('si', 1, 'Sales'); inv('cn', -1, 'Credit Note');
   Object.entries(ACK).forEach(([t, K]) => [...D[K.col].values()].filter(x => x.co === co).forEach(x => accLines(x).forEach(l =>
-    out.push({date:x.date, type:K.one, no:x.no, ref:x.narration || '', led:l.ledger, gst:'', dr:l.side === 'dr' ? +l.amt : 0, cr:l.side === 'cr' ? +l.amt : 0, a:t, id:x.id, bills:sgBills(l.bills, l.amt)}))));
+    out.push({date:x.date, mid:+x.mid || 0, type:K.one, no:x.no, ref:x.narration || '', led:l.ledger, gst:'', dr:l.side === 'dr' ? +l.amt : 0, cr:l.side === 'cr' ? +l.amt : 0, a:t, id:x.id, bills:sgBills(l.bills, l.amt)}))));
   VE_MEMO[co] = {sig, out};
   return out;
 }
@@ -4009,7 +4009,7 @@ function tallyAccXml(text, t){
     if (/^yes$/i.test(one(v, 'ISCANCELLED')) || /^yes$/i.test(one(v, 'ISOPTIONAL'))) return;
     const lines = [...kids(v, 'ALLLEDGERENTRIES.LIST'), ...kids(v, 'LEDGERENTRIES.LIST')].map(e => { const a = sn(one(e, 'AMOUNT'));   // Tally: Dr is −
       return {ledger:one(e, 'LEDGERNAME'), side:a < 0 ? 'dr' : 'cr', amt:r2(Math.abs(a)), bills:kids(e, 'BILLALLOCATIONS.LIST').map(b => ({type:billType(one(b, 'BILLTYPE')), ref:one(b, 'NAME'), amt:r2(Math.abs(sn(one(b, 'AMOUNT')))), ...((sn(one(b, 'AMOUNT')) < 0) !== (a < 0) && sn(one(b, 'AMOUNT')) ? {neg:1} : {}), ...(parseInt(one(b, 'BILLCREDITPERIOD')) ? {days:parseInt(one(b, 'BILLCREDITPERIOD'))} : {})})).filter(b => b.amt), ...(enqOfLine(e).length ? {enq:enqOfLine(e)} : {})}; }).filter(l => l.ledger && l.amt);
-    if (lines.length) out.push({no:one(v, 'VOUCHERNUMBER'), date:ymd(one(v, 'DATE')), narration:one(v, 'NARRATION'), lines});
+    if (lines.length) out.push({no:one(v, 'VOUCHERNUMBER'), date:ymd(one(v, 'DATE')), narration:one(v, 'NARRATION'), mid:parseInt(one(v, 'MASTERID')) || 0, lines});
   });
   const cur = [...doc.getElementsByTagName('SVCURRENTCOMPANY')].map(x => x.textContent).join(' ');
   out.co = /branditude|excoso/i.test(cur) ? 'B' : /expert/i.test(cur) ? 'E' : ''; out.types = [...types];
@@ -4031,13 +4031,13 @@ async function acXmlFile(inp){
     if (x.no && seen.has(nk(x))) continue;
     const old = x.no ? have.get(nk(x)) : null;
     if (old){ seen.add(nk(x));
-      const dr0 = r2(x.lines.filter(l => l.side === 'dr').reduce((a, l) => a + l.amt, 0)), nx = {...old, date:x.date || old.date, narration:x.narration, lines:x.lines, total:dr0, pk:[...new Set(x.lines.map(l => pkc(l.ledger)))], src:'tally_xml', updAt:now, updBy:S.me};
-      if (sig(nx) === sig(old) && r2(+old.total || 0) === dr0){ skip++; continue; }
+      const dr0 = r2(x.lines.filter(l => l.side === 'dr').reduce((a, l) => a + l.amt, 0)), nx = {...old, date:x.date || old.date, narration:x.narration, ...(x.mid ? {mid:x.mid} : {}), lines:x.lines, total:dr0, pk:[...new Set(x.lines.map(l => pkc(l.ledger)))], src:'tally_xml', updAt:now, updBy:S.me};
+      if (sig(nx) === sig(old) && r2(+old.total || 0) === dr0 && (!x.mid || old.mid === x.mid)){ skip++; continue; }
       x.lines.forEach(l => { if (!ledOf(co, l.ledger)) unk.add(l.ledger); });
       docs.push(nx); upd++; continue; }
     x.lines.forEach(l => { if (!ledOf(co, l.ledger)) unk.add(l.ledger); });
     const dr = r2(x.lines.filter(l => l.side === 'dr').reduce((a, l) => a + l.amt, 0));
-    docs.push({id:uid(t), co, no:x.no || vno(K.col, K.pre, 'no', x.date, co), date:x.date || TODAY, narration:x.narration, lines:x.lines, total:dr, pk:[...new Set(x.lines.map(l => pkc(l.ledger)))], src:'tally_xml', by:S.me, at:now});
+    docs.push({id:uid(t), co, no:x.no || vno(K.col, K.pre, 'no', x.date, co), date:x.date || TODAY, narration:x.narration, ...(x.mid ? {mid:x.mid} : {}), lines:x.lines, total:dr, pk:[...new Set(x.lines.map(l => pkc(l.ledger)))], src:'tally_xml', by:S.me, at:now});
     seen.add(nk(x));
   }
   try { impProg(`Importing ${K.one}s`, 0, docs.length || 1); if (docs.length) await Store.setMany(K.col, docs, (d, n) => impProg(`Importing ${K.one}s`, d, n)); else impProg(`Importing ${K.one}s`, 1, 1); } catch(e){ F['acRes_' + t] = {bad:1, msg:'Could not save: ' + e.message}; forceRender = true; render(); return; }
@@ -4357,8 +4357,9 @@ const FY_START = (() => { const [y, m] = TODAY.split('-').map(Number); return (m
 // the vouchers of one ledger: Purchase Invoices (Cr, supplier) and Sales Invoices (Dr, customer) of the same company
 function ledMoves(L){
   // every voucher of the ledger's company: invoices, notes, payments, receipts, journals
-  return entOf(L, vchEntries(L.co)).map(e => ({date:e.date, type:e.type, no:e.no, ref:e.ref, dr:e.dr, cr:e.cr, m:e.m, a:e.a, id:e.id}))
-    .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.no).localeCompare(String(b.no), undefined, {numeric:true}));
+  // same line-up as Tally's Ledger Vouchers: by date, then in the order the vouchers were entered in Tally (MASTERID, saved on import)
+  return entOf(L, vchEntries(L.co)).map(e => ({date:e.date, mid:e.mid, type:e.type, no:e.no, ref:e.ref, dr:e.dr, cr:e.cr, m:e.m, a:e.a, id:e.id}))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)) || (a.mid && b.mid ? a.mid - b.mid : 0) || String(a.no).localeCompare(String(b.no), undefined, {numeric:true}));
 }
 function ledClosing(L){ return r2((+L.opening || 0) + ledMoves(L).reduce((a, r) => a + r.dr - r.cr, 0)); }
 function viewLedgers(){
@@ -8594,7 +8595,7 @@ render(); Store.init();
     rows.forEach(function(tr){ if (fixedRow(tr)){ (seen ? bot : top).push(tr); return; } if (mainRow(tr, w)){ cur = {m:tr, r:[tr]}; G.push(cur); seen = true; } else if (cur) cur.r.push(tr); else top.push(tr); });
     if (G.length < 2 && !s.pg){ tb.dataset.tsig = sig; return; }
     G.forEach(function(g, j){ g.k = key(txt(cellAt(g.m, s.i))); g.j = j; });
-    G.sort(function(a, b){ if (a.k[0] !== b.k[0]) return a.k[0] - b.k[0]; var x = a.k[1], y = b.k[1], c = typeof x === 'number' ? x - y : String(x).localeCompare(String(y), undefined, {numeric:true}); return c ? c * s.d : a.j - b.j; });
+    G.sort(function(a, b){ if (a.k[0] !== b.k[0]) return a.k[0] - b.k[0]; var x = a.k[1], y = b.k[1], c = typeof x === 'number' ? x - y : String(x).localeCompare(String(y), undefined, {numeric:true}); return (c || a.j - b.j) * s.d; });
     var f = document.createDocumentFragment(); top.forEach(function(r){ f.appendChild(r); });
     G.forEach(function(g, j){ var hide = s.pg && (j < (s.pg.c - 1) * s.pg.n || j >= s.pg.c * s.pg.n); g.r.forEach(function(r){ if (hide) r.style.display = 'none'; else if (r.dataset.tsh) r.style.display = ''; if (hide) r.dataset.tsh = '1'; f.appendChild(r); }); });
     bot.forEach(function(r){ f.appendChild(r); }); body.appendChild(f); tb.dataset.tsig = sig; }

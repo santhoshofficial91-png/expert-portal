@@ -1545,7 +1545,7 @@ window.TSORT_ROOT='#view';window.TSORT_SEL='.ftab';window.TSORT_VIEW=function(){
     rows.forEach(function(tr){ if (fixedRow(tr)){ (seen ? bot : top).push(tr); return; } if (mainRow(tr, w)){ cur = {m:tr, r:[tr]}; G.push(cur); seen = true; } else if (cur) cur.r.push(tr); else top.push(tr); });
     if (G.length < 2 && !s.pg){ tb.dataset.tsig = sig; return; }
     G.forEach(function(g, j){ g.k = key(txt(cellAt(g.m, s.i))); g.j = j; });
-    G.sort(function(a, b){ if (a.k[0] !== b.k[0]) return a.k[0] - b.k[0]; var x = a.k[1], y = b.k[1], c = typeof x === 'number' ? x - y : String(x).localeCompare(String(y), undefined, {numeric:true}); return c ? c * s.d : a.j - b.j; });
+    G.sort(function(a, b){ if (a.k[0] !== b.k[0]) return a.k[0] - b.k[0]; var x = a.k[1], y = b.k[1], c = typeof x === "number" ? x - y : String(x).localeCompare(String(y), undefined, {numeric:true}); return (c || a.j - b.j) * s.d; });
     var f = document.createDocumentFragment(); top.forEach(function(r){ f.appendChild(r); });
     G.forEach(function(g, j){ var hide = s.pg && (j < (s.pg.c - 1) * s.pg.n || j >= s.pg.c * s.pg.n); g.r.forEach(function(r){ if (hide) r.style.display = 'none'; else if (r.dataset.tsh) r.style.display = ''; if (hide) r.dataset.tsh = '1'; f.appendChild(r); }); });
     bot.forEach(function(r){ f.appendChild(r); }); body.appendChild(f); tb.dataset.tsig = sig; }
