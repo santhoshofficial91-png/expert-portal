@@ -64,6 +64,14 @@ function normalizeOneVoucher(text: string): string | null {
       if (isInv && !party && accNames.has(tag(b, "LEDGERNAME").toLowerCase())) { body = body.replace(b, ""); return; }
       body = body.replace(b, signAll(b, /^yes$/i.test(tag(b, "ISDEEMEDPOSITIVE"))));
     });
+    // Additional Details of a ledger line (our ECS TDL): <EOENQ.LIST><ORDERNO/><AMT/><RMK/></EOENQ.LIST> ->
+    // the UDF aggregate as Tally exports it (index 1894: Order/Enquiry No 1895, Amount 1896, Remarks 1897)
+    body = body.replace(/<EOENQ\.LIST>([\s\S]*?)<\/EOENQ\.LIST>/g, (_: string, b: string) => {
+      const no = tag(b, "ORDERNO"), am = num(tag(b, "AMT")), rm = tag(b, "RMK");
+      if (!no && !am) return "";
+      const u = (n: string, ix: number, v: string) => `<UDF:${n}.LIST INDEX="${ix}"><UDF:${n}>${v}</UDF:${n}></UDF:${n}.LIST>`;
+      return `<UDF:ECS_ADDSUBFORMAGG.LIST INDEX="1894">${u("ECS_ORDERNOUDF", 1895, no)}${u("ECS_AMTUDF", 1896, am)}${u("ECS_REMARKSUDF", 1897, rm)}</UDF:ECS_ADDSUBFORMAGG.LIST>`;
+    });
     const amt = tag(body, "AMOUNT");   // voucher total: plain number
     body = body.replace(/^(\s*[\s\S]*?)<AMOUNT>[^<]*<\/AMOUNT>/, (m0: string, pre: string) => pre.includes(".LIST>") ? m0 : `${pre}<AMOUNT>${num(amt)}</AMOUNT>`);
     const esc = (s: string) => s.replace(/"/g, "&quot;");
