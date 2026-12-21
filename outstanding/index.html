@@ -969,7 +969,7 @@ function askHTML(th){
     <div class="frow" style="margin:8px 0 0"><label class="f" style="max-width:420px">Send this reply from<select id="mansfrom"><option value="finance" ${(F.mansfrom || (thFrom(th) === MAILACC ? 'accounts' : 'finance')) === 'finance' ? 'selected' : ''}>${esc(MAILFROM)}</option><option value="accounts" ${(F.mansfrom || (thFrom(th) === MAILACC ? 'accounts' : 'finance')) === 'accounts' ? 'selected' : ''} ${MAILACCOK ? '' : 'disabled'}>${esc(MAILACC)}${MAILACCOK ? '' : ' – not set up'}</option></select></label></div>
     <p class="mut" style="margin:4px 0 0">Only this reply. The other ID is added to CC, so the customer's answer still reaches both. Automatic mails stay from ${esc(thFrom(th))}.</p>
     <label style="display:flex;gap:8px;align-items:center;margin:8px 0 0"><input type="checkbox" id="mansr" ${F.mansr === false ? '' : 'checked'} style="width:18px;height:18px"> Restart automatic mails after this reply</label>
-    <div style="margin:8px 0 0"><label class="btn" for="mansf" style="cursor:pointer">📎 Attach file</label><input id="mansf" type="file" multiple accept=".pdf,image/*,.xlsx,.xls,.doc,.docx" style="position:absolute;opacity:0;width:1px;height:1px"> <span class="mut">${(F.mansFiles || []).map(f => esc(f.name)).join(', ') || 'optional'}</span></div>
+    <div style="margin:8px 0 0"><button type="button" class="btn" data-act="filePick" data-k="mansf" data-acc=".pdf,image/*,.xlsx,.xls,.doc,.docx">📎 Attach file</button> <span class="mut">${(F.mansFiles || []).map(f => esc(f.name)).join(', ') || 'optional'}</span></div>
     <div class="err" id="manserr"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn pri" data-act="mailAnswer">Send reply</button>${th.askAt ? '<button class="btn" data-act="mailAskSkip">No reply needed – continue mails</button>' : ''}</div></div>`;
 }
 function replyNote(th){
@@ -1031,10 +1031,21 @@ function autoGlobalHTML(){
     <div class="frow" style="align-items:flex-end;flex-wrap:wrap"><label class="f" style="max-width:170px">Daily time<input type="time" id="agtime" value="${esc(time)}"></label><div style="display:flex;gap:8px;padding-bottom:2px"><button class="btn pri" data-act="autoGlobal" data-on="1">${on ? 'Save time' : 'Switch ON'}</button>${on ? '<button class="btn dng" data-act="autoGlobal" data-on="0">Switch OFF for all</button>' : ''}</div><span class="pill" style="margin-bottom:6px;${on ? 'background:#e7f6ec;color:#0b5d22' : 'background:#fde8e8;color:#b42318'}">${on ? 'ON · ' + tm12(time) + ' daily' : 'OFF'}</span></div>
     <div class="frow" style="align-items:flex-end;margin-top:10px"><label class="f">Default CC for every payment mail (separate with comma)<input id="defcc" value="${esc(defCc())}" placeholder="accounts@expertcorporatesolutions.com"></label><div style="padding-bottom:2px"><button class="btn pri" data-act="defCcSave">Save CC</button></div></div></div>`;
 }
+/* mail attachments (Santhosh 21-12-2026: "sometimes the invoice does not attach"): the file box used to sit inside the page, and when the
+   page was redrawn (data arriving from other users) while the Windows file window was open, the picked file went to a box that no longer
+   existed. Now one file box lives outside the page and is never redrawn. */
+const MAIL_FILE = (() => { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.style.cssText = 'position:fixed;left:-9999px;width:1px;height:1px;opacity:0';
+  i.addEventListener('change', () => { const k = i.dataset.k, files = [...i.files]; i.value = ''; if (!files.length) return;
+    if (k === 'matt'){ F.mattBusy = true; forceRender = true; render(); }
+    Promise.all(files.map(f => new Promise(res => { const r = new FileReader(); r.onload = () => res({name:f.name, size:f.size, type:f.type || 'application/pdf', b64:String(r.result).split(',')[1] || ''}); r.onerror = () => res(null); r.readAsDataURL(f); })))
+      .then(list => { const ok = list.filter(Boolean); if (ok.length < files.length) toast('Some files could not be read – pick them again.');
+        if (k === 'matt'){ F.matt = [...(F.matt || []), ...ok]; F.mattBusy = false; } else F.mansFiles = [...(F.mansFiles || []), ...ok].slice(0, 5);
+        forceRender = true; render(); }); });
+  (document.body || document.documentElement).appendChild(i); return i; })();
 const fsz = b => b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
 function attachHTML(){
   const fs = F.matt || [], tot = fs.reduce((a, f) => a + f.size, 0);
-  return `<div style="margin:12px 0 4px"><label class="btn" for="matt" style="cursor:pointer">📎 Attach invoice copy (from your PC)</label><input id="matt" type="file" multiple accept=".pdf,image/*" style="position:absolute;opacity:0;width:1px;height:1px"> <span class="mut">First mail only · not saved in the app · up to 15 MB in total</span>
+  return `<div style="margin:12px 0 4px"><button type="button" class="btn" data-act="filePick" data-k="matt" data-acc=".pdf,image/*">📎 Attach invoice copy (from your PC)</button>${F.mattBusy ? ' <span class="mut">Attaching…</span>' : ''} <span class="mut">First mail only · not saved in the app · up to 15 MB in total</span>
   ${fs.length ? `<ul style="margin:8px 0 0;padding-left:18px">${fs.map((f, i) => `<li>${esc(f.name)} <span class="mut">(${fsz(f.size)})</span> <button class="btn sm" data-act="attDel" data-k="${i}" aria-label="Remove ${esc(f.name)}">Remove</button></li>`).join('')}</ul><div class="${tot > 15 * 1048576 ? 'err' : 'mut'}" style="margin-top:4px">Total ${fsz(tot)}</div>` : ''}</div>`;
 }
 
@@ -6273,6 +6284,7 @@ function viewTxVch(){
     ${typeCard}${W.q.map(txCard).join('')}${foot}${histH}${others}`;
 }
 const TXACT = {
+  filePick:t => { MAIL_FILE.dataset.k = t.dataset.k; MAIL_FILE.accept = t.dataset.acc || ''; MAIL_FILE.click(); },
   txGrp:t => { const o = F.txOpen || (F.txOpen = {}), k = t.dataset.k; o[k] = !o[k]; forceRender = true; render(); },
   txDel:t => { const W = txW(); W.q.splice(+t.dataset.i, 1); forceRender = true; render(); },
   txRe:async t => { const c = txW().q[+t.dataset.i]; if (!c || c.busy || !c.file) return; c.busy = true; c.err = ''; forceRender = true; render(); try { txFromAI(c, await aiDoc(c.file, 'wages')); } catch(e){ c.err = e.message || String(e); } c.busy = false; forceRender = true; render(); txTick(); },
@@ -8551,9 +8563,6 @@ document.addEventListener('input', ev => { const t = ev.target; if (t.id === 'mt
 document.addEventListener('change', ev => { const t = ev.target;
   if (t.id === 'mparty'){ if (!t.isConnected) return;   // the box was redrawn while typing: not a real pick
     const v = t.value.trim(); const hit = [...custGroups().map(g => g.name), ...custParties()].find(x => x.toLowerCase() === v.toLowerCase()); F.matt = []; F.mperson = null; F.mparty = hit || ''; F.mpq = hit ? '' : v; F.msel = null; F.mthread = ''; F.mto = F.mcc = undefined; if (v && !hit) toast('Customer not found. Pick a name from the list.'); setTimeout(() => { forceRender = true; render(); }, 0); return; }
-  if (t.id === 'mansf'){ const files = [...t.files]; Promise.all(files.map(f => new Promise(res => { const r = new FileReader(); r.onload = () => res({name:f.name, size:f.size, type:f.type || 'application/pdf', b64:String(r.result).split(',')[1] || ''}); r.onerror = () => res(null); r.readAsDataURL(f); }))).then(x => { F.mansFiles = [...(F.mansFiles || []), ...x.filter(Boolean)].slice(0, 5); forceRender = true; render(); }); t.value = ''; return; }
-  if (t.id === 'matt'){ const files = [...t.files]; Promise.all(files.map(f => new Promise(res => { const r = new FileReader(); r.onload = () => res({name:f.name, size:f.size, type:f.type || 'application/pdf', b64:String(r.result).split(',')[1] || ''}); r.onerror = () => res(null); r.readAsDataURL(f); })))
-      .then(list => { F.matt = [...(F.matt || []), ...list.filter(Boolean)]; forceRender = true; render(); }); return; }
   if (t.id === 'it_cat' && t.tagName === 'SELECT'){ F.invCat = t.value; const keep = {}; ['it_name','it_code','it_comp','it_brand','it_unit','it_hsn','it_gst'].forEach(i => keep[i] = val(i)); setTimeout(() => { forceRender = true; render(); Object.keys(keep).forEach(i => { const e = document.getElementById(i); if (e && keep[i]) e.value = keep[i]; }); }, 0); return; }
   if (t.id === 'mperson'){ F.mperson = t.value; F.mto = F.mcc = undefined; setTimeout(() => { forceRender = true; render(); }, 0); return; }
   if (t.id === 'mall'){ F.msel = new Set(t.checked ? [...document.querySelectorAll('.msel')].map(x => x.value) : []); setTimeout(() => { forceRender = true; render(); }, 0); return; }
