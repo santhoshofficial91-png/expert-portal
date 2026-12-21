@@ -2765,6 +2765,7 @@ async function sjSave(t){
     // remember each Tally item name picked by hand, so the next XML import finds it
     for (const l of [...out, ...lines]) if (l.tname && l.item){ const k = mapKey(l.tname), o = D.mat_map.get(k); if (!o || o.item !== l.item) await Store.set('mat_map', k, {name:l.tname, item:l.item, by:S.me, at:nowISO()}); }
     await logAct('Inventory', `Stock Journal ${d.id ? 'edited' : 'saved'}: ${doc.no}${doc.tallyNo ? ' (Tally ' + doc.tallyNo + ')' : ''} · ${inr(sjVal(doc.out))} → ${inr(sjVal(doc.lines))}`);
+    F.src_sj = tallyDoc(doc) ? 'tally' : 'app';
     F.sj = null; F.sjo = null; SJX = null; toastOk('Saved ' + doc.no + '.'); ACT.nav({dataset:{k:'mat_sj'}}); F.justSaved = id; forceRender = true; render();
   } catch(e){ t.disabled = false; bad('Could not save: ' + (e.message || e)); }
 }
@@ -2786,7 +2787,7 @@ const SJACT = {
   sjEdit:t => { const d = D.mat_sj.get(t.dataset.id); if (!d) return; F.sj = JSON.parse(JSON.stringify(d)); F.sj.out = F.sj.out || []; SJX = null; F.justSaved = ''; ACT.nav({dataset:{k:'sj_new'}}); },
   sjDel:async t => { if (!isAdm()) return; const d = D.mat_sj.get(t.dataset.id); if (!d || !confirm(`Delete ${d.no}? Stock changes back.`)) return; await Store.del('mat_sj', d.id); await logAct('Inventory', 'Stock Journal deleted: ' + d.no); forceRender = true; render(); },
   sjExport:async () => { const X = await loadXlsx(), rows = [];
-    [...D.mat_sj.values()].sort((a, b) => String(a.date).localeCompare(String(b.date))).forEach(d => [['Source', d.out], ['Destination', d.lines]].forEach(([k, L]) => (L || []).forEach(l => { const it = D.inv_items.get(l.item) || {}; rows.push([d.date, d.no, d.tallyNo || '', d.remarks || '', k, it.name || l.tname || '', it.part || '', l.qty, l.rate, l.value]); })));
+    [...D.mat_sj.values()].filter(regSrcOk('sj')).sort((a, b) => String(a.date).localeCompare(String(b.date))).forEach(d => [['Source', d.out], ['Destination', d.lines]].forEach(([k, L]) => (L || []).forEach(l => { const it = D.inv_items.get(l.item) || {}; rows.push([d.date, d.no, d.tallyNo || '', d.remarks || '', k, it.name || l.tname || '', it.part || '', l.qty, l.rate, l.value]); })));
     const ws = X.utils.aoa_to_sheet([['Date', 'Number', 'Tally no', 'Narration', 'Source / Destination', 'Stock item', 'Part no', 'Qty', 'Rate', 'Value'], ...rows]), wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Stock Journal'); X.writeFile(wb, 'Stock_Journal.xlsx'); }
 };
 // Closing Stock Details: what we hold now, with its category, sub category, brand, quantity, rate and taxable value
@@ -2813,6 +2814,8 @@ function grnEnq(d){ const po = (d.po && D.mat_po.get(d.po)) || (d.poNo ? [...D.m
   const L = po ? (po.lines || []).map(l => l.enq || enqOf(l.name) || '') : [], G = (d.lines || []).map(l => l.enq || enqOf(l.name) || '');
   const all = [...L, ...G, ...(L.length || G.some(Boolean) ? [] : String((po && po.enq) || d.enq || '').split(/[,\s]+/))].map(x => String(x || '').trim()).filter(x => x && x !== '0');
   return [...new Set(all)].join(', '); }
+const REG_SRC = {ps:'app', dc:'app', sj:'tally'};   // the tab each register opens on
+const regSrcOk = m => d => !REG_SRC[m] || ((F['src_' + m] || REG_SRC[m]) === 'tally') === tallyDoc(d);
 function regHTML(m, title, sub, newBtns, opts = {}){ return monCut('rg' + m, regHTML0(m, title, sub, newBtns, opts)); }
 function regHTML0(m, title, sub, newBtns, opts = {}){
   const col = MATCOL[m], q = (F['rq_' + m] || '').trim().toLowerCase();
@@ -2822,6 +2825,12 @@ function regHTML0(m, title, sub, newBtns, opts = {}){
   const val = d => (d.lines || []).reduce((a, l) => a + (+(m === 'mi' ? l.taxable : l.value) || 0), 0);
   let docs = [...D[col].values()];
   if (opts.filter) docs = docs.filter(opts.filter);
+  // Physical Stock, Delivery Challan and Stock Journal: entries imported from Tally and entries made in the app are kept apart,
+  // in their own tab – they never mix (Santhosh 21-12-2026). Only the Tally ones show in the Day Book.
+  let srcTabs = '';
+  if (REG_SRC[m]){ const sv = F['src_' + m] || REG_SRC[m], nT = docs.filter(tallyDoc).length, nA = docs.length - nT;
+    docs = docs.filter(d => sv === 'tally' ? tallyDoc(d) : !tallyDoc(d));
+    srcTabs = `<div class="mtabs" role="tablist" aria-label="Entry source" style="margin-bottom:10px">${[['app', 'App entries', nA], ['tally', 'Tally entries', nT]].map(([k, l, n]) => `<button role="tab" aria-selected="${sv === k}" class="${sv === k ? 'on' : ''}" data-act="regSrc" data-m="${m}" data-t="${k}">${l} (${n})</button>`).join('')}</div>`; }
   const allDocs = docs;
   monDef('rf_' + m, 'rt_' + m);
   const fFrom = F['rf_' + m] || '', fTo = F['rt_' + m] || '', fParty = F['rp_' + m] || '', fEx = F['re_' + m] || '', fItem = F['ri_' + m] || '';
@@ -2841,7 +2850,7 @@ function regHTML0(m, title, sub, newBtns, opts = {}){
   const qbar = canQ ? `<div class="nibox" style="margin:0 0 10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;${QS.size ? 'background:#eff6ff;border-color:#93c5fd' : ''}">${QS.size ? `<b>${QS.size} ${m === 'mi' ? 'GRN' : 'Physical Stock'}${QS.size > 1 ? 's' : ''} selected · ${qrCount(m, [...QS])} labels</b><button class="btn sm pri" data-act="qrSel" data-m="${m}">Print QR labels together</button><button class="btn sm" data-act="qrSelClr" data-m="${m}">Clear selection</button>` : `<span class="mut">Tick 2 or more ${m === 'mi' ? 'GRNs' : 'entries'} to print all their QR labels together, so no label on the row is wasted.</span>`}</div>` : '';
   const body = P.items.map(d => `<tr class="${F.justSaved === d.id ? 'pon' : ''}">${canQ ? `<td><input type="checkbox" class="qsel" data-m="${m}" value="${esc(d.id)}" ${QS.has(d.id) ? 'checked' : ''} aria-label="Select ${esc(no(d))} for QR labels"></td>` : ''}<td>${esc(fmtD(dt(d)))}</td><td class="mono">${esc(no(d))}</td>${ex.map(e => `<td>${e.v(d)}</td>`).join('')}<td class="wrap">${esc(party(d) || '')}</td><td class="r num">${inr(val(d))}</td><td class="nowrap">${m === 'ps' || m === 'sj' ? '' : `<button class="btn sm" data-act="matPrint" data-m="${m}" data-id="${esc(d.id)}">Print</button> `}${m === 'mi' || m === 'ps' ? `<button class="btn sm" data-act="qrOpen" data-m="${m}" data-id="${esc(d.id)}">QR labels</button> ` : ''}${m === 'mi' ? (b => b ? `<button class="btn sm" data-act="pbView" data-id="${esc(b.id)}" title="The supplier's bill uploaded in Purchase Bills Upload">📄 Supplier bill</button> <button class="btn sm" data-act="pbView" data-dl="1" data-id="${esc(b.id)}" title="Download the supplier's bill">⬇</button> ` : '')(pbOfGrn(d)) : ''}${(m === 'rn' ? canPur() : canStock()) ? `<button class="btn sm" data-act="matEdit" data-m="${m}" data-id="${esc(d.id)}">Edit</button>` : ''} ${isAdm() ? `<button class="btn sm dng" data-act="matDel" data-m="${m}" data-id="${esc(d.id)}">Delete</button>` : ''}</td></tr>`).join('');
   return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${sub}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${newBtns}<button class="btn" data-act="xReg" data-m="${m}">Export Excel</button></div></div>
-  ${matXmlNote(m === 'dc' ? (SV() === 'mat_rdc' ? 'rdc' : 'dc') : m)}${savedBar(m)}${opts.tabs || ''}${qbar}
+  ${matXmlNote(m === 'dc' ? (SV() === 'mat_rdc' ? 'rdc' : 'dc') : m)}${savedBar(m)}${srcTabs}${opts.tabs || ''}${qbar}
   ${monHTML('rg' + m, allDocs, dt, val, 'rf_' + m, 'rt_' + m)}<!--monlist-->
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="rq_${m}" data-f="rq_${m}" type="search" placeholder="Number, ${m === 'mi' ? 'supplier' : m === 'ps' ? 'remarks' : m === 'sj' ? 'narration' : 'customer'}, item" value="${esc(F['rq_' + m] || '')}" autocomplete="off"></label>
    <label class="sf"><span>From date</span><input id="rf_${m}" data-f="rf_${m}" type="date" value="${esc(fFrom)}"></label><label class="sf"><span>To date</span><input id="rt_${m}" data-f="rt_${m}" type="date" value="${esc(fTo)}"></label>
@@ -4699,6 +4708,7 @@ async function matXmlFile(t){
   R.msg = `Saved ${R.done.length} of ${R.n} ${lab}${R.n === 1 ? '' : 's'} from ${file.name}${R.skip ? ` · ${R.skip} already saved (skipped)` : ''}. Imported from Tally: a record only, the stock does not change.` +
     (pg === 'mi' && nt ? ` ${nt} without team / executive: open the GRN and press Edit.` : '') + (ne ? ` ${ne} returnable DC${ne === 1 ? '' : 's'} without executive: open it and press Edit.` : '');
   await logAct('Inventory', `Tally XML import (${lab}): ${R.done.length} saved, ${R.fail.length} not saved`);
+  if (REG_SRC[m]) F['src_' + m] = 'tally';
   ACT.nav({dataset:{k:MX_REG[pg], keep:1}}); forceRender = true; render();
 }
 document.addEventListener('change', ev => { if (ev.target.classList && ev.target.classList.contains('matxml')) matXmlFile(ev.target); });
@@ -4796,6 +4806,7 @@ const MATACT = {
   qrSelClr:t => { qsel(t.dataset.m).clear(); forceRender = true; render(); },
   regClr:t => { const m = t.dataset.m; ['rq_', 'rf_', 'rt_', 'rp_', 're_', 'ri_'].forEach(k => { F[k + m] = ''; }); Object.keys(F).filter(k => k.startsWith('cf_rg' + m + '_')).forEach(k => { F[k] = ''; }); forceRender = true; render(); },
   spAll:t => { F.spall = !F.spall; forceRender = true; render(); },
+  regSrc:t => { F['src_' + t.dataset.m] = t.dataset.t; F.pgs['reg' + t.dataset.m] = 1; forceRender = true; render(); },
   dcTy:t => { F.dcty = t.dataset.t; forceRender = true; render(); },
   matPrint:t => printDoc(t.dataset.m, t.dataset.id),
   stkOpen:t => { F.stkI = F.stkLast = t.dataset.id; F.stkM = F.stkLastM = null; F.stkLastD = ''; F.stkY = fyStartY(); forceRender = true; render(); stkFocus(); },
@@ -4891,6 +4902,7 @@ const MATACT = {
       if (B){ F[m] = null; F.matBulkDone = doc; return true; }
       if (m === 'dc' && doc.saleInv && (F.dcQ || []).length){ toastOk('Saved ' + doc.no + '. Opening the next invoice.'); F.justSaved = id; saleOpen(F.dcQ.shift()); return; }
       if (m === 'dc') F.dcQ = [];
+      if (REG_SRC[m]) F['src_' + m] = tallyDoc(doc) ? 'tally' : 'app';   // the register opens on the tab the saved entry is in
       F[m] = null; F[m + 'Ais'] = ''; F.justSaved = id; toastOk('Saved ' + (m === 'mi' ? doc.grnNo : doc.no) + '.'); ACT.nav({dataset:{k:m === 'mi' ? 'mat_in' : m === 'dc' ? (dcKind(doc) === 'rdc' ? 'mat_rdc' : 'mat_dc') : m === 'ps' ? 'mat_ps' : 'mat_rn'}}); F.justSaved = id; forceRender = true; render();
     } catch(e){ t.disabled = false; bad('Could not save: ' + (e.message || e)); }
   }
@@ -6212,12 +6224,14 @@ const DBK = [
 // the party / main ledger of an accounting voucher: the first non-bank line on that side (else any line)
 const dbLed = (d, side) => { const L = d.lines || []; const l = L.find(x => !x.bank && x.side === side) || L.find(x => !x.bank) || L[0] || {}; const n = L.filter(x => !x.bank && x.side === side).length; return (l.ledger || '') + (n > 1 ? ` + ${n - 1} more` : ''); };
 const dbLV = d => r2((d.lines || []).reduce((a, l) => a + (+l.value || (+l.qty || 0) * (+l.rate || 0)), 0));
+const DB_TALLY_ONLY = new Set(['mat_dc', 'mat_sj', 'mat_ps']);
 function dbRows(){
   const co = curCo(), fr = F.dbF || '', to = F.dbT || '', ft = F.dbType || '', q = String(F.dbQ || '').trim().toLowerCase(), out = [];
   for (const [col, ty, side, pty, amt, kind, m] of DBK){
     if (!D[col] || (ft && ft !== ty)) continue;
     D[col].forEach(d => {
       if (!d || coOf(d, col) !== co) return; const dt = String(d.date || '');
+      if (DB_TALLY_ONLY.has(col) && !tallyDoc(d)) return;   // app-made DC / Stock Journal / Physical Stock stay out of the Day Book
       if ((fr && dt < fr) || (to && dt > to)) return;
       const r = {col, ty: col === 'mat_dc' && dcKind(d) === 'rdc' ? 'Returnable DC' : ty, side, party:String(pty(d) || ''), amt:r2(+amt(d) || 0), kind, m, id:d.id, no:d.no || '', date:dt, mid:+d.mid || 0};
       if (q && ![r.party, r.no, r.ty, d.narration, d.remarks].join(' ').toLowerCase().includes(q)) return;
@@ -6902,7 +6916,7 @@ const XACT2 = {
   xCustSample:() => exportSheet('Customer_import_sample', 'Sheet1', ['S.No','Ledger Name','Full Address','GSTIN / UIN'],
     [[1, 'ABC Private Limited', 'No.12, 1st Floor, Anna Salai, Teynampet, Chennai - 600018', '33AAACA1234B1Z5'], [2, 'XYZ Enterprises', 'Plot 5, MIDC Industrial Area, Andheri East, Mumbai - 400093', '']], [6,40,70,20]),
   xReg:t => { if (t.dataset.m === 'sj') return SJACT.sjExport(); const m = t.dataset.m, col = MATCOL[m], dt = d => m === 'mi' ? String(d.at || d.invDate || '').slice(0, 10) : d.date;
-    const docs = [...D[col].values()].filter(d => m !== 'dc' || (F.dcty || 'all') === 'all' || dcKind(d) === F.dcty).sort((a, b) => String(dt(a)).localeCompare(String(dt(b))));
+    const docs = [...D[col].values()].filter(regSrcOk(m)).filter(d => m !== 'dc' || (F.dcty || 'all') === 'all' || dcKind(d) === F.dcty).sort((a, b) => String(dt(a)).localeCompare(String(dt(b))));
     const head = m === 'mi' ? ['GRN date','GRN no','PO number','ENQ','Supplier','Supplier GSTIN','Supplier invoice no','Invoice date','Stock item','Part no','HSN','Qty','Unit','Rate / piece','Taxable value','GST %']
       : m === 'dc' ? ['Date','DC no','Type','Customer','Customer GSTIN','Executive','Manager','Stock item','Part no','Qty','Rate','Value','Returned','Not back']
       : m === 'rn' ? ['Date','Receipt note no','Against RDC','Customer','Stock item','Part no','Qty','Rate','Value'] : ['Date','Number','Remarks','Stock item','Part no','Qty','Taxable value / piece','Taxable value'];
