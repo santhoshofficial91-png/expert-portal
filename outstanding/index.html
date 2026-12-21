@@ -3182,15 +3182,15 @@ async function tsOne(){
   if (ok) logAct('Backup', `Tally Ctrl+K: ${row.kind === 'masters' ? 'ledgers' : 'Day Book'} of ${row.company} imported`).catch(() => {});
   return true;
 }
-async function tsTick(){
-  if (!tsOn() || TS.busy || !Store.sb || !S.me || !tsCan()) return;
+async function tsTick(force){
+  if (!(tsOn() || force === true) || TS.busy || !Store.sb || !S.me || !tsCan()) return;
   if ((F.allX && F.allX.busy) || (F.ledRes && F.ledRes.busy) || ALLXF) return;   // a manual import is running or waiting
   TS.busy = true; if (S.view === 'backup'){ forceRender = true; render(); }
   try { for (let i = 0; i < 20 && await tsOne(); i++){} TS.msg = ''; }
   catch(e){ TS.msg = 'Auto import stopped: ' + (e.message || e) + '. It tries again in 2 minutes.'; }
   finally { TS.busy = false; }
   try { await tsLoad(); } catch(e){}
-  if (S.view === 'backup'){ forceRender = true; render(); }
+  if (S.view === 'backup' || S.view === 'daybook'){ forceRender = true; render(); }
 }
 setInterval(tsTick, 120000); setTimeout(tsTick, 20000);
 const tsAgo = t => { const m = Math.round((Date.now() - Date.parse(t)) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
@@ -6246,7 +6246,13 @@ function viewDayBook(){
   const per = !fr && !to ? 'All dates' : fr === to ? fmtD(fr) : `${fr ? fmtD(fr) : '…'} to ${to ? fmtD(to) : '…'}`;
   const types = [...new Set(DBK.map(k => k[1]))];
   const P = pg(R.map(r => `<tr class="clk" data-act="dbOpen" data-k="${r.kind}" data-m="${r.m}" data-col="${r.col}" data-id="${esc(r.id)}" tabindex="0"><td>${fmtD(r.date)}</td><td>${esc(r.party) || '<span class="mut">—</span>'}</td><td>${esc(r.ty)}</td><td class="mono">${esc(r.no)}</td><td class="r num">${r.side === 'dr' && r.amt ? inr(r.amt) : ''}</td><td class="r num">${r.side === 'cr' && r.amt ? inr(r.amt) : r.side === '' && r.amt ? `<span class="mut">${inr(r.amt)}</span>` : ''}</td></tr>`), 'daybook', 20);
-  return `<div class="head"><div><h1>Day Book</h1><p class="sub">${COS[curCo()].name} · ${per} · ${R.length} voucher${R.length === 1 ? '' : 's'}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${XB('dbX')}</div></div>
+  // vouchers sent from Tally with Ctrl+K that no browser has imported yet (auto import is on only where it was switched on) – Santhosh 21-12-2026
+  if (tsCan() && Store.sb && !TS.loading && (!TS.at || Date.now() - TS.at > 60000)){ TS.loading = true; tsLoad().catch(() => {}).finally(() => { TS.loading = false; if (S.view === 'daybook'){ forceRender = true; render(); } }); }
+  const tsWait = tsCan() ? (TS.rows || []).filter(x => x.status === 'pending' || x.status === 'running').length : 0;
+  const tsBar = TS.busy ? `<div class="nibox" style="margin:0 0 10px">🔄 Importing the vouchers sent from Tally…</div>`
+    : tsWait ? `<div class="nibox" style="margin:0 0 10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#fffbeb;border-color:#fcd34d"><span><b>${tsWait} Tally send${tsWait === 1 ? '' : 's'} waiting</b> (Ctrl+K in Tally) – not in the app yet.</span><button class="btn sm pri" data-act="tsNow">Import now</button></div>`
+    : TS.msg ? `<div class="nibox" style="margin:0 0 10px">${esc(TS.msg)}</div>` : '';
+  return `${tsBar}<div class="head"><div><h1>Day Book</h1><p class="sub">${COS[curCo()].name} · ${per} · ${R.length} voucher${R.length === 1 ? '' : 's'}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${XB('dbX')}</div></div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn sm" data-act="dbDay" data-d="-1" aria-label="Previous day">◀ Previous day</button><button class="btn sm${fr === TODAY && to === TODAY ? ' pri' : ''}" data-act="dbDay" data-d="0">Today</button><button class="btn sm" data-act="dbDay" data-d="1" aria-label="Next day">Next day ▶</button><button class="btn sm" data-act="dbMonth">This month</button></div>
   <div class="bar sfb" style="margin-top:10px"><label class="sf"><span>From date</span><input id="dbF" data-f="dbF" type="date" value="${esc(fr)}"></label><label class="sf"><span>To date</span><input id="dbT" data-f="dbT" type="date" value="${esc(to)}"></label>
     <label class="sf"><span>Voucher type</span><select data-f="dbType"><option value="">All</option>${types.map(t => `<option ${F.dbType === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
@@ -6255,6 +6261,7 @@ function viewDayBook(){
   ${R.length ? `<tfoot><tr><td colspan="4" class="r"><b>Total</b></td><td class="r num"><b>${inr(dr)}</b></td><td class="r num"><b>${inr(cr)}</b></td></tr></tfoot>` : ''}</table>${P.html}</div>`;
 }
 const DBACT = {
+  tsNow:() => { tsTick(true); forceRender = true; render(); },
   dbDay:t => { const n = +t.dataset.d, b = n === 0 ? TODAY : (F.dbF || TODAY), dt = new Date(b + 'T00:00:00'); dt.setDate(dt.getDate() + n); const s = n === 0 ? TODAY : `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`; F.dbF = F.dbT = s; F.pgs.daybook = 1; forceRender = true; render(); },
   dbMonth:() => { F.dbF = TODAY.slice(0, 7) + '-01'; F.dbT = monLast(TODAY.slice(0, 7)); F.pgs.daybook = 1; forceRender = true; render(); },
   // the register step in between is not a history entry: browser Back (and the ← button) return to the Day Book – Santhosh 21-12-2026
