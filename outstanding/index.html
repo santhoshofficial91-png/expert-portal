@@ -3091,11 +3091,13 @@ async function allXmlPrep(file, coName){
   let text; try { text = await xmlText(file); } catch(e){ return {msg:'Could not read this file: ' + (e.message || e)}; }
   text = text.replace(/^﻿/, '');
   const cur = (text.match(/<SVCURRENTCOMPANY>([^<]*)</i) || [])[1] || String(coName || '').replace(/&/g, '&amp;'), co = /branditude|excoso/i.test(cur) ? 'B' : /expert/i.test(cur) ? 'E' : curCo();
-  const G = {}, cnt = {}; let pos = 0, nb = 0; const len = text.length;
+  const G = {}, cnt = {}, CX = []; let pos = 0, nb = 0; const len = text.length;
   while (true){
     const a = text.indexOf('<TALLYMESSAGE', pos); if (a < 0) break;
     const e = text.indexOf('</TALLYMESSAGE>', a); if (e < 0) break;
     const blk = text.slice(a, e + 15); pos = e + 15;
+    // a voucher cancelled in Tally: not imported; the same voucher already in the app is removed (tallyCancelApply)
+    if (/<ISCANCELLED>\s*Yes\s*</i.test(blk) && /<VOUCHER\b/.test(blk)){ CX.push(tallyCancelOf(blk)); continue; }
     const types = [...blk.matchAll(/<VOUCHER\b[^>]*?VCHTYPE="([^"]*)"/g)].map(m => m[1]);
     if (!types.length){ const m = blk.match(/<VOUCHERTYPENAME>([^<]*)</); if (m && /<VOUCHER\b/.test(blk)) types.push(m[1]); }
     [...new Set(types.map(allxKind))].forEach(k => { (G[k] = G[k] || []).push(blk); });
@@ -3106,19 +3108,49 @@ async function allXmlPrep(file, coName){
   const head = `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${cur.replace(/&(?!amp;|lt;|gt;|quot;|apos;|#)/g, '&amp;')}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA>`, tail = '</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>';
   const steps = ALLX.filter(a => cnt[a.k] && (!a.co || a.co === co)).map(a => ({k:a.k, lab:a.lab, n:cnt[a.k], st:'wait'}));
   const held = [...ALLX.filter(a => cnt[a.k] && a.co && a.co !== co).map(a => `${a.lab}: ${cnt[a.k].toLocaleString('en-IN')} (the app keeps these in ${COS[a.co].name}; import them from that company's Day Book)`), ...Object.keys(ALLX_HL).filter(k => cnt[k]).map(k => `${ALLX_HL[k]}: ${cnt[k].toLocaleString('en-IN')}`)];
+  if (!steps.length && CX.length) return {co, cancel:CX, msg:''};
   if (!steps.length) return {msg:held.length ? 'Nothing to import: this file has only vouchers that are on hold (' + held.join(', ') + ').' : 'No voucher found in this XML. In Tally: Day Book → Alt+E → XML (Data Interchange).'};
   const files = {}; steps.forEach(x => { files[x.k] = new File([head + G[x.k].join('\n') + tail], `${file.name.replace(/\.xml$/i, '')} (${x.lab}).xml`, {type:'text/xml'}); });
   text = null;
-  return {file, co, steps, files, held, tot:steps.reduce((a, x) => a + x.n, 0)};
+  return {file, co, steps, files, held, cancel:CX, tot:steps.reduce((a, x) => a + x.n, 0)};
+}
+/* Cancelled in Tally (Santhosh 21-12-2026): in Tally a voucher is cancelled with Alt+X and then sent with Ctrl+K on the voucher
+   screen (ExpertOne_TallySend.tdl). The same voucher in the app (imported from Tally: src tally_xml) is removed, whatever its date,
+   so it drops out of the lists, outstanding and ledgers. Matched like the import does: company + voucher type + number + financial
+   year (+ supplier for purchase / debit note). Sales / Purchase / Credit / Debit Note, Sales Order, Payment, Receipt, Journal, Contra. */
+function tallyCancelOf(blk){
+  const g = t => ((blk.match(new RegExp('<' + t + '>([^<]*)</' + t + '>')) || [])[1] || '').replace(/&amp;/g, '&').trim();
+  const type = (blk.match(/<VOUCHER\b[^>]*?VCHTYPE="([^"]*)"/) || [])[1] || g('VOUCHERTYPENAME'), d = g('DATE');
+  const date = /^\d{8}$/.test(d) ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : '';
+  return {k:allxKind(type), type, no:g('VOUCHERNUMBER'), date, party:g('PARTYLEDGERNAME')};
+}
+async function tallyCancelApply(CX, co){
+  if (!CX || !CX.length) return '';
+  const done = [], miss = [];
+  for (const x of CX){
+    const lab = `${x.type} ${x.no || '?'}${x.date ? ' (' + fmtD(x.date) + ')' : ''}`;
+    let col = '', one = '', hit = null;
+    if (AVK[x.k]){ col = AVK[x.k].col; one = AVK[x.k].one; hit = x.no ? avDup(x.k, x.no, null, co, x.date, x.party) : null; }
+    else if (ACK[x.k]){ col = ACK[x.k].col; one = ACK[x.k].one;
+      hit = x.no ? [...D[col].values()].find(d => d.co === co && normName(d.no) === normName(x.no) && fyOf(d.date || TODAY) === fyOf(x.date || TODAY)) : null; }
+    else { miss.push(lab + ': this voucher type is not removed automatically (remove it in the app)'); continue; }
+    if (!hit){ done.push(lab + ': not in the app'); continue; }
+    if (hit.src !== 'tally_xml'){ miss.push(lab + ': made in the app, not from Tally (not removed)'); continue; }
+    try { await Store.del(col, hit.id); done.push(lab + ': removed'); await logAct('Backup', `${one} ${hit.no} removed: cancelled in Tally`).catch(() => {}); }
+    catch(e){ miss.push(lab + ': ' + (e.message || e)); }
+  }
+  forceRender = true;
+  const msg = 'Cancelled in Tally: ' + [...done, ...miss].join(' · ');
+  return Object.assign(new String(msg), {bad:miss.length});
 }
 async function allXmlRead(inp){
   const file = inp.files[0]; if (!file) return; inp.value = ''; if (!isAdm()) return;
   if (TS.busy){ toast('Tally import is running now. Try again in a minute.'); return; }
   F.allX = {busy:true, msg:`Reading ${file.name}…`, steps:[]}; forceRender = true; render(); await yieldUI();
   const P = await allXmlPrep(file);
-  if (!P.steps){ F.allX = {msg:P.msg, steps:[]}; forceRender = true; render(); return; }
+  if (!P.steps){ const cm = P.cancel ? await tallyCancelApply(P.cancel, P.co) : ''; F.allX = {msg:String(cm || P.msg), steps:[]}; forceRender = true; render(); return; }
   const {co, steps, held, tot} = P;
-  ALLXF = {file, co, steps, files:P.files};
+  ALLXF = {file, co, steps, files:P.files, cancel:P.cancel};
   F.allX = {busy:false, msg:`${file.name} · ${COS[co].name} · ${tot.toLocaleString('en-IN')} vouchers to import. Check the list, then press Start import.`, steps}; forceRender = true; render();
   openModal(`<h2>Import ${tot.toLocaleString('en-IN')} vouchers?</h2><p>From <b>${esc(file.name)}</b> into <b>${COS[co].name}</b>:</p><ul style="margin:6px 0 10px 18px">${steps.map(x => `<li>${esc(x.lab)}: <b>${x.n.toLocaleString('en-IN')}</b></li>`).join('')}</ul>${held.length ? `<p class="mut">On hold, not imported: ${esc(held.join(' · '))}</p>` : ''}<p class="mut">Keep this page open until it shows 100%. Vouchers already in the app are skipped or updated.</p><div class="acts"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="allXGo">Start import</button></div>`);
 }
@@ -3136,6 +3168,8 @@ async function allXmlGo(){
       catch(e){ x.st = 'bad'; x.msg = 'Stopped: ' + (e.message || e); }
       window.IMP_HOOK = null; before += x.n; show(0); forceRender = true; render(); }
   } finally { ACT.nav = nav; window.IMP_HOOK = null; }
+  const cm = P.cancel && P.cancel.length ? await tallyCancelApply(P.cancel, P.co) : '';
+  if (cm) R.steps.push({k:'cx', lab:'Cancelled in Tally', n:P.cancel.length, st:cm.bad ? 'bad' : 'done', msg:String(cm)});
   R.busy = false; R.pct = 100; R.msg = `100% · Finished · ${R.steps.filter(x => x.st === 'done').length} of ${R.steps.length} registers imported without problems (⚠️ = see the note).`;
   impProg('Importing all vouchers', TOT, TOT);
   logAct('Backup', `All-voucher XML import: ${R.steps.map(x => x.lab + ' ' + x.n).join(', ')}`).catch(() => {});
@@ -3170,7 +3204,7 @@ async function tsOne(){
     const file = new File([dl.data], `Tally ${row.kind === 'masters' ? 'ledgers' : 'Day Book'} ${row.company}${per}.xml`, {type:'text/xml'});
     if (row.kind === 'vouchers'){
       const P = await allXmlPrep(file, row.company);
-      if (!P.steps){ ok = true; res = P.msg; }   // nothing to import here (e.g. only Contra) is not a failure
+      if (!P.steps){ F.co = P.co || F.co; const cm = P.cancel ? await tallyCancelApply(P.cancel, P.co) : ''; ok = !(cm && cm.bad); res = String(cm || P.msg); }   // nothing to import here (e.g. only Contra) is not a failure
       else { ALLXF = P; await allXmlGo(); const R = F.allX || {}; ok = !(R.steps || []).some(x => x.st === 'bad'); res = (R.steps || []).map(x => `${x.lab} ${x.n}: ${x.msg || ''}`).join(' · '); }
     } else {
       F.co = tsCo(row.company); F.ledRes = null; await ledXmlFile({files:[file], value:''});
