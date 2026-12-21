@@ -3703,6 +3703,18 @@ function avClean(m, d){
   const T = avTot(doc); doc.taxable = T.tx; doc.tax = T.tax; doc.total = T.total; return doc;
 }
 async function avStore(m, doc){ const K = AVK[m], id = doc.id || uid(m); if (m === 'so' && !doc.exec && !partyTeam(doc.party).exec){ const r = soAreaExec(doc); if (r.exec) doc = {...doc, exec:r.exec, area:r.area}; } await Store.set(K.col, id, {...doc, id, by:doc.by || S.me, at:doc.at || nowISO(), editedBy:doc.id ? S.me : undefined, editedAt:doc.id ? nowISO() : undefined}); await logAct('Inventory', `${K.one} ${doc.id ? 'edited' : 'saved'}: ${doc.no} · ${doc.party}`); return id; }
+/* Tally import: before matching, the vouchers with these numbers / Tally ids are read again from the database, so a voucher another
+   user saved a few minutes ago (not yet on this computer) is found and not made twice (SO/807/26-27 twice, Santhosh 21-12-2026) */
+async function docFresh(col, nos, mids){
+  if (!Store.sb || !D[col]) return; const put = rs => (rs || []).forEach(r => { if (r && r.id && r.data) D[col].set(r.id, {...r.data, id:r.id}); });
+  const go = async (path, vals) => { vals = [...new Set(vals.map(v => String(v || '').trim()).filter(Boolean))];
+    for (let i = 0; i < vals.length; i += 50){ const q = await Store.sb.from('docs').select('id,data').eq('col', col).in(path, vals.slice(i, i + 50)); if (q.error) throw new Error(q.error.message); put(q.data); } };
+  await go('data->>no', nos); await go('data->>mid', mids); DV++;
+}
+// the same voucher in the app: Tally's id (MASTERID) first, then number + financial year
+const avFind = (m, x) => (x.mid && [...D[AVK[m].col].values()].find(o => String(o.mid || '') === String(x.mid) && coOf(o, AVK[m].col) === curCo())) || avDup(m, x.po_no, null, null, x.po_date, x.supplier_name);
+// what Tally can change in a voucher: party, date, ENQ, items (name, qty, value)
+const avBody = (party, date, enq, lines) => JSON.stringify([pkc(party), date || '', String(enq || '').trim(), (lines || []).map(l => [String(l.name || '').trim(), +l.qty || 0, r2(+l.value || 0)])]);
 async function avXmlFile(t){
   const m = t.dataset.m, K = AVK[m], file = t.files[0]; if (!file) return; t.value = '';
   let L; try { L = tallyXml(await xmlText(file), m); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
@@ -3713,9 +3725,12 @@ async function avXmlFile(t){
   // Purchase Invoice: a supplier not in the Supplier List is created (name, GST number, address). Products, HSN, GST %,
   // qty and value stay only inside the voucher: no stock items are created and stock does not change.
   if (m === 'pi' && SB){ try { const r = await supAll(); if (!r.error) SUPL = r.data || []; } catch(e){} }
-  let ai = 0; impProg(`Importing ${K.one}s`, 0, L.length);
+  try { await docFresh(K.col, L.map(x => x.po_no), L.map(x => x.mid)); } catch(e){ F['avRes_' + m] = {bad:1, msg:'Could not check the vouchers already saved: ' + (e.message || e) + '. Nothing imported – try again.'}; forceRender = true; render(); return; }
+  let ai = 0, nUp = 0; impProg(`Importing ${K.one}s`, 0, L.length);
   for (const x of L){ impProg(`Importing ${K.one}s`, ai++, L.length);
-    const old = avDup(m, x.po_no, null, null, x.po_date, x.supplier_name);
+    let old = avFind(m, x), was = null;
+    // altered in Tally (party, date, ENQ, items): the voucher in the app becomes the same as Tally – same record, no second copy
+    if (old && ((x.po_no && normName(x.po_no) !== normName(old.no)) || avBody(x.supplier_name, x.po_date, x.enq || old.enq, (x.lines || []).map(l => ({name:l.name, qty:l.qty, value:l.amount}))) !== avBody(old.party, old.date, old.enq, old.lines))){ was = old; old = null; }
     // already in the register: Tally's print details (xi) and bill-wise details (bills: New Ref / Agst Ref, e.g. a purchase invoice
     // adjusted against the advance PO/860/26-27) are brought up to date; vouchers imported before 04-12-2026 had no bills (Santhosh 09-12-2026)
     if (old){ const nb = (x.bills || []).length ? x.bills : null, chXi = x.xi && Object.keys(x.xi).length && JSON.stringify(old.xi || {}) !== JSON.stringify(x.xi), chB = nb && JSON.stringify(old.bills || []) !== JSON.stringify(nb);
@@ -3732,10 +3747,12 @@ async function avXmlFile(t){
     }
     const doc = avClean(m, {co:curCo(), no:x.po_no, date:x.po_date || TODAY, party:x.supplier_name, gstin:x.supplier_gstin || '', addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || '', ref:(m === 'cn' || m === 'dn') ? ((x.bills || []).find(b => b.type === 'agst') || {}).ref || x.ref_no || '' : '', bills:x.bills || [], enq:x.enq || '', remarks:'', narration:String(x.notes || '').trim(), ...(x.mid ? {mid:x.mid} : {}), total:x.total || 0, ...xmlOther(x), ...(x.xi && Object.keys(x.xi).length ? {xi:x.xi} : {}),
       lines:x.lines.map(l => ({name:l.name, item:l.item || undefined, hsn:l.hsn, qty:l.qty, unit:l.unit, rate:l.rate, value:l.amount, gst:l.gst})), src:'tally_xml'});
-    try { await avStore(m, doc); n++; } catch(e){ bad.push(x.po_no + ': ' + (e.message || e)); }
+    let sd = doc;
+    if (was){ const same = pkc(was.party) === pkc(doc.party), {exec, area, ...rest} = was; sd = {...(same ? was : rest), ...doc, id:was.id, by:was.by, at:was.at, updAt:nowISO(), updBy:S.me}; }
+    try { await avStore(m, sd); n++; if (was) nUp++; } catch(e){ bad.push(x.po_no + ': ' + (e.message || e)); }
   }
   impProg(`Importing ${K.one}s`, L.length, L.length);
-  F['avRes_' + m] = {bad:bad.length, msg:`Saved ${n} of ${L.length} ${K.one.toLowerCase()}${L.length === 1 ? '' : 's'} from ${file.name} in ${COS[curCo()].name}${skip ? ` · ${skip} already in the register (skipped)` : ''}${nXi ? ` · ${nXi} already in the register: updated from Tally${nBl ? ` (bill-wise details of ${nBl})` : ''}` : ''}${m === 'pi' ? ` · new suppliers created: ${nSup}` : ''}${bad.length ? ' · Problems: ' + bad.join(' · ') : ''}.`};
+  F['avRes_' + m] = {bad:bad.length, msg:`Saved ${n} of ${L.length} ${K.one.toLowerCase()}${L.length === 1 ? '' : 's'} from ${file.name} in ${COS[curCo()].name}${nUp ? ` · ${nUp} changed in Tally (party / date / ENQ / items): updated, not added again` : ''}${skip ? ` · ${skip} already in the register (skipped)` : ''}${nXi ? ` · ${nXi} already in the register: updated from Tally${nBl ? ` (bill-wise details of ${nBl})` : ''}` : ''}${m === 'pi' ? ` · new suppliers created: ${nSup}` : ''}${bad.length ? ' · Problems: ' + bad.join(' · ') : ''}.`};
   if (m === 'pi' && nSup) await logAct('Inventory', `Purchase Invoice XML import: ${n} saved, ${nSup} suppliers created`);
   F.avView = {}; ACT.nav({dataset:{k:K.regK, keep:1}}); forceRender = true; render();
 }
@@ -3790,6 +3807,7 @@ async function poXmlFile(t){
   let L; try { L = tallyPOXml(await xmlText(file)); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
   if (!L.length){ toast('No Purchase Order found in this XML file. In Tally open the PO, press Alt+E, pick XML (Data Interchange) and export.'); return; }
   if (L[0].co && L[0].co !== curCo()){ F.co = L[0].co; try { localStorage.setItem('eo_co', F.co); } catch(e){} }
+  try { await docFresh('mat_po', L.map(x => x.po_no), []); } catch(e){ toast('Could not check the POs already saved: ' + (e.message || e) + '. Try again.'); return; }
   // a PO already in the list that was revised in Tally (rows, quantities, rates, GST, date or supplier changed) is updated (Santhosh 09-12-2026)
   const poSigT = x => JSON.stringify([ymdOk(x.po_date) || '', normName(x.supplier_name || ''), (x.lines || []).filter(l => l && String(l.name || '').trim() && (+l.qty > 0 || +l.amount > 0)).map(l => [r2(+l.qty || 0), r2(+l.rate || (+l.qty ? l.amount / l.qty : 0)), +l.gst || 0]).sort()]);
   const poSigA = d => JSON.stringify([d.date || '', normName(d.supName || ''), (d.lines || []).map(l => [r2(+l.qty || 0), r2(+l.rate || 0), +l.gst || 0]).sort()]);
@@ -4109,16 +4127,18 @@ async function acXmlFile(inp){
   F['acRes_' + t] = {msg:`Importing ${L.length} ${K.one.toLowerCase()}s… keep this page open.`}; ACT.nav({dataset:{k:K.regK, keep:1}}); forceRender = true; render();
   // a voucher already in the app (same number + financial year) is updated when Tally changed it (e.g. an advance later adjusted
   // against invoices), and left alone when nothing changed; its id, "mailed" note and creator stay
+  try { await docFresh(K.col, L.map(x => x.no), L.map(x => x.mid)); } catch(e){ F['acRes_' + t] = {bad:1, msg:'Could not check the vouchers already saved: ' + (e.message || e) + '. Nothing imported – try again.'}; forceRender = true; render(); return; }
+  const byMid = new Map([...D[K.col].values()].filter(x => x.co === co && x.mid).map(x => [String(x.mid), x]));
   const nk = x => normName(x.no) + '|' + fyOf(x.date || TODAY), have = new Map([...D[K.col].values()].filter(x => x.co === co).map(x => [nk(x), x])), now = nowISO(), docs = [], unk = new Set(); let skip = 0, upd = 0;
   const sig = x => JSON.stringify([x.date, x.narration || '', (x.lines || []).map(l => [l.ledger, l.side, r2(+l.amt || 0), !!l.bank, (l.bills || []).map(b => [b.type, b.ref || '', r2(+b.amt || 0)]), (l.enq || []).map(q => [q.no, r2(+q.amt || 0), q.rmk || ''])])]);
   const seen = new Set();
   for (const x of L){
     if (!acJV(t)){ const bs = K.bankSide, b = x.lines.find(l => l.side === bs && !isPartyLed(co, l.ledger)) || x.lines.find(l => l.side === bs); if (b) b.bank = true; }
     if (x.no && seen.has(nk(x))) continue;
-    const old = x.no ? have.get(nk(x)) : null;
+    const old = (x.mid && byMid.get(String(x.mid))) || (x.no ? have.get(nk(x)) : null);
     if (old){ seen.add(nk(x));
-      const dr0 = r2(x.lines.filter(l => l.side === 'dr').reduce((a, l) => a + l.amt, 0)), nx = {...old, date:x.date || old.date, narration:x.narration, ...(x.mid ? {mid:x.mid} : {}), lines:x.lines, total:dr0, pk:[...new Set(x.lines.map(l => pkc(l.ledger)))], src:'tally_xml', updAt:now, updBy:S.me};
-      if (sig(nx) === sig(old) && r2(+old.total || 0) === dr0 && (!x.mid || old.mid === x.mid)){ skip++; continue; }
+      const dr0 = r2(x.lines.filter(l => l.side === 'dr').reduce((a, l) => a + l.amt, 0)), nx = {...old, no:x.no || old.no, date:x.date || old.date, narration:x.narration, ...(x.mid ? {mid:x.mid} : {}), lines:x.lines, total:dr0, pk:[...new Set(x.lines.map(l => pkc(l.ledger)))], src:'tally_xml', updAt:now, updBy:S.me};
+      if (sig(nx) === sig(old) && nx.no === old.no && r2(+old.total || 0) === dr0 && (!x.mid || old.mid === x.mid)){ skip++; continue; }
       x.lines.forEach(l => { if (!ledOf(co, l.ledger)) unk.add(l.ledger); });
       docs.push(nx); upd++; continue; }
     x.lines.forEach(l => { if (!ledOf(co, l.ledger)) unk.add(l.ledger); });
