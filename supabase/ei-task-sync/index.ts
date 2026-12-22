@@ -144,7 +144,7 @@ async function eiAjax(jar: Map<string, string>, data: Record<string, string>) {
 }
 
 // ---------- auth of the caller ----------
-async function caller(req: Request): Promise<{ ok: boolean; uid?: string; name?: string }> {
+async function caller(req: Request): Promise<{ ok: boolean; uid?: string; name?: string; all?: boolean; names?: string[] }> {
   const ck = req.headers.get('x-cron-key');
   if (ck) { const { data } = await admin.from('app_secrets').select('v').eq('k', 'mail_cron').maybeSingle(); return { ok: !!data?.v && data.v === ck }; }
   const auth = req.headers.get('authorization') || '';
@@ -153,7 +153,11 @@ async function caller(req: Request): Promise<{ ok: boolean; uid?: string; name?:
   const { data: user } = await u.auth.getUser(); if (!user?.user) return { ok: false };
   const { data: role } = await u.rpc('my_role');
   const { data: me } = await admin.from('docs').select('data').eq('col', 'users').eq('id', user.user.id).maybeSingle();
-  return { ok: role === 'Admin' || role === 'Sub Admin', uid: user.user.id, name: String((me as any)?.data?.name || '') };
+  // managers (22-12-2026): only the Expert Internal names listed for them in ei_team (their own + their team's tasks)
+  const { data: tm } = await admin.from('ei_team').select('ei_name').eq('user_id', user.user.id);
+  const names = (tm || []).map((x: any) => String(x.ei_name).toLowerCase());
+  const all = role === 'Admin' || (role === 'Sub Admin' && !names.length);
+  return { ok: all || names.length > 0, all, names, uid: user.user.id, name: String((me as any)?.data?.name || '') };
 }
 
 Deno.serve(async (req) => {
@@ -164,8 +168,9 @@ Deno.serve(async (req) => {
   const t0 = Date.now();
   const log = async (ok: boolean, x: Record<string, unknown>) => { await admin.from('ei_sync_log').insert({ ok, ms: Date.now() - t0, by_user: who.uid || null, ...x }); };
   let reqBody: any = {}; try { reqBody = await req.json(); } catch (_) { /* cron sends {} */ }
-  // probe (Admin only, read-only): keeps one Expert Internal page's HTML in ei_debug so the task profile can be built to match it
+  // probe (cron key only, read-only): keeps one Expert Internal page's HTML in ei_debug so the task profile can be built to match it
   if (reqBody && reqBody.probe) {
+    if (who.uid) return json({ error: 'Not allowed' }, 403);   // cron key only
     const jar = await signIn(), path = String(reqBody.probe).replace(/^\/+/, '');
     if (!/^[a-z_]+\.php(\?[\w=&%.-]*)?$/i.test(path)) return json({ error: 'bad page' }, 400);
     const r = await fetch(BASE + path, { headers: { 'User-Agent': UA, 'Cookie': cookieHeader(jar) }, redirect: 'manual' });
@@ -192,6 +197,12 @@ Deno.serve(async (req) => {
   const tid = (v: unknown) => { const n = parseInt(String(v), 10); if (!(n > 0)) throw new Error('bad task'); return n; };
   if (reqBody && (reqBody.profile || reqBody.subcats || reqBody.enqCheck || reqBody.assign)) {
     if (!who.uid) return json({ error: 'Not allowed' }, 403);
+    // a manager opens / assigns only tasks of their own team
+    const tk = reqBody.profile || (reqBody.assign && reqBody.assign.task_id);
+    if (tk && !who.all) {
+      const { data: row } = await admin.from('ei_tasks').select('task_for').eq('task_id', parseInt(String(tk), 10)).maybeSingle();
+      if (!row || !(who.names || []).includes(String((row as any).task_for || '').toLowerCase())) return json({ ok: false, error: 'This task is not in your team.' }, 200);
+    }
     try {
       const jar = await signIn();
       if (reqBody.profile) {
