@@ -711,7 +711,7 @@ function eiDraw(){
     <td style="white-space:nowrap">${esc(r.bqv_text || '')}</td><td>${esc(r.created_by || '')}<div class="sub" style="margin:0;font-size:11px">${esc(eiDate(r.created_on))}</div></td>
     <td>${esc(r.task_for || '')}</td><td>${esc(r.status || '')}${r.sub_status ? `<div class="sub" style="margin:0;font-size:11px">${esc(r.sub_status)}</div>` : ''}${r.is_open ? '' : '<div style="color:#b42318;font-size:11px">Closed / left the list</div>'}</td>
     <td style="white-space:nowrap">${esc(eiAgo(r.last_change) || r.timer_text || '')}</td>
-    <td><a href="${EI_URL}${encodeURIComponent(r.task_id)}" target="_blank" rel="noopener" class="btn sm sec" style="text-decoration:none">Open</a></td></tr>`).join('');
+    <td style="white-space:nowrap"><button class="btn sm" data-eiprof="${esc(r.task_id)}">Profile</button> <a href="${EI_URL}${encodeURIComponent(r.task_id)}" target="_blank" rel="noopener" class="btn sm sec" style="text-decoration:none" title="Open in Expert Internal">↗</a></td></tr>`).join('');
   pg.innerHTML = `<div style="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap">
       <div><h2>Expert Internal – Task List</h2><div class="sub" style="margin:0 0 4px">${eiSyncLine()}</div></div>
       <button class="btn" id="eiSync" ${EI.busy ? 'disabled' : ''}>${EI.busy ? 'Syncing…' : 'Sync now'}</button></div>
@@ -732,9 +732,94 @@ function eiDraw(){
   pg.querySelectorAll('[data-eist]').forEach(b => b.onclick = () => { EI.st = b.dataset.eist; EI.shown = 200; eiDraw(); });
   if ($('#eiMore')) $('#eiMore').onclick = () => { EI.shown += 200; eiDraw(); };
   $('#eiSync').onclick = eiSyncNow;
+  pg.querySelectorAll('[data-eiprof]').forEach(b => b.onclick = () => eiOpenProfile(+b.dataset.eiprof));
 }
+/* ---------- Expert Internal → Task Profile (22-12-2026) ----------
+   Same three parts as task_profile.php: Task Information, Task Flow and Assign Task. Read live from Expert Internal through
+   ei-task-sync; "Assign Task" submits Expert Internal's own form (as the Expert Internal login saved in Supabase), with
+   "(by <name> via ExpertOne)" added to the remark. Admin and Sub Admins only, like the Task List. */
+async function eiCall(body){
+  const s = (await sb.auth.getSession()).data.session;
+  const r = await fetch(SB_URL + '/functions/v1/ei-task-sync', {method: 'POST', headers: {'Authorization': 'Bearer ' + (s && s.access_token), 'apikey': SB_KEY, 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+async function eiOpenProfile(id){
+  EI.prof = {id, loading: true, data: null, err: '', cat: '', subs: [], sub: '', assign: '', remark: '', file: null, busy: false, block: ''};
+  eiDrawProfile();
+  try { EI.prof.data = await eiCall({profile: id}); } catch(e){ EI.prof.err = e.message || String(e); }
+  EI.prof.loading = false; if (current === 'ei_tasks' && EI.prof && EI.prof.id === id) eiDrawProfile();
+}
+function eiDrawProfile(){
+  const Q = EI.prof, d = Q.data, pg = $('#page'), row = EI.rows.concat(EI.closed).find(r => r.task_id === Q.id) || {};
+  const head = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+      <button class="btn sec" id="eiBack">← Task List</button>
+      <h2 style="margin:0;flex:1">Task Profile <span class="sub" style="font-size:14px">${esc(row.enq_no || '')} ${row.company ? '· ' + esc(row.company) : ''}</span></h2>
+      <a href="${EI_URL}${encodeURIComponent(Q.id)}" target="_blank" rel="noopener" class="btn sm sec" style="text-decoration:none">Open in Expert Internal</a></div>`;
+  if (Q.loading || Q.err || !d){
+    pg.innerHTML = head + (Q.err ? `<div class="note" style="color:#b42318">Could not open the task: ${esc(Q.err)}</div>` : '<div class="sub">Reading the task from Expert Internal…</div>');
+    $('#eiBack').onclick = eiBackToList; return;
+  }
+  const card = (t, b) => `<div style="border:1px solid #e4e7ec;border-radius:12px;padding:14px;background:#fff;min-width:0"><h3 style="margin:0 0 10px;font-size:16px">${t}</h3>${b}</div>`;
+  const info = d.info.map(x => `<div style="display:grid;grid-template-columns:42% 58%;gap:8px;padding:6px 0;border-bottom:1px solid #f2f4f7"><div class="sub" style="margin:0">${esc(x.k)}</div><div style="font-weight:600;overflow-wrap:anywhere">${x.k === 'Enquiry Type' && x.v ? `<span style="background:#d92d20;color:#fff;border-radius:6px;padding:2px 6px;font-size:12px">${esc(x.v)}</span>` : esc(x.v || '—')}</div></div>`).join('');
+  const flow = d.flow.length ? d.flow.map(f => `<div style="border-left:3px solid ${f.open ? '#12b76a' : '#d0d5dd'};padding:0 0 12px 12px;margin-left:4px">
+      <div style="display:flex;justify-content:space-between;gap:8px;background:#475467;color:#fff;border-radius:6px;padding:6px 10px;font-size:13px"><span>${esc(f.when)}</span><b>${esc(f.status)}</b></div>
+      <div style="padding:6px 2px 0;font-size:13.5px;line-height:1.5">
+        <div style="display:flex;justify-content:space-between"><b>${esc(f.sub || '')}</b>${f.open ? '<span style="color:#12b76a" title="Open">● open</span>' : ''}</div>
+        <div>${esc(f.to)}${f.dept ? ` – <span class="sub" style="margin:0">${esc(f.dept)}</span>` : ''}</div>
+        ${f.by ? `<div><span class="sub" style="margin:0">Created by:</span> ${esc(f.by)}</div>` : ''}
+        ${f.remark ? `<div><span class="sub" style="margin:0">Remark:</span> ${esc(f.remark)}</div>` : ''}
+        ${(f.prompts || []).map(p => `<div><span class="sub" style="margin:0">Prompt – ${esc(p.by)}:</span> ${esc(p.text)}</div>`).join('')}
+      </div></div>`).join('') : '<div class="sub">No flow yet.</div>';
+  const inp = 'width:100%;padding:8px 10px;border:1px solid #d0d5dd;border-radius:8px;font:inherit;box-sizing:border-box';
+  const form = !d.canAssign ? '<div class="sub">This task can no longer be assigned (it is closed in Expert Internal).</div>' : `
+    <label class="sub" style="margin:0">Category *</label><select id="eiCat" style="${inp};margin:4px 0 10px"><option value="">Select Category</option>${d.cats.map(c => `<option ${Q.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+    <label class="sub" style="margin:0">SubCategory *</label><select id="eiSub" style="${inp};margin:4px 0 10px" ${Q.cat ? '' : 'disabled'}><option value="">${Q.cat && !Q.subs.length ? 'Loading…' : 'Select SubCategory'}</option>${Q.subs.map(c => `<option ${Q.sub === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+    <label class="sub" style="margin:0">Assign To *</label><select id="eiTo" style="${inp};margin:4px 0 10px"><option value="">Select Assign To</option>${d.people.map(p => `<option value="${esc(p.v)}" ${Q.assign === p.v ? 'selected' : ''}>${esc(p.t)}</option>`).join('')}</select>
+    <label class="sub" style="margin:0">Priority (Hrs)</label><input value="${esc(d.prior || '4')}" readonly style="${inp};margin:4px 0 10px;background:#f9fafb">
+    <label class="sub" style="margin:0">Attach File</label><div style="display:flex;gap:8px;align-items:center;margin:4px 0 10px"><button class="btn sm sec" id="eiFileBtn" type="button">Choose file</button><span class="sub" style="margin:0;overflow-wrap:anywhere">${Q.file ? esc(Q.file.name) + ` <a href="#" id="eiFileX">remove</a>` : 'No file chosen'}</span></div>
+    <label class="sub" style="margin:0">Remarks *</label><textarea id="eiRem" rows="3" style="${inp};margin:4px 0 6px">${esc(Q.remark)}</textarea>
+    <div class="sub" style="margin:0 0 10px;font-size:12px">Goes to Expert Internal from the shared Expert Internal login, with "(by ${esc((P && P.name) || 'you')} via ExpertOne)" added to the remark.</div>
+    ${Q.block ? `<div class="note" style="color:#b42318;margin-bottom:8px">${esc(Q.block)}</div>` : ''}
+    <button class="btn" id="eiAssign" ${Q.busy || Q.block ? 'disabled' : ''} style="width:100%">${Q.busy ? 'Assigning…' : 'Assign Task'}</button>`;
+  pg.innerHTML = head + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;align-items:start">${card('Task Information', info)}${card('Task Flow', flow)}${card('Assign Task', form)}</div>`;
+  $('#eiBack').onclick = eiBackToList;
+  if (!d.canAssign) return;
+  const keep = () => { Q.remark = $('#eiRem').value; };
+  $('#eiRem').oninput = keep;
+  $('#eiTo').onchange = ev => { Q.assign = ev.target.value; };
+  $('#eiSub').onchange = ev => { Q.sub = ev.target.value; };
+  $('#eiCat').onchange = async ev => {
+    keep(); Q.cat = ev.target.value; Q.subs = []; Q.sub = ''; Q.block = ''; eiDrawProfile(); if (!Q.cat) return;
+    const cat = Q.cat;
+    try {
+      const [s, chk] = await Promise.all([eiCall({subcats: cat}), /^(Completed|Dropped)$/.test(cat) && d.enq_id ? eiCall({enqCheck: d.enq_id}) : null]);
+      if (Q.cat !== cat) return; Q.subs = s.subs || [];
+      if (chk && chk.alert) Q.block = 'Expert Internal needs the Sample Return updated for this enquiry before it can be ' + cat + '. Update it in Expert Internal first.';
+    } catch(e){ toast('Could not read the sub categories: ' + (e.message || e)); }
+    if (EI.prof === Q) eiDrawProfile();
+  };
+  $('#eiFileBtn').onclick = () => { const f = document.createElement('input'); f.type = 'file'; f.onchange = () => { const x = f.files[0]; if (!x) return; if (x.size > 8 * 1024 * 1024){ toast('File is over 8 MB.'); return; }
+    const r = new FileReader(); r.onload = () => { keep(); Q.file = {name: x.name, type: x.type || 'application/octet-stream', b64: String(r.result).split(',')[1] || ''}; eiDrawProfile(); }; r.readAsDataURL(x); }; f.click(); };
+  if ($('#eiFileX')) $('#eiFileX').onclick = ev => { ev.preventDefault(); keep(); Q.file = null; eiDrawProfile(); };
+  $('#eiAssign').onclick = async () => {
+    keep();
+    if (!Q.cat || !Q.sub || !Q.assign || !Q.remark.trim()){ toast('Fill Category, SubCategory, Assign To and Remarks.'); return; }
+    const who = (d.people.find(p => p.v === Q.assign) || {}).t || '';
+    if (!confirm(`Assign this task in Expert Internal?\n\n${Q.cat} → ${Q.sub}\nTo: ${who}\nRemarks: ${Q.remark.trim()}`)) return;
+    Q.busy = true; eiDrawProfile();
+    try {
+      await eiCall({assign: {task_id: Q.id, task_cat: Q.cat, sub_cat: Q.sub, assign: Q.assign, remark: Q.remark.trim(), file: Q.file}});
+      toast('Assigned to ' + who + ' in Expert Internal.');
+      EI.prof = null; eiSyncNow();
+    } catch(e){ Q.busy = false; toast('Not assigned: ' + (e.message || e)); if (EI.prof === Q) eiDrawProfile(); }
+  };
+}
+function eiBackToList(){ EI.prof = null; eiDraw(); }
+
 async function eiSyncNow(){
-  if (EI.busy) return; EI.busy = true; eiDraw();
+  if (EI.busy) return; EI.busy = true; if (!EI.prof) eiDraw();
   try {
     const s = (await sb.auth.getSession()).data.session;
     const r = await fetch(SB_URL + '/functions/v1/ei-task-sync', {method: 'POST', headers: {'Authorization': 'Bearer ' + (s && s.access_token), 'apikey': SB_KEY, 'Content-Type': 'application/json'}, body: '{}'});
@@ -742,15 +827,15 @@ async function eiSyncNow(){
     if (j.ok) toast(`Synced: ${j.rows} open tasks, ${j.added} new, ${j.closed} closed.`); else toast('Sync failed: ' + (j.error || ('HTTP ' + r.status)));
     await eiLoad();
   } catch(e){ toast('Sync failed: ' + (e.message || e)); }
-  EI.busy = false; if (current === 'ei_tasks') eiDraw();
+  EI.busy = false; if (current === 'ei_tasks' && !EI.prof) eiDraw();
 }
 async function renderEiTasks(){
   const pg = $('#page'); pg.innerHTML = '<h2>Expert Internal – Task List</h2><div class="sub">Loading…</div>';
   try { await eiLoad(); } catch(e){ pg.innerHTML = `<h2>Expert Internal – Task List</h2><div class="note">Could not load the tasks: ${esc(e.message || e)}</div>`; return; }
-  if (current === 'ei_tasks') eiDraw();
+  EI.prof = null; if (current === 'ei_tasks') eiDraw();
 }
 // keep the page fresh while it is open (the copy itself changes every 15 minutes)
-setInterval(async () => { if (current !== 'ei_tasks' || EI.busy || document.hidden) return; try { await eiLoad(); if (current === 'ei_tasks' && !(document.activeElement && document.activeElement.id === 'eiQ')) eiDraw(); } catch(e){} }, 5 * 60000);
+setInterval(async () => { if (current !== 'ei_tasks' || EI.busy || document.hidden) return; try { await eiLoad(); if (current === 'ei_tasks' && !EI.prof && !(document.activeElement && document.activeElement.id === 'eiQ')) eiDraw(); } catch(e){} }, 5 * 60000);
 
 /* ---------- Users & Access (admin) ---------- */
 let USERS = [];
