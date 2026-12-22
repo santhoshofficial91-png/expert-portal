@@ -388,7 +388,9 @@ sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && P) showLogin('You w
 window.addEventListener('storage', async () => { if (!P) return; const s = (await sb.auth.getSession()).data.session; if (!s) showLogin('You were signed out.'); });
 
 /* ---------- menu ---------- */
-function allowedViews(){ const v = myMods().map(m => MODULES[m].key); if (isAdmin()) v.push('access'); return v; }
+// Expert Internal task copy (22-12-2026): Admin and Sub Admins only (same rule as the ei_tasks table)
+const isEiUser = () => !!P && (P.role === 'Admin' || P.role === 'Sub Admin');
+function allowedViews(){ const v = myMods().map(m => MODULES[m].key); if (isAdmin()) v.push('access'); if (isEiUser()) v.push('ei_tasks'); return v; }
 const viewAllowed = k => allowedViews().includes(k);
 const defaultView = () => allowedViews()[0];
 const CHEV = '<svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>';
@@ -429,6 +431,7 @@ const GICON = {
   smp_io:'<svg class="gi" viewBox="0 0 24 24"><path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3"/></svg>',
   mat_dc:'<svg class="gi" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M12 15V8m-3 3 3-3 3 3"/></svg>',
   activity:'<svg class="gi" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>',
+  eint:'<svg class="gi" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8l1.5 1.5L12 7M8 13l1.5 1.5L12 12M14 8h2M14 13h2M8 18h8"/></svg>',
   other:'<svg class="gi" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/></svg>'
 };
 const OUT_BASE = [{k:'dashboard',label:'Dashboard'},{k:'outstanding',label:'Outstanding'},{k:'billing',label:'Billing'},{k:'collection',label:'Collection'},{k:'chat',label:'Chat'},{k:'edits',label:'Edit History'},{k:'activity',label:'Activity log'}];
@@ -532,6 +535,8 @@ function buildNav(){
   // 7 Accounts: customer outstanding, collection, billing, receipt, payment, journal, ledgers
   const acc = [get('daybook'), get('ledgers'), get('outstanding'), get('enq_exp'), get('cus_out'), get('collection'), vch('mat_rcpt', 'rcpt_new'), vch('mat_pay', 'pay_new'), vch('mat_jv', 'jv_new'), vch('mat_ct', 'ct_new'), vch('mat_sj', 'sj_new')].filter(Boolean);
   if (acc.length) h += groupHTML('accounts', 'Accounts', sub(acc), anyOn(acc));
+  // 7b Expert Internal (22-12-2026): copy of expertinternal.in's task list, refreshed every 15 minutes
+  if (viewAllowed('ei_tasks')) h += groupHTML('eint', 'Expert Internal', `<button class="si ${current === 'ei_tasks' ? 'on' : ''}" data-v="ei_tasks">Task List</button>`, current === 'ei_tasks');
   // 8 Admin: create, users & access, backup, send alert (WhatsApp + payment mail), edit history, activity log
   const cr = get('create'), bk = get('backup'), al = ['wa', 'mail'].map(get).filter(Boolean), lg = ['edits', 'activity'].map(get).filter(Boolean);
   let ai = cr ? itemHTML('outstanding', cr) : '';
@@ -640,9 +645,112 @@ function openView(k){
     frameMod = null; frameReady = false;
     $('#frame').classList.add('hide'); $('#frame').src = 'about:blank';
     const pg = $('#page'); pg.classList.remove('hide'); renderAccess();
+  } else if (k === 'ei_tasks'){
+    frameMod = null; frameReady = false;
+    $('#frame').classList.add('hide'); $('#frame').src = 'about:blank';
+    $('#page').classList.remove('hide'); renderEiTasks();
   }
   buildNav(); try { updateBadge(); } catch(e){}
 }
+
+/* ---------- Expert Internal → Task List (22-12-2026) ----------
+   Read-only copy of expertinternal.in/task_list.php. The ei-task-sync function signs in there every 15 minutes
+   and saves each task in public.ei_tasks. "Open" goes to the task's page in Expert Internal. */
+const EI = {rows: [], closed: [], log: null, lastOk: null, st: '', tf: '', q: '', showClosed: false, shown: 200, busy: false};
+const EI_URL = 'https://expertinternal.in/task_profile.php?task_id=';
+const eiDate = d => { if (!d) return ''; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d); return m ? `${m[3]}-${m[2]}-${m[1]}` : d; };
+const eiWhen = iso => { if (!iso) return ''; const d = new Date(iso); return d.toLocaleString('en-IN', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit', hour12:true}); };
+function eiAgo(iso){
+  if (!iso) return '';
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 90) return 'just now';
+  const m = Math.round(s / 60); if (m < 60) return m + ' min ago';
+  const h = Math.floor(m / 60); if (h < 24) return h + ' hr ' + (m % 60) + ' min ago';
+  const d = Math.floor(h / 24); return d + (d === 1 ? ' day ago' : ' days ago');
+}
+async function eiFetchAll(open){
+  const out = [];
+  for (let from = 0; ; from += 1000){
+    let q = sb.from('ei_tasks').select('*').eq('is_open', open);
+    if (!open) q = q.gte('closed_seen', new Date(Date.now() - 30 * 864e5).toISOString());
+    const {data, error} = await q.order('last_change', {ascending: false, nullsFirst: false}).order('task_id', {ascending: false}).range(from, from + 999);
+    if (error) throw error;
+    out.push(...(data || [])); if (!data || data.length < 1000) break;
+  }
+  return out;
+}
+async function eiLoad(){
+  const [rows, log, ok] = await Promise.all([
+    eiFetchAll(true),
+    sb.from('ei_sync_log').select('*').order('at', {ascending: false}).limit(1).maybeSingle(),
+    sb.from('ei_sync_log').select('at,rows_read').eq('ok', true).order('at', {ascending: false}).limit(1).maybeSingle()
+  ]);
+  EI.rows = rows; EI.log = log.data || null; EI.lastOk = ok.data || null;
+  if (EI.showClosed) EI.closed = await eiFetchAll(false);
+}
+function eiSyncLine(){
+  const l = EI.log, ok = EI.lastOk;
+  if (!l) return '<span>Not synced yet. The first sync runs within 15 minutes once the Expert Internal login is saved in Supabase.</span>';
+  const last = ok ? `Last sync: <b>${esc(eiWhen(ok.at))}</b> (${esc(eiAgo(ok.at))}) – ${ok.rows_read} open tasks read. Runs every 15 minutes.` : 'No successful sync yet.';
+  return last + (l.ok ? '' : `<div style="color:#b42318;margin-top:4px">Last try failed (${esc(eiWhen(l.at))}): ${esc(l.msg || '')}</div>`);
+}
+function eiFiltered(){
+  const src = EI.showClosed ? EI.rows.concat(EI.closed) : EI.rows, q = EI.q.trim().toLowerCase();
+  return src.filter(r => (!EI.st || r.status === EI.st) && (!EI.tf || r.task_for === EI.tf) &&
+    (!q || [r.enq_no, r.company, r.product, r.created_by, r.task_for, r.status, r.sub_status].some(x => String(x || '').toLowerCase().includes(q))));
+}
+function eiDraw(){
+  const pg = $('#page'), all = EI.showClosed ? EI.rows.concat(EI.closed) : EI.rows;
+  const count = (k, v) => all.filter(r => r[k] === v).length;
+  const statuses = [...new Set(all.map(r => r.status).filter(Boolean))].sort((a, b) => count('status', b) - count('status', a));
+  const people = [...new Set(all.map(r => r.task_for).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const list = eiFiltered(), show = list.slice(0, EI.shown);
+  const chips = statuses.map(s => `<button class="btn sm ${EI.st === s ? '' : 'sec'}" data-eist="${esc(s)}" style="margin:0 6px 6px 0">${esc(s)} <b>${count('status', s)}</b></button>`).join('');
+  const rows = show.map((r, i) => `<tr${r.is_open ? '' : ' style="opacity:.55"'}>
+    <td>${i + 1}</td><td><b>${esc(r.enq_no || '')}</b></td><td>${esc(r.company || '')}</td><td>${esc(r.product || '')}</td>
+    <td style="white-space:nowrap">${esc(r.bqv_text || '')}</td><td>${esc(r.created_by || '')}<div class="sub" style="margin:0;font-size:11px">${esc(eiDate(r.created_on))}</div></td>
+    <td>${esc(r.task_for || '')}</td><td>${esc(r.status || '')}${r.sub_status ? `<div class="sub" style="margin:0;font-size:11px">${esc(r.sub_status)}</div>` : ''}${r.is_open ? '' : '<div style="color:#b42318;font-size:11px">Closed / left the list</div>'}</td>
+    <td style="white-space:nowrap">${esc(eiAgo(r.last_change) || r.timer_text || '')}</td>
+    <td><a href="${EI_URL}${encodeURIComponent(r.task_id)}" target="_blank" rel="noopener" class="btn sm sec" style="text-decoration:none">Open</a></td></tr>`).join('');
+  pg.innerHTML = `<div style="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap">
+      <div><h2>Expert Internal – Task List</h2><div class="sub" style="margin:0 0 4px">${eiSyncLine()}</div></div>
+      <button class="btn" id="eiSync" ${EI.busy ? 'disabled' : ''}>${EI.busy ? 'Syncing…' : 'Sync now'}</button></div>
+    <div style="margin:12px 0 6px">${chips}${EI.st ? '<button class="btn sm sec" data-eist="" style="margin:0 6px 6px 0">All statuses</button>' : ''}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+      <input id="eiQ" type="text" placeholder="Search enquiry no, company, product, person…" value="${esc(EI.q)}" style="flex:1;min-width:220px;padding:8px 10px;border:1px solid #d0d5dd;border-radius:8px">
+      <select id="eiTf" style="padding:8px 10px;border:1px solid #d0d5dd;border-radius:8px"><option value="">Task for: everyone</option>${people.map(p => `<option ${EI.tf === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>
+      <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="eiClosed" ${EI.showClosed ? 'checked' : ''}> Show tasks closed in the last 30 days</label>
+    </div>
+    <div class="sub" style="margin:0 0 8px">${list.length} task${list.length === 1 ? '' : 's'}${list.length > show.length ? ` – showing the first ${show.length}` : ''}</div>
+    <div style="overflow:auto"><table><thead><tr><th>#</th><th>Enq No</th><th>Company</th><th>Product</th><th>Budget - Qty - Value</th><th>Created by</th><th>Task for</th><th>Status - Sub status</th><th>Last change</th><th></th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="10" class="sub">No tasks.</td></tr>'}</tbody></table></div>
+    ${list.length > show.length ? '<div style="text-align:center;margin:12px 0"><button class="btn sec" id="eiMore">Show 200 more</button></div>' : ''}`;
+  const qi = $('#eiQ');
+  qi.oninput = () => { EI.q = qi.value; EI.shown = 200; const pos = qi.selectionStart; eiDraw(); const n = $('#eiQ'); n.focus(); try { n.setSelectionRange(pos, pos); } catch(e){} };
+  $('#eiTf').onchange = ev => { EI.tf = ev.target.value; EI.shown = 200; eiDraw(); };
+  $('#eiClosed').onchange = async ev => { EI.showClosed = ev.target.checked; if (EI.showClosed && !EI.closed.length){ try { EI.closed = await eiFetchAll(false); } catch(e){ toast('Could not load closed tasks: ' + (e.message || e)); } } eiDraw(); };
+  pg.querySelectorAll('[data-eist]').forEach(b => b.onclick = () => { EI.st = b.dataset.eist; EI.shown = 200; eiDraw(); });
+  if ($('#eiMore')) $('#eiMore').onclick = () => { EI.shown += 200; eiDraw(); };
+  $('#eiSync').onclick = eiSyncNow;
+}
+async function eiSyncNow(){
+  if (EI.busy) return; EI.busy = true; eiDraw();
+  try {
+    const s = (await sb.auth.getSession()).data.session;
+    const r = await fetch(SB_URL + '/functions/v1/ei-task-sync', {method: 'POST', headers: {'Authorization': 'Bearer ' + (s && s.access_token), 'apikey': SB_KEY, 'Content-Type': 'application/json'}, body: '{}'});
+    const j = await r.json().catch(() => ({}));
+    if (j.ok) toast(`Synced: ${j.rows} open tasks, ${j.added} new, ${j.closed} closed.`); else toast('Sync failed: ' + (j.error || ('HTTP ' + r.status)));
+    await eiLoad();
+  } catch(e){ toast('Sync failed: ' + (e.message || e)); }
+  EI.busy = false; if (current === 'ei_tasks') eiDraw();
+}
+async function renderEiTasks(){
+  const pg = $('#page'); pg.innerHTML = '<h2>Expert Internal – Task List</h2><div class="sub">Loading…</div>';
+  try { await eiLoad(); } catch(e){ pg.innerHTML = `<h2>Expert Internal – Task List</h2><div class="note">Could not load the tasks: ${esc(e.message || e)}</div>`; return; }
+  if (current === 'ei_tasks') eiDraw();
+}
+// keep the page fresh while it is open (the copy itself changes every 15 minutes)
+setInterval(async () => { if (current !== 'ei_tasks' || EI.busy || document.hidden) return; try { await eiLoad(); if (current === 'ei_tasks' && !(document.activeElement && document.activeElement.id === 'eiQ')) eiDraw(); } catch(e){} }, 5 * 60000);
 
 /* ---------- Users & Access (admin) ---------- */
 let USERS = [];
