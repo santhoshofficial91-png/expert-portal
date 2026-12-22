@@ -1040,8 +1040,11 @@ function autoGlobalHTML(){
 /* mail attachments (Santhosh 21-12-2026: "sometimes the invoice does not attach"): the file box used to sit inside the page, and when the
    page was redrawn (data arriving from other users) while the Windows file window was open, the picked file went to a box that no longer
    existed. Now one file box lives outside the page and is never redrawn. */
+// the portal shell reads this: while a file is being picked or is attached but not sent yet, it must not refresh the page (the picked file would be lost)
+window.FILEBUSY = 0; window.ATTBUSY = () => (window.FILEBUSY && Date.now() - window.FILEBUSY < 600000) || !!(F && ((F.matt || []).length || F.mattBusy || (F.mansFiles || []).length));
 const MAIL_FILE = (() => { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.style.cssText = 'position:fixed;left:-9999px;width:1px;height:1px;opacity:0';
-  i.addEventListener('change', () => { const k = i.dataset.k, files = [...i.files]; i.value = ''; if (!files.length) return;
+  i.addEventListener('cancel', () => { window.FILEBUSY = 0; });
+  i.addEventListener('change', () => { const k = i.dataset.k, files = [...i.files]; i.value = ''; window.FILEBUSY = 0; if (!files.length) return;
     if (k === 'matt'){ F.mattBusy = true; forceRender = true; render(); }
     Promise.all(files.map(f => new Promise(res => { const r = new FileReader(); r.onload = () => res({name:f.name, size:f.size, type:f.type || 'application/pdf', b64:String(r.result).split(',')[1] || ''}); r.onerror = () => res(null); r.readAsDataURL(f); })))
       .then(list => { const ok = list.filter(Boolean); if (ok.length < files.length) toast('Some files could not be read – pick them again.');
@@ -6290,7 +6293,7 @@ function viewTxVch(){
     ${typeCard}${W.q.map(txCard).join('')}${foot}${histH}${others}`;
 }
 const TXACT = {
-  filePick:t => { MAIL_FILE.dataset.k = t.dataset.k; MAIL_FILE.accept = t.dataset.acc || ''; MAIL_FILE.click(); },
+  filePick:t => { window.FILEBUSY = Date.now(); MAIL_FILE.dataset.k = t.dataset.k; MAIL_FILE.accept = t.dataset.acc || ''; MAIL_FILE.click(); },
   txGrp:t => { const o = F.txOpen || (F.txOpen = {}), k = t.dataset.k; o[k] = !o[k]; forceRender = true; render(); },
   txDel:t => { const W = txW(); W.q.splice(+t.dataset.i, 1); forceRender = true; render(); },
   txRe:async t => { const c = txW().q[+t.dataset.i]; if (!c || c.busy || !c.file) return; c.busy = true; c.err = ''; forceRender = true; render(); try { txFromAI(c, await aiDoc(c.file, 'wages')); } catch(e){ c.err = e.message || String(e); } c.busy = false; forceRender = true; render(); txTick(); },
@@ -7555,8 +7558,14 @@ const DINV_BUSY = {};
 async function dlvInvFiles(id){ if (!Store.sb) return []; const q = await Store.sb.storage.from('pr-files').list('dlvinv/' + id, {limit:100, sortBy:{column:'created_at', order:'asc'}}); if (q.error) throw q.error; return (q.data || []).filter(f => f.name && f.id); }
 async function dlvMailCall(body){
   const ss = (await Store.sb.auth.getSession()).data.session; if (!ss) throw new Error('Please sign in again.');
-  const r = await fetch(SB.url + '/functions/v1/dlv-mail', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + ss.access_token, apikey:SB.key}, body:JSON.stringify(body)});
-  const j = await r.json().catch(() => ({})); if (!j.ok) throw new Error(j.error || 'mail not sent'); return j;
+  // a 502/503/504 means the server stopped before it sent anything (Gmail dropped the connection): try again by itself, up to 3 times
+  let r, j = {};
+  for (let k = 0; k < 3; k++){
+    r = await fetch(SB.url + '/functions/v1/dlv-mail', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + ss.access_token, apikey:SB.key}, body:JSON.stringify(body)}).catch(() => null);
+    if (r && ![502, 503, 504].includes(r.status)) break;
+    await new Promise(x => setTimeout(x, 1500));
+  }
+  j = r ? await r.json().catch(() => ({})) : {}; if (!j.ok) throw new Error(j.error || 'mail not sent – please try again'); return j;
 }
 // the SO in the app's print format as a PDF (base64), for the invoice request mail
 let H2P = null;
@@ -7657,8 +7666,8 @@ const DINVACT = {
       if (FIN_ID !== S.me) Store.set('chats', uid('c'), {from:S.me, to:FIN_ID, text:`🧾 Invoice request for ${d.no} (${d.party}${d.soNo ? ' · ' + d.soNo : ''}). Open Delivery Request → Invoice Requests.`, at:nowISO()}).catch(() => {});
       await logAct('Delivery', `Invoice requested for ${d.no}`); close(); toastOk(`${d.no}: invoice request sent to finance@.`); forceRender = true; render(); };
     o.querySelector('#dir_rm').focus(); },
-  dlvInvUp:t => { const id = t.dataset.id; const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'application/pdf,.pdf,image/*'; inp.style.display = 'none'; document.body.appendChild(inp);
-    inp.onchange = async () => { const f = inp.files && inp.files[0]; inp.remove(); if (!f) return; const pdf = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name), img = /^image\//.test(f.type);
+  dlvInvUp:t => { const id = t.dataset.id; window.FILEBUSY = Date.now(); const inp = document.createElement('input'); inp.addEventListener('cancel', () => { window.FILEBUSY = 0; }); inp.type = 'file'; inp.accept = 'application/pdf,.pdf,image/*'; inp.style.display = 'none'; document.body.appendChild(inp);
+    inp.onchange = async () => { const f = inp.files && inp.files[0]; inp.remove(); window.FILEBUSY = 0; if (!f) return; const pdf = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name), img = /^image\//.test(f.type);
       if (!pdf && !img){ toast('Attach a PDF or a photo of the invoice.'); return; } if (f.size > 10485760){ toast('The file is over 10 MB.'); return; }
       let nm = Date.now().toString(36) + '_' + String(f.name).replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80); if (pdf && !/\.pdf$/i.test(nm)) nm += '.pdf';
       const q = await Store.sb.storage.from('pr-files').upload('dlvinv/' + id + '/' + nm, f, {contentType:f.type || (pdf ? 'application/pdf' : 'image/jpeg'), upsert:false});

@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261222055707';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261222062212';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -885,7 +885,9 @@ function busyTyping(){
 // Santhosh, 02-12-2026: every user's page refreshes itself every 15 minutes (also without a new build), only while idle
 // (no click / key for a minute, nothing being typed) or in the background, so no half-filled form is lost.
 const LOADED_AT = Date.now(), AUTO_REFRESH = 15 * 60e3;
-function quietGo(){ const due = NEWBUILD || Date.now() - LOADED_AT >= AUTO_REFRESH; if (!due) return; if (document.hidden || (Date.now() - LASTACT > 60e3 && !busyTyping())) location.replace(location.pathname + '?v=' + (NEWBUILD || BUILD) + '&r=' + Date.now() + location.hash); }
+// a file being picked / attached in the page (window.ATTBUSY of the module): never refresh then, even in the background, or the file is lost
+function fileBusy(){ try { const w = $('#frame').contentWindow; return !!(w && w.ATTBUSY && w.ATTBUSY()); } catch(e){ return false; } }
+function quietGo(){ const due = NEWBUILD || Date.now() - LOADED_AT >= AUTO_REFRESH; if (!due) return; if (fileBusy()) return; if (document.hidden || (Date.now() - LASTACT > 60e3 && !busyTyping())) location.replace(location.pathname + '?v=' + (NEWBUILD || BUILD) + '&r=' + Date.now() + location.hash); }
 async function checkBuild(){
   if (!QUIET_UPDATES || NEWBUILD) { quietGo(); return; }
   try { const r = await fetch(location.pathname + '?nocache=' + Date.now(), {cache: 'no-store'}); const m = /const BUILD = '(\d+)'/.exec(await r.text()); if (m && m[1] !== BUILD) NEWBUILD = m[1]; } catch(e){}

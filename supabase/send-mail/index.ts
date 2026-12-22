@@ -222,7 +222,7 @@ async function checkReplies(list: { id: string; t: any }[]) {
 }
 async function checkRepliesIn(S: Snd, list: { id: string; t: any }[]) {
   const MAIL_USER = S.user;
-  const cl = new ImapFlow({ host: 'imap.gmail.com', port: 993, secure: true, auth: { user: S.user, pass: S.pass }, logger: false });
+  const cl = new ImapFlow({ host: 'imap.gmail.com', port: 993, secure: true, auth: { user: S.user, pass: S.pass }, logger: false }); cl.on('error', (e: any) => console.log('imap error', e && e.message));
   await cl.connect();
   let found = 0;
   try {

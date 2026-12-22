@@ -149,7 +149,7 @@ const fresh = (txt: string) => {
 };
 async function checkReplies(list: { id: string; t: any }[]) {
   if (!list.length || !MAIL_PASS) return 0;
-  const cl = new ImapFlow({ host: 'imap.gmail.com', port: 993, secure: true, auth: { user: MAIL_USER, pass: MAIL_PASS }, logger: false });
+  const cl = new ImapFlow({ host: 'imap.gmail.com', port: 993, secure: true, auth: { user: MAIL_USER, pass: MAIL_PASS }, logger: false }); cl.on('error', (e: any) => console.log('imap error', e && e.message));
   await cl.connect(); let found = 0;
   try {
     const boxes = await cl.list(); const box = boxes.find((b: any) => b.specialUse === '\\All')?.path || '[Gmail]/All Mail';

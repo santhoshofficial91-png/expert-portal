@@ -885,7 +885,9 @@ function busyTyping(){
 // Santhosh, 02-12-2026: every user's page refreshes itself every 15 minutes (also without a new build), only while idle
 // (no click / key for a minute, nothing being typed) or in the background, so no half-filled form is lost.
 const LOADED_AT = Date.now(), AUTO_REFRESH = 15 * 60e3;
-function quietGo(){ const due = NEWBUILD || Date.now() - LOADED_AT >= AUTO_REFRESH; if (!due) return; if (document.hidden || (Date.now() - LASTACT > 60e3 && !busyTyping())) location.replace(location.pathname + '?v=' + (NEWBUILD || BUILD) + '&r=' + Date.now() + location.hash); }
+// a file being picked / attached in the page (window.ATTBUSY of the module): never refresh then, even in the background, or the file is lost
+function fileBusy(){ try { const w = $('#frame').contentWindow; return !!(w && w.ATTBUSY && w.ATTBUSY()); } catch(e){ return false; } }
+function quietGo(){ const due = NEWBUILD || Date.now() - LOADED_AT >= AUTO_REFRESH; if (!due) return; if (fileBusy()) return; if (document.hidden || (Date.now() - LASTACT > 60e3 && !busyTyping())) location.replace(location.pathname + '?v=' + (NEWBUILD || BUILD) + '&r=' + Date.now() + location.hash); }
 async function checkBuild(){
   if (!QUIET_UPDATES || NEWBUILD) { quietGo(); return; }
   try { const r = await fetch(location.pathname + '?nocache=' + Date.now(), {cache: 'no-store'}); const m = /const BUILD = '(\d+)'/.exec(await r.text()); if (m && m[1] !== BUILD) NEWBUILD = m[1]; } catch(e){}

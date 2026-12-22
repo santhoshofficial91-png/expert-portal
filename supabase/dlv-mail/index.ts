@@ -50,7 +50,7 @@ const fdate = (d: string) => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(d || '');
 // the request mail as it sits in finance@'s mailbox: Gmail can give it its own Message-ID on sending, so the reply
 // must point at the ID Gmail really stored (else Gmail starts a new thread)
 async function findMsg(subject: string, sentId: string) {
-  const cl = new ImapFlow({ host: 'imap.gmail.com', port: 993, secure: true, auth: { user: FIN_FROM, pass: FIN_PASS }, logger: false });
+  const cl = new ImapFlow({ host: 'imap.gmail.com', port: 993, secure: true, auth: { user: FIN_FROM, pass: FIN_PASS }, logger: false }); cl.on('error', (e: any) => console.log('imap error', e && e.message));
   await cl.connect();
   try {
     const boxes = await cl.list(), all = boxes.find((b: any) => b.specialUse === '\\All')?.path || '[Gmail]/All Mail';
@@ -79,7 +79,7 @@ Deno.serve(async (req) => {
       if (!s || s.v !== ck) return json({ error: 'Bad key' }, 401);
       const fid = new URL(req.url).searchParams.get('find');
       const lst = new URL(req.url).searchParams.get('list');
-      if (lst) { const cl = new ImapFlow({ host: 'imap.gmail.com', port: 993, secure: true, auth: { user: FIN_FROM, pass: FIN_PASS }, logger: false }); await cl.connect(); const out: any[] = [];
+      if (lst) { const cl = new ImapFlow({ host: 'imap.gmail.com', port: 993, secure: true, auth: { user: FIN_FROM, pass: FIN_PASS }, logger: false }); cl.on('error', (e: any) => console.log('imap error', e && e.message)); await cl.connect(); const out: any[] = [];
         try { const boxes = await cl.list(), all = boxes.find((b: any) => b.specialUse === '\\All')?.path || '[Gmail]/All Mail'; const lock = await cl.getMailboxLock(all);
           try { const uids = (await cl.search({ subject: lst }, { uid: true })) || []; for await (const m of cl.fetch((uids as number[]).slice(-10), { envelope: true, threadId: true, headers: ['in-reply-to', 'references'] }, { uid: true })) out.push({ subj: m.envelope?.subject, from: m.envelope?.from?.[0]?.address, id: m.envelope?.messageId, irt: m.envelope?.inReplyTo, thread: String(m.threadId), h: m.headers ? new TextDecoder().decode(m.headers) : '' }); } finally { lock.release(); } }
         finally { await cl.logout().catch(() => {}); } return json(out); }
@@ -150,7 +150,9 @@ Deno.serve(async (req) => {
       const EQ = [...new Set([...enqOf([si?.enq, ...sl.map((l) => l.enq)], sl.map((l) => l.name)), ...EQ0])];
       // same subject as the request (only "Re: " in front) and pointing at the request mail, so Gmail keeps it in one thread
       const subject = /^re:/i.test(iv.subject || '') ? iv.subject : 'Re: ' + (iv.subject || `Invoice Request – ${d.no}`);
-      let found: any = null; try { found = await findMsg(String(iv.subject || ''), iv.msgId); } catch (e) { console.log('imap', (e as Error).message); }
+      let found: any = null;
+      // Gmail sometimes drops the mailbox connection: try twice, each with a time limit; the mail goes out either way
+      for (let k = 0; k < 2 && !found; k++) { try { found = await Promise.race([findMsg(String(iv.subject || ''), iv.msgId), new Promise((_, no) => setTimeout(() => no(new Error('mailbox lookup timed out')), 9000))]); } catch (e) { console.log('imap', (e as Error).message); } }
       const parent = (found && found.id) || iv.msgId, refs = [...new Set([...String((found && found.refs) || '').split(/\s+/).filter((x: string) => /^<.+>$/.test(x)), parent])];
       const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p('Dear Delivery Team,') +
         p(`The invoice${invNo ? ' <b>' + E(invNo) + '</b>' : ''} for delivery request <b>${E(d.no)}</b> (${E(d.party)}) is ready.`) + p(`ENQ: ${E(EQ.join(', ') || 'not given')}`) +
