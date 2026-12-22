@@ -686,6 +686,7 @@ async function eiLoad(){
     sb.from('ei_sync_log').select('at,rows_read').eq('ok', true).order('at', {ascending: false}).limit(1).maybeSingle()
   ]);
   EI.rows = rows; EI.log = log.data || null; EI.lastOk = ok.data || null;
+  try { const uid = (await sb.auth.getSession()).data.session?.user?.id; const {data} = await sb.from('ei_links').select('ei_code,ei_name,linked_at').eq('user_id', uid).maybeSingle(); EI.link = data || null; } catch(e){ EI.link = null; }
   if (EI.showClosed) EI.closed = await eiFetchAll(false);
 }
 function eiSyncLine(){
@@ -714,7 +715,8 @@ function eiDraw(){
     <td style="white-space:nowrap"><button class="btn sm" data-eiprof="${esc(r.task_id)}">Profile</button> <a href="${EI_URL}${encodeURIComponent(r.task_id)}" target="_blank" rel="noopener" class="btn sm sec" style="text-decoration:none" title="Open in Expert Internal">↗</a></td></tr>`).join('');
   pg.innerHTML = `<div style="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap">
       <div><h2>Expert Internal – Task List</h2><div class="sub" style="margin:0 0 4px">${eiSyncLine()}</div></div>
-      <button class="btn" id="eiSync" ${EI.busy ? 'disabled' : ''}>${EI.busy ? 'Syncing…' : 'Sync now'}</button></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${eiLinkBox()}<button class="btn" id="eiSync" ${EI.busy ? 'disabled' : ''}>${EI.busy ? 'Syncing…' : 'Sync now'}</button></div></div>
+    ${EI.linkForm ? eiLinkForm() : ''}
     <div style="margin:12px 0 6px">${chips}${EI.st ? '<button class="btn sm sec" data-eist="" style="margin:0 6px 6px 0">All statuses</button>' : ''}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
       <input id="eiQ" type="text" placeholder="Search enquiry no, company, product, person…" value="${esc(EI.q)}" style="flex:1;min-width:220px;padding:8px 10px;border:1px solid #d0d5dd;border-radius:8px">
@@ -733,11 +735,52 @@ function eiDraw(){
   if ($('#eiMore')) $('#eiMore').onclick = () => { EI.shown += 200; eiDraw(); };
   $('#eiSync').onclick = eiSyncNow;
   pg.querySelectorAll('[data-eiprof]').forEach(b => b.onclick = () => eiOpenProfile(+b.dataset.eiprof));
+  eiLinkWire();
 }
 /* ---------- Expert Internal → Task Profile (22-12-2026) ----------
    Same three parts as task_profile.php: Task Information, Task Flow and Assign Task. Read live from Expert Internal through
    ei-task-sync; "Assign Task" submits Expert Internal's own form (as the Expert Internal login saved in Supabase), with
    "(by <name> via ExpertOne)" added to the remark. Admin and Sub Admins only, like the Task List. */
+
+/* Each user links their OWN Expert Internal account once (22-12-2026): code + password are checked by a test sign-in in
+   Expert Internal; the password is kept only in Supabase Vault (nobody can read it, the Admin neither). Assign Task then goes
+   from that account, so Expert Internal shows the change under the user's own user ID. */
+function eiLinkBox(){
+  const L = EI.link;
+  return L ? `<span class="sub" style="margin:0;font-size:13px">Expert Internal account: <b>${esc(L.ei_name || L.ei_code)}</b></span> <button class="btn sm sec" id="eiLinkOpen">Change</button>`
+           : `<button class="btn sm" id="eiLinkOpen" style="background:#dc6803">Link my Expert Internal account</button>`;
+}
+function eiLinkForm(){
+  const inp = 'padding:8px 10px;border:1px solid #d0d5dd;border-radius:8px;font:inherit;min-width:180px;flex:1;width:auto;max-width:280px;margin:0';
+  return `<div style="border:1px solid #fedf89;background:#fffaeb;border-radius:12px;padding:14px;margin:10px 0">
+    <b>Link your Expert Internal account</b>
+    <div class="sub" style="margin:4px 0 10px">Type the code and password you use to sign in to expertinternal.in. ExpertOne signs in once to check them. The password is stored encrypted and nobody can see it. Tasks you assign from ExpertOne then show in Expert Internal under your own user ID.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <input id="eiLkCode" placeholder="Expert Internal code" autocomplete="off" value="${esc(EI.link ? EI.link.ei_code : '')}" style="${inp}">
+      <input id="eiLkPwd" type="password" placeholder="Password" autocomplete="new-password" style="${inp}">
+      <button class="btn" id="eiLkSave" ${EI.linkBusy ? 'disabled' : ''}>${EI.linkBusy ? 'Checking…' : 'Link'}</button>
+      <button class="btn sec" id="eiLkCancel">Cancel</button>
+      ${EI.link ? '<button class="btn sec" id="eiLkRemove" style="color:#b42318">Unlink</button>' : ''}
+    </div></div>`;
+}
+function eiLinkWire(){
+  if ($('#eiLinkOpen')) $('#eiLinkOpen').onclick = () => { EI.linkForm = !EI.linkForm; eiDraw(); if (EI.linkForm && $('#eiLkCode')) $('#eiLkCode').focus(); };
+  if (!EI.linkForm) return;
+  $('#eiLkCancel').onclick = () => { EI.linkForm = false; eiDraw(); };
+  $('#eiLkSave').onclick = async () => {
+    const code = $('#eiLkCode').value.trim(), pwd = $('#eiLkPwd').value;
+    if (!code || !pwd){ toast('Type the code and the password.'); return; }
+    EI.linkBusy = true; eiDraw(); $('#eiLkCode').value = code;
+    try { const j = await eiCall({link: {code, pwd}}); EI.link = {ei_code: code, ei_name: j.name}; EI.linkForm = false; toast('Linked: ' + j.name); }
+    catch(e){ toast('Not linked: ' + (e.message || e)); }
+    EI.linkBusy = false; if (current === 'ei_tasks' && !EI.prof) eiDraw();
+  };
+  if ($('#eiLkRemove')) $('#eiLkRemove').onclick = async () => {
+    if (!confirm('Unlink your Expert Internal account? You will not be able to assign tasks from ExpertOne until you link it again.')) return;
+    try { await eiCall({unlink: true}); EI.link = null; EI.linkForm = false; toast('Unlinked.'); } catch(e){ toast('Could not unlink: ' + (e.message || e)); }
+    eiDraw();
+  };
+}
 async function eiCall(body){
   const s = (await sb.auth.getSession()).data.session;
   const r = await fetch(SB_URL + '/functions/v1/ei-task-sync', {method: 'POST', headers: {'Authorization': 'Bearer ' + (s && s.access_token), 'apikey': SB_KEY, 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
@@ -780,9 +823,9 @@ function eiDrawProfile(){
     <label class="sub" style="margin:0">Priority (Hrs)</label><input value="${esc(d.prior || '4')}" readonly style="${inp};margin:4px 0 10px;background:#f9fafb">
     <label class="sub" style="margin:0">Attach File</label><div style="display:flex;gap:8px;align-items:center;margin:4px 0 10px"><button class="btn sm sec" id="eiFileBtn" type="button">Choose file</button><span class="sub" style="margin:0;overflow-wrap:anywhere">${Q.file ? esc(Q.file.name) + ` <a href="#" id="eiFileX">remove</a>` : 'No file chosen'}</span></div>
     <label class="sub" style="margin:0">Remarks *</label><textarea id="eiRem" rows="3" style="${inp};margin:4px 0 6px">${esc(Q.remark)}</textarea>
-    <div class="sub" style="margin:0 0 10px;font-size:12px">Goes to Expert Internal from the shared Expert Internal login, with "(by ${esc((P && P.name) || 'you')} via ExpertOne)" added to the remark.</div>
+    <div class="sub" style="margin:0 0 10px;font-size:12px">${EI.link ? `Goes to Expert Internal from your account <b>${esc(EI.link.ei_name || EI.link.ei_code)}</b>.` : 'Link your Expert Internal account first (Task List → Link my Expert Internal account).'}</div>
     ${Q.block ? `<div class="note" style="color:#b42318;margin-bottom:8px">${esc(Q.block)}</div>` : ''}
-    <button class="btn" id="eiAssign" ${Q.busy || Q.block ? 'disabled' : ''} style="width:100%">${Q.busy ? 'Assigning…' : 'Assign Task'}</button>`;
+    <button class="btn" id="eiAssign" ${Q.busy || Q.block || !EI.link ? 'disabled' : ''} style="width:100%">${Q.busy ? 'Assigning…' : 'Assign Task'}</button>`;
   pg.innerHTML = head + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;align-items:start">${card('Task Information', info)}${card('Task Flow', flow)}${card('Assign Task', form)}</div>`;
   $('#eiBack').onclick = eiBackToList;
   if (!d.canAssign) return;
@@ -835,7 +878,7 @@ async function renderEiTasks(){
   EI.prof = null; if (current === 'ei_tasks') eiDraw();
 }
 // keep the page fresh while it is open (the copy itself changes every 15 minutes)
-setInterval(async () => { if (current !== 'ei_tasks' || EI.busy || document.hidden) return; try { await eiLoad(); if (current === 'ei_tasks' && !EI.prof && !(document.activeElement && document.activeElement.id === 'eiQ')) eiDraw(); } catch(e){} }, 5 * 60000);
+setInterval(async () => { if (current !== 'ei_tasks' || EI.busy || document.hidden) return; try { await eiLoad(); if (current === 'ei_tasks' && !EI.prof && !EI.linkForm && !(document.activeElement && document.activeElement.id === 'eiQ')) eiDraw(); } catch(e){} }, 5 * 60000);
 
 /* ---------- Users & Access (admin) ---------- */
 let USERS = [];

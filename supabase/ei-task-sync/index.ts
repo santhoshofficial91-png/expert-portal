@@ -5,8 +5,8 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 //  - Reads task_list.php (the whole list is in the page) and saves every row in public.ei_tasks (one row per task_id).
 //  - A task that is no longer in the list is marked is_open = false (kept, not deleted).
 //  - The list sync only reads Expert Internal. Task profile (22-12-2026): {profile}, {subcats}, {enqCheck} read one task's page;
-//    {assign} submits that page's Assign Task form for an Admin / Sub Admin (never for the cron), as the EI_CODE login, with the
-//    ExpertOne user's name added to the remark.
+//    {link}/{unlink} keep the user's own Expert Internal code + password (password in Supabase Vault only, after a test sign-in);
+//    {assign} submits that page's Assign Task form from the user's OWN Expert Internal account (never the shared EI_CODE login).
 //  - Cron (x-cron-key = app_secrets 'mail_cron'): every 15 minutes. Admin / Sub Admin: POST from the Task List page ("Sync now").
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -29,17 +29,26 @@ function keepCookies(jar: Map<string, string>, res: Response) {
 }
 const cookieHeader = (jar: Map<string, string>) => [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
 
-async function signIn(): Promise<Map<string, string>> {
+async function signIn(code = CODE, pwd = PWD): Promise<Map<string, string>> {
   const jar = new Map<string, string>();
   const r1 = await fetch(BASE + 'index.php', { headers: { 'User-Agent': UA }, redirect: 'manual' });
   keepCookies(jar, r1); await r1.arrayBuffer();
-  const body = new URLSearchParams({ code: CODE, pwd: PWD, login: '' });
+  const body = new URLSearchParams({ code, pwd, login: '' });
   const r2 = await fetch(BASE + 'index.php', {
     method: 'POST', redirect: 'manual', body,
     headers: { 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded', 'Cookie': cookieHeader(jar), 'Origin': BASE.slice(0, -1), 'Referer': BASE + 'index.php' },
   });
   keepCookies(jar, r2); await r2.arrayBuffer();
   return jar;
+}
+// Expert Internal account of one ExpertOne user: sign in and read the name in the top bar ("Admin 2 Prabu"); null = wrong code / password
+async function eiWhoAmI(code: string, pwd: string): Promise<{ jar: Map<string, string>; name: string } | null> {
+  const jar = await signIn(code, pwd);
+  const r = await fetch(BASE + 'task_list.php', { headers: { 'User-Agent': UA, 'Cookie': cookieHeader(jar) }, redirect: 'manual' });
+  const html = await r.text();
+  if (r.status !== 200 || (/name=["']pwd["']/.test(html) && !/task_profile\.php/.test(html))) return null;
+  const m = /<h6 class="px-3[^"]*"[^>]*>([\s\S]*?)<br/i.exec(html);
+  return { jar, name: m ? m[1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : '' };
 }
 async function signInAndRead(): Promise<string> {
   const jar = await signIn();
@@ -164,6 +173,21 @@ Deno.serve(async (req) => {
     await admin.from('ei_debug').insert({ path, status: r.status, html });
     return json({ ok: true, status: r.status, bytes: html.length });
   }
+  // ---------- link this user's own Expert Internal account (22-12-2026) ----------
+  if (reqBody && (reqBody.link || reqBody.unlink)) {
+    if (!who.uid) return json({ error: 'Not allowed' }, 403);
+    try {
+      if (reqBody.unlink) { const { error } = await admin.rpc('ei_link_remove', { p_user: who.uid }); if (error) throw new Error(error.message); return json({ ok: true }); }
+      const code = String(reqBody.link.code || '').trim(), pwd = String(reqBody.link.pwd || '');
+      if (!code || !pwd) throw new Error('Type your Expert Internal code and password.');
+      const me = await eiWhoAmI(code, pwd);
+      if (!me) throw new Error('Expert Internal did not accept this code / password.');
+      const { error } = await admin.rpc('ei_link_save', { p_user: who.uid, p_code: code, p_pwd: pwd, p_name: me.name || code });
+      if (error) throw new Error('Could not save: ' + error.message);
+      await log(true, { msg: `Linked Expert Internal account ${me.name || code} for ${who.name || who.uid}` });
+      return json({ ok: true, name: me.name || code });
+    } catch (e) { return json({ ok: false, error: String((e as Error)?.message || e).slice(0, 300) }, 200); }
+  }
   // ---------- task profile actions (Admin / Sub Admin from the app; not the cron) ----------
   const tid = (v: unknown) => { const n = parseInt(String(v), 10); if (!(n > 0)) throw new Error('bad task'); return n; };
   if (reqBody && (reqBody.profile || reqBody.subcats || reqBody.enqCheck || reqBody.assign)) {
@@ -184,8 +208,15 @@ Deno.serve(async (req) => {
       const a = reqBody.assign || {}, id = tid(a.task_id);
       for (const k of ['task_cat', 'sub_cat', 'assign', 'remark']) if (!String(a[k] || '').trim()) throw new Error('Fill ' + k.replace('task_cat', 'Category').replace('sub_cat', 'SubCategory').replace('assign', 'Assign To').replace('remark', 'Remarks') + '.');
       // read the page again: the task must still be open and the form values come from it (task id, enquiry id, priority)
-      const p = parseProfile(await eiGet(jar, 'task_profile.php?task_id=' + id));
-      if (!p.canAssign) throw new Error('This task can no longer be assigned in Expert Internal.');
+      // the change is made from the user's own Expert Internal account, so it shows there under their user ID
+      const { data: lk } = await admin.rpc('ei_link_pwd', { p_user: who.uid });
+      const L = Array.isArray(lk) ? lk[0] : lk;
+      if (!L || !L.pwd) throw new Error('Link your Expert Internal account first (Task List → Expert Internal account).');
+      const mine = await eiWhoAmI(L.ei_code, L.pwd);
+      if (!mine) throw new Error('Your Expert Internal password has changed. Link your account again (Task List → Expert Internal account).');
+      const ujar = mine.jar;
+      const p = parseProfile(await eiGet(ujar, 'task_profile.php?task_id=' + id));
+      if (!p.canAssign) throw new Error('This task cannot be assigned from your Expert Internal account (closed, or not yours to assign).');
       if (!p.cats.includes(String(a.task_cat))) throw new Error('Unknown category.');
       if (!p.people.some((x) => x.v === String(a.assign))) throw new Error('Unknown person in Assign To.');
       // multipart body built by hand, exactly as a browser sends this form (an empty file part when no file is attached)
@@ -196,16 +227,16 @@ Deno.serve(async (req) => {
       let bin = new Uint8Array(0), fname = '', ftype = 'application/octet-stream';
       if (a.file && a.file.b64) { bin = Uint8Array.from(atob(String(a.file.b64)), (c) => c.charCodeAt(0)); if (bin.length > 8 * 1024 * 1024) throw new Error('File over 8 MB.'); fname = String(a.file.name || 'file').replace(/["\r\n]/g, '_'); ftype = String(a.file.type || ftype); }
       parts.push(enc.encode(`--${B}\r\nContent-Disposition: form-data; name="file[]"; filename="${fname}"\r\nContent-Type: ${ftype}\r\n\r\n`), bin, enc.encode('\r\n'));
-      field('remark', String(a.remark).trim() + (who.name ? ` (by ${who.name} via ExpertOne)` : ' (via ExpertOne)')); field('ins_task1', '');
+      field('remark', String(a.remark).trim()); field('ins_task1', '');
       parts.push(enc.encode(`--${B}--\r\n`));
       const total = parts.reduce((n, x) => n + x.length, 0), body = new Uint8Array(total); let o = 0; for (const x of parts) { body.set(x, o); o += x.length; }
-      const r = await fetch(BASE + 'task_profile.php?task_id=' + id, { method: 'POST', body, redirect: 'manual', headers: { 'User-Agent': UA, 'Cookie': cookieHeader(jar), 'Content-Type': 'multipart/form-data; boundary=' + B, 'Origin': BASE.slice(0, -1), 'Referer': BASE + 'task_profile.php?task_id=' + id } });
+      const r = await fetch(BASE + 'task_profile.php?task_id=' + id, { method: 'POST', body, redirect: 'manual', headers: { 'User-Agent': UA, 'Cookie': cookieHeader(ujar), 'Content-Type': 'multipart/form-data; boundary=' + B, 'Origin': BASE.slice(0, -1), 'Referer': BASE + 'task_profile.php?task_id=' + id } });
       const out = await r.text();
       let done = /Task Has Been Generated/i.test(out);
       // not sure from the answer: read the task again – it is closed now (Expert Internal makes a new task for the person), or its flow grew
-      if (!done) { try { const p2 = parseProfile(await eiGet(jar, 'task_profile.php?task_id=' + id)); done = p2.flow.length > p.flow.length || !p2.canAssign; } catch (_) { done = true; } }
+      if (!done) { try { const p2 = parseProfile(await eiGet(ujar, 'task_profile.php?task_id=' + id)); done = p2.flow.length > p.flow.length || !p2.canAssign; } catch (_) { done = true; } }
       const person = (p.people.find((x) => x.v === String(a.assign)) || { t: a.assign }).t;
-      await log(done, { msg: (done ? 'Assigned' : 'Assign not confirmed') + ` task ${id} (${a.task_cat} / ${a.sub_cat}) to ${person} by ${who.name || who.uid}` + (done ? '' : ` – HTTP ${r.status}`) });
+      await log(done, { msg: (done ? 'Assigned' : 'Assign not confirmed') + ` task ${id} (${a.task_cat} / ${a.sub_cat}) to ${person} by ${who.name || who.uid} as ${mine.name || L.ei_code}` + (done ? '' : ` – HTTP ${r.status}`) });
       if (!done) throw new Error('Expert Internal did not confirm the assignment (HTTP ' + r.status + '). Check the task in Expert Internal before trying again.');
       return json({ ok: true, to: person });
     } catch (e) { return json({ ok: false, error: String((e as Error)?.message || e).slice(0, 300) }, 200); }
