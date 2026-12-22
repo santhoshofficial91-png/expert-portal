@@ -547,6 +547,12 @@ const Store = {
       if (p.eventType === 'DELETE'){ const o = p.old || {}; if (o.col === 'users') ALLU.delete(o.id); if (o.col && DRM(o.col)){ DRM(o.col).delete(o.id); if (o.col === 'cbe_cust') BRCN++; schedule(); } }
       else { const n = p.new; if (n && n.col === 'users'){ ALLU.set(n.id, {...n.data, id:n.id}); if (!hasOut(n.data) && D.users.has(n.id)){ D.users.delete(n.id); schedule(); } } if (n && DRM(n.col) && (n.col !== 'users' || hasOut(n.data))){ DRM(n.col).set(n.id, {...n.data, id:n.id}); if (n.col === 'cbe_cust') BRCN++; schedule(); } }
     }).subscribe(st => { if (st === 'SUBSCRIBED'){ if (first) first = false; else loadAll().catch(() => {}); } });
+    /* a live update can be missed while the computer sleeps or the tab sits in the background (DR/052 not showing for Anbu,
+       Santhosh 22-12-2026): coming back to the tab after 2 minutes, and every 10 minutes while open, fetch only what changed */
+    if (!this.catchUp){ let hidAt = 0, busy = false; const go = () => { if (busy || !S.me || !this.sync || Date.now() - (this.syncAt || 0) >= 3 * 3600e3) return;   // only the quick 'what changed' fetch, never a full reload
+        busy = true; loadAll().catch(() => {}).finally(() => { busy = false; }); };
+      document.addEventListener('visibilitychange', () => { if (document.hidden) hidAt = Date.now(); else if (hidAt && Date.now() - hidAt > 120e3){ hidAt = 0; go(); } });
+      setInterval(() => { if (!document.hidden) go(); }, 600e3); this.catchUp = true; }
   },
   async loadSecrets(){ const {data} = await this.sb.from('user_secrets').select('user_id,pw'); Object.keys(SECRETS).forEach(k => delete SECRETS[k]); (data || []).forEach(r => SECRETS[r.user_id] = r.pw); },
   async seedSB(){
