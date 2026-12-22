@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261222062212';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261222064235';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -351,11 +351,20 @@ function showLogin(msg){
   $('#lerr').textContent = msg || ''; $('#lp').value = ''; $('#lbtn').disabled = false;
   show('login'); setTimeout(() => $('#lu').focus(), 50);
 }
+// the server is sometimes slow (a call can take a minute or more): wait at most a few seconds, then open the app with the profile saved on the last visit
+const withTimeout = (p, ms) => Promise.race([Promise.resolve(p), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))]);
 async function enter(){
-  const {data, error} = await sb.rpc('my_profile');
-  if (error || !data){ await sb.auth.signOut(); showLogin('This account has no portal profile. Ask the Admin.'); return; }
+  let data = null, error = null;
+  try { const r = await withTimeout(sb.rpc('my_profile'), 8000); data = r.data; error = r.error; } catch(e){ error = e; }
+  if (error || !data){
+    // only the signed-in person's own saved details are used
+    let saved = null, uid = ''; try { saved = JSON.parse(localStorage.getItem('portal_profile') || 'null'); uid = (await sb.auth.getSession()).data.session.user.id; } catch(e){}
+    if (error && saved && saved.id && saved.id === uid){ data = saved; setTimeout(() => toast('The server is slow right now – opened with your last saved details.'), 600); }
+    else if (error){ showLogin('The server is slow right now. Wait a minute and refresh once (do not press it again and again).'); return; }
+    else { await sb.auth.signOut(); showLogin('This account has no portal profile. Ask the Admin.'); return; }
+  } else { try { localStorage.setItem('portal_profile', JSON.stringify(data)); } catch(e){} }
   if (data.active === false){ await sb.auth.signOut(); showLogin('This account is not active. Ask the Admin.'); return; }
-  P = data; await loadAcl();
+  P = data; await withTimeout(loadAcl(), 6000).catch(() => {});
   if (!myMods().length){ await sb.auth.signOut(); showLogin('No module access has been given to this account. Ask the Admin.'); return; }
   $('#meName').textContent = P.name || P.username;
   $('#meRole').textContent = '@' + P.username;
@@ -374,7 +383,7 @@ $('#lform').addEventListener('submit', async ev => {
   } catch(e){ $('#lerr').textContent = 'Could not reach the server. Check your internet and try again.'; $('#lbtn').disabled = false; }
   loginBusy = false;
 });
-$('#logout').addEventListener('click', async () => { try { await sb.auth.signOut(); } catch(e){} showLogin(''); });
+$('#logout').addEventListener('click', async () => { try { localStorage.removeItem('portal_profile'); await sb.auth.signOut(); } catch(e){} showLogin(''); });
 sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && P) showLogin('You were signed out.'); });
 window.addEventListener('storage', async () => { if (!P) return; const s = (await sb.auth.getSession()).data.session; if (!s) showLogin('You were signed out.'); });
 
@@ -869,7 +878,7 @@ const isUpd = n => /^latest update/i.test(n.title || '');
    The app checks for a new version by itself every 2 minutes and reloads quietly at a safe moment:
    when the tab is in the background, or after 1 minute without any typing / clicking and no text box in use. */
 const QUIET_UPDATES = true;
-let NEWBUILD = '', LASTACT = Date.now();
+let NEWBUILD = '', NEWBUILD_AT = 0, LASTACT = Date.now();   // NEWBUILD_AT: each person's page waits a random 0-8 min after an update, so everyone does not reload (and hit the server) at once
 const markAct = () => { LASTACT = Date.now(); };
 ['keydown', 'pointerdown', 'input', 'wheel', 'touchstart'].forEach(e => document.addEventListener(e, markAct, {capture: true, passive: true}));
 function watchFrameAct(){ const f = $('#frame'); try { const d = f && f.contentDocument; if (d && !d.__act){ d.__act = 1; ['keydown', 'pointerdown', 'input', 'wheel', 'touchstart'].forEach(e => d.addEventListener(e, markAct, {capture: true, passive: true})); } } catch(e){} }
@@ -887,10 +896,10 @@ function busyTyping(){
 const LOADED_AT = Date.now(), AUTO_REFRESH = 15 * 60e3;
 // a file being picked / attached in the page (window.ATTBUSY of the module): never refresh then, even in the background, or the file is lost
 function fileBusy(){ try { const w = $('#frame').contentWindow; return !!(w && w.ATTBUSY && w.ATTBUSY()); } catch(e){ return false; } }
-function quietGo(){ const due = NEWBUILD || Date.now() - LOADED_AT >= AUTO_REFRESH; if (!due) return; if (fileBusy()) return; if (document.hidden || (Date.now() - LASTACT > 60e3 && !busyTyping())) location.replace(location.pathname + '?v=' + (NEWBUILD || BUILD) + '&r=' + Date.now() + location.hash); }
+function quietGo(){ const due = (NEWBUILD && Date.now() >= NEWBUILD_AT) || Date.now() - LOADED_AT >= AUTO_REFRESH; if (!due) return; if (fileBusy()) return; if (document.hidden || (Date.now() - LASTACT > 60e3 && !busyTyping())) location.replace(location.pathname + '?v=' + (NEWBUILD || BUILD) + '&r=' + Date.now() + location.hash); }
 async function checkBuild(){
   if (!QUIET_UPDATES || NEWBUILD) { quietGo(); return; }
-  try { const r = await fetch(location.pathname + '?nocache=' + Date.now(), {cache: 'no-store'}); const m = /const BUILD = '(\d+)'/.exec(await r.text()); if (m && m[1] !== BUILD) NEWBUILD = m[1]; } catch(e){}
+  try { const r = await fetch(location.pathname + '?nocache=' + Date.now(), {cache: 'no-store'}); const m = /const BUILD = '(\d+)'/.exec(await r.text()); if (m && m[1] !== BUILD){ NEWBUILD = m[1]; NEWBUILD_AT = Date.now() + Math.random() * 8 * 60e3; } } catch(e){}
   quietGo();
 }
 setInterval(() => { watchFrameAct(); quietGo(); }, 15e3);
