@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261222064235';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261222073011';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -393,6 +393,7 @@ const viewAllowed = k => allowedViews().includes(k);
 const defaultView = () => allowedViews()[0];
 const CHEV = '<svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>';
 const GICON = {
+  poreq:'<svg class="gi" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>',
   alert:'<svg class="gi" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg>',
   cbe:'<svg class="gi" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
   inventory:'<svg class="gi" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>',
@@ -483,14 +484,14 @@ function buildNav(){
   if (sal.length) h += groupHTML('sales', 'Sales', sub(sal), anyOn(sal));
   // 3 Purchase: the purchase pages of the Payment Request module, PO, purchase invoice, debit note, GRN, receipt note, PO vs received, then the PO requests
   const purV = [vch('mat_po', 'po_new'), vch('mat_pi', 'pi_new'), vch('mat_dn', 'dn_new'), vch('mat_in', 'mat_in_new'), vch('mat_rn', 'rn_new'), get('po_rep')].filter(Boolean), purVH = purV.map(it => subBtn('outstanding', it, false)).join(''), purVOn = anyOn(purV);
-  const por = ['por_recv', 'por_new', 'por_mine'].map(get).filter(Boolean), porH = sub(por), porOn = anyOn(por) || (current === 'outstanding' && /^por_/.test(view));
+  const por = ['por_new', 'por_mine', 'por_appr', 'por_recv', 'por_done'].map(get).filter(Boolean), porH = sub(por), porOn = anyOn(por) || (current === 'outstanding' && /^por_/.test(view));   // 22-12-2026: its own group in the panel, not under Purchase
   let prG = '';
-  if (!hasPay){ if (purV.length || por.length) h += groupHTML('purchase', 'Purchase', purVH + porH, purVOn || porOn); }
+  if (!hasPay){ if (purV.length) h += groupHTML('purchase', 'Purchase', purVH, purVOn); }
   else {
     const info = MOD_NAV.payments;
     if (!info || !info.items.length){
       const note = !info ? (current === 'payments' ? 'Loading…' : 'Click to open') : (info.cached ? 'Click to open' : 'No Purchase access for this account — ask the Admin');
-      h += groupHTML('purchase', 'Purchase', `<div class="sl-note">${note}</div>` + purVH + porH, current === 'payments' || purVOn || porOn);
+      h += groupHTML('purchase', 'Purchase', `<div class="sl-note">${note}</div>` + purVH, current === 'payments' || purVOn);
     } else {
       const pur = [], pr = [], ORD = ['dash', 'pay', 'exp', 'wmgr', 'paid', 'expaid', 'sent', 'esent'];
       const PRL = {wmgr:'Request With Manager', paid:'Supplier Paid Request', expaid:'Expenses Paid Request', sent:'Supplier Request Sent', esent:'Expenses Request Sent'};
@@ -499,7 +500,7 @@ function buildNav(){
       const prL = pr.map(c => ({...c, label:PRL[c.k] || (c.k === 'dash' ? c.label : c.k === 'pay' && !/^Create/.test(c.label) ? 'Supplier Request' : c.k === 'exp' && !/^Create/.test(c.label) ? 'Expenses Request' : c.label)}));
       const act = list => list.some(it => isOn('payments', it));
       const pod = pur.filter(c => c.k === 'pod'), pur1 = pur.filter(c => c.k !== 'pod');
-      if (pur.length || purV.length || por.length) h += groupHTML('purchase', 'Purchase', pur1.map(it => subBtn('payments', it, false)).join('') + purVH + pod.map(it => subBtn('payments', it, false)).join('') + porH, act(pur) || purVOn || porOn);
+      if (pur.length || purV.length) h += groupHTML('purchase', 'Purchase', pur1.map(it => subBtn('payments', it, false)).join('') + purVH + pod.map(it => subBtn('payments', it, false)).join(''), act(pur) || purVOn);
       if (prL.length) prG = groupHTML('expenses', 'Payment Request', prL.map(it => subBtn('payments', it, false)).join(''), act(prL));
     }
   }
@@ -509,6 +510,8 @@ function buildNav(){
   // 4b Inward Request (12-12-2026): purchase stock on its way from the supplier → received by the inward team
   const inw = [vch('inw_po', 'inw_new'), get('inw_tr'), get('inw_rcv'), get('inw_done')].filter(Boolean);
   if (inw.length) h += groupHTML('inward', 'Inward Request', sub(inw), anyOn(inw) || (current === 'outstanding' && /^inw_/.test(view)));
+  // 4c Raise PO Request (22-12-2026): the PO requests, now with the manager's approval before Hariharan
+  if (por.length) h += groupHTML('poreq', 'Raise PO Request', porH, porOn);
   // 5 Payment Request
   h += prG;
   // 5a Expenses (18-12-2026): pending expense vouchers (Tally "<name> Exp Adv" ledgers)
