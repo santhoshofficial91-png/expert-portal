@@ -156,7 +156,8 @@ async function caller(req: Request): Promise<{ ok: boolean; uid?: string; name?:
   // managers (22-12-2026): only the Expert Internal names listed for them in ei_team (their own + their team's tasks)
   const { data: tm } = await admin.from('ei_team').select('ei_name').eq('user_id', user.user.id);
   const names = (tm || []).map((x: any) => String(x.ei_name).toLowerCase());
-  const all = role === 'Admin' || (role === 'Sub Admin' && !names.length);
+  // Admin, or '*' in ei_team (Bala, Sam) = all tasks; a Sub Admin role alone gives nothing (22-12-2026)
+  const all = role === 'Admin' || names.includes('*');
   return { ok: all || names.length > 0, all, names, uid: user.user.id, name: String((me as any)?.data?.name || '') };
 }
 

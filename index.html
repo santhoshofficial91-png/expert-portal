@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261222140747';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261222143330';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -390,8 +390,8 @@ sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && P) showLogin('You w
 window.addEventListener('storage', async () => { if (!P) return; const s = (await sb.auth.getSession()).data.session; if (!s) showLogin('You were signed out.'); });
 
 /* ---------- menu ---------- */
-// Expert Internal task copy (22-12-2026): Admin and Sub Admins, and managers with a team list in ei_team (same rule as the ei_tasks table)
-const isEiUser = () => !!P && (P.role === 'Admin' || P.role === 'Sub Admin' || (P.eiTeam || []).length > 0);
+// Expert Internal task copy (22-12-2026): Admin, and only the people listed in ei_team ('*' = all tasks: Bala, Sam; else their own / team names)
+const isEiUser = () => !!P && (P.role === 'Admin' || (P.eiTeam || []).length > 0);
 function allowedViews(){ const v = myMods().map(m => MODULES[m].key); if (isAdmin()) v.push('access'); if (isEiUser()) v.push('ei_tasks'); return v; }
 const viewAllowed = k => allowedViews().includes(k);
 const defaultView = () => allowedViews()[0];
@@ -716,7 +716,7 @@ function eiDraw(){
     <td style="white-space:nowrap">${esc(eiAgo(r.last_change) || r.timer_text || '')}</td>
     <td style="white-space:nowrap"><button class="btn sm" data-eiprof="${esc(r.task_id)}">Profile</button> <a href="${EI_URL}${encodeURIComponent(r.task_id)}" target="_blank" rel="noopener" class="btn sm sec" style="text-decoration:none" title="Open in Expert Internal">↗</a></td></tr>`).join('');
   pg.innerHTML = `<div style="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap">
-      <div><h2>Expert Internal – Task List</h2><div class="sub" style="margin:0 0 4px">${eiSyncLine()}</div>${P && P.role !== 'Admin' && (P.eiTeam || []).length ? `<div class="sub" style="margin:0 0 4px">Your team: ${esc(P.eiTeam.join(', '))}</div>` : ''}</div>
+      <div><h2>Expert Internal – Task List</h2><div class="sub" style="margin:0 0 4px">${eiSyncLine()}</div>${P && P.role !== 'Admin' && (P.eiTeam || []).length && !P.eiTeam.includes('*') ? `<div class="sub" style="margin:0 0 4px">Your team: ${esc(P.eiTeam.join(', '))}</div>` : ''}</div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${eiLinkBox()}<button class="btn" id="eiSync" ${EI.busy ? 'disabled' : ''}>${EI.busy ? 'Syncing…' : 'Sync now'}</button></div></div>
     ${EI.linkForm ? eiLinkForm() : ''}
     <div style="margin:12px 0 6px">${chips}${EI.st ? '<button class="btn sm sec" data-eist="" style="margin:0 6px 6px 0">All statuses</button>' : ''}</div>
