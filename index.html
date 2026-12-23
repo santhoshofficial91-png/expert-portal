@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261223073142';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261223082012';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -877,7 +877,7 @@ function eiBackToList(){ EI.prof = null; eiDraw(); }
 // ---------- "Update Expert Internal payment details" (Santhosh 23-12-2026, Admin only) ----------
 // Tasks of the chosen person in "Payment – Payment?". The enquiry number without its letter (8838-A → 8838) is looked up in
 // ExpertOne's sales invoices (header ENQ and each line's ENQ). An invoice of that enquiry still Open in Outstanding → payment not
-// received, skipped. Invoices found and none still outstanding → payment received: the task is moved to Payment → Received in
+// received, skipped. Invoices found and none still outstanding → payment received: the task is moved (default Payment → Received; Category, SubCategory, Assign To and Remarks are chosen on the page) in
 // Expert Internal from the Admin's own account. No invoice in ExpertOne → listed apart, not ticked.
 const eiBase = s => (String(s || '').match(/^\s*(\d+)/) || [])[1] || '';
 const eiPayCan = () => !!P && P.role === 'Admin' && !!EI.tf;
@@ -892,7 +892,7 @@ async function eiDocsAll(col, sel){
 async function eiPayOpen(){
   const who = EI.tf;
   const tasks = EI.rows.filter(r => r.is_open && r.task_for === who && r.status === 'Payment' && /^payment\?/i.test(r.sub_status || ''));
-  EI.pay = {who, loading: true, err: '', rows: [], people: [], to: '', remark: 'Payment Received', sub: 'Received', subOk: false, sel: {}, run: false, stop: false, res: {}, noLink: 0};
+  EI.pay = {who, loading: true, err: '', rows: [], people: [], to: '', remark: 'Payment Received', cats: [], cat: 'Payment', subs: [], sub: '', subBusy: false, sel: {}, run: false, stop: false, res: {}, noLink: 0};
   eiDraw();
   const Q = EI.pay;
   try {
@@ -916,8 +916,8 @@ async function eiPayOpen(){
     Q.rows.forEach(r => { if (r.cls === 'paid') Q.sel[r.t.task_id] = true; });
     Q.people = prof.people || [];
     const dv = Q.people.find(p => /^divakar p\s*\[/i.test(p.t)); Q.to = dv ? dv.v : '';
-    Q.subOk = (subs.subs || []).includes('Received');
-    if (!Q.subOk) Q.err = 'Expert Internal has no "Received" sub category under Payment any more – nothing can be updated.';
+    Q.cats = prof.cats || []; if (!Q.cats.includes(Q.cat)) Q.cat = '';
+    Q.subs = subs.subs || []; Q.sub = Q.subs.includes('Received') ? 'Received' : '';
   } catch(e){ Q.err = e.message || String(e); }
   Q.loading = false; if (current === 'ei_tasks' && EI.pay === Q) eiDraw();
 }
@@ -943,15 +943,15 @@ function eiDrawPay(){
       ${Q.noLink ? `<br><span style="color:#b54708">${Q.noLink} outstanding invoice${Q.noLink === 1 ? ' is' : 's are'} not in ExpertOne's sales invoices, so ${Q.noLink === 1 ? 'its' : 'their'} enquiry is unknown – check the ticked list before updating.</span>` : ''}</div>
     <div style="border:1px solid #e4e7ec;border-radius:12px;padding:14px;background:#fff;margin-bottom:14px">
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
-        <label class="sub" style="margin:0">Category<br><input value="Payment" readonly style="${inp};background:#f9fafb;width:120px"></label>
-        <label class="sub" style="margin:0">SubCategory<br><input value="Received" readonly style="${inp};background:#f9fafb;width:120px"></label>
+        <label class="sub" style="margin:0">Category *<br><select id="eipCat" style="${inp};min-width:170px" ${Q.run ? 'disabled' : ''}><option value="">Select Category</option>${Q.cats.map(c => `<option ${Q.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+        <label class="sub" style="margin:0">SubCategory *<br><select id="eipSub" style="${inp};min-width:170px" ${Q.run || !Q.cat || Q.subBusy ? 'disabled' : ''}><option value="">${Q.subBusy ? 'Loading…' : 'Select SubCategory'}</option>${Q.subs.map(c => `<option ${Q.sub === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
         <label class="sub" style="margin:0">Assign To *<br><select id="eipTo" style="${inp};min-width:220px" ${Q.run ? 'disabled' : ''}><option value="">Select Assign To</option>${Q.people.map(p => `<option value="${esc(p.v)}" ${Q.to === p.v ? 'selected' : ''}>${esc(p.t)}</option>`).join('')}</select></label>
         <label class="sub" style="margin:0;flex:1;min-width:200px">Remarks *<br><input id="eipRem" value="${esc(Q.remark)}" style="${inp};width:100%;box-sizing:border-box" ${Q.run ? 'disabled' : ''}></label>
       </div>
       <div class="sub" style="margin:8px 0 10px;font-size:12px">${EI.link ? `Goes to Expert Internal from your account <b>${esc(EI.link.ei_name || EI.link.ei_code)}</b>, one task at a time. Keep this page open until it finishes.` : 'Link your Expert Internal account first (Task List → Expert Internal account).'}</div>
       ${Q.err ? `<div class="note" style="color:#b42318;margin-bottom:8px">${esc(Q.err)}</div>` : ''}
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        ${Q.run ? `<button class="btn sec" id="eipStop" ${Q.stop ? 'disabled' : ''}>${Q.stop ? 'Stopping…' : 'Stop'}</button>` : `<button class="btn" id="eipGo" ${!nSel || !EI.link || !Q.subOk ? 'disabled' : ''}>Update ${nSel} task${nSel === 1 ? '' : 's'} to Payment → Received</button>`}
+        ${Q.run ? `<button class="btn sec" id="eipStop" ${Q.stop ? 'disabled' : ''}>${Q.stop ? 'Stopping…' : 'Stop'}</button>` : `<button class="btn" id="eipGo" ${!nSel || !EI.link || !Q.cat || !Q.sub ? 'disabled' : ''}>Update ${nSel} task${nSel === 1 ? '' : 's'}${Q.cat && Q.sub ? ` to ${esc(Q.cat)} → ${esc(Q.sub)}` : ''}</button>`}
         ${nOk || nBad ? `<span><b style="color:#067647">${nOk} updated</b>${nBad ? ` · <b style="color:#b42318">${nBad} failed</b>` : ''}</span>` : ''}
       </div></div>
     <h3 style="margin:14px 0 6px">Payment received – not in Outstanding (${g('paid').length})</h3>${table(g('paid'), 'paid')}
@@ -960,20 +960,31 @@ function eiDrawPay(){
   $('#eiPayBack').onclick = () => { if (Q.run) return; EI.pay = null; eiDraw(); };
   if (Q.run){ if ($('#eipStop')) $('#eipStop').onclick = () => { Q.stop = true; eiDrawPay(); }; return; }
   $('#eipTo').onchange = ev => { Q.to = ev.target.value; };
+  $('#eipSub').onchange = ev => { Q.sub = ev.target.value; eiDrawPay(); };
+  $('#eipCat').onchange = async ev => {
+    Q.cat = ev.target.value; Q.subs = []; Q.sub = ''; Q.subBusy = !!Q.cat; eiDrawPay(); if (!Q.cat) return;
+    const cat = Q.cat;
+    try { const x = await eiCall({subcats: cat}); if (Q.cat !== cat) return; Q.subs = x.subs || []; } catch(e){ toast('Could not read the sub categories: ' + (e.message || e)); }
+    Q.subBusy = false; if (EI.pay === Q && current === 'ei_tasks') eiDrawPay();
+  };
   $('#eipRem').oninput = ev => { Q.remark = ev.target.value; };
   pg.querySelectorAll('[data-eipsel]').forEach(c => c.onchange = () => { Q.sel[c.dataset.eipsel] = c.checked; eiDrawPay(); });
   pg.querySelectorAll('[data-eipall]').forEach(c => c.onchange = () => { g(c.dataset.eipall).forEach(r => { if (Q.res[r.t.task_id] !== 'ok') Q.sel[r.t.task_id] = c.checked; }); eiDrawPay(); });
   if ($('#eipGo')) $('#eipGo').onclick = async () => {
     const list = Q.rows.filter(r => Q.sel[r.t.task_id] && Q.res[r.t.task_id] !== 'ok');
     const to = (Q.people.find(p => p.v === Q.to) || {}).t || '', rem = Q.remark.trim();
-    if (!to || !rem){ toast('Choose Assign To and type the Remarks.'); return; }
-    if (!confirm(`Update ${list.length} task${list.length === 1 ? '' : 's'} in Expert Internal?\n\nPayment → Received\nTo: ${to}\nRemarks: ${rem}\n\nThis cannot be undone from ExpertOne.`)) return;
-    if (list.length > 20 && !confirm(`Second check: ${list.length} tasks will be moved to ${to} in Expert Internal. Go ahead?`)) return;
+    const cat = Q.cat, sub = Q.sub, gate = /^(Completed|Dropped)$/.test(cat);
+    if (!cat || !sub || !to || !rem){ toast('Choose Category, SubCategory, Assign To and type the Remarks.'); return; }
+    if (!confirm(`Update ${list.length} task${list.length === 1 ? '' : 's'} in Expert Internal?\n\n${cat} → ${sub}\nTo: ${to}\nRemarks: ${rem}\n\nThis cannot be undone from ExpertOne.`)) return;
+    if (list.length > 20 && !confirm(`Second check: ${list.length} tasks will be moved to ${cat} → ${sub} for ${to} in Expert Internal. Go ahead?`)) return;
     Q.run = true; Q.stop = false; eiDrawPay();
     for (const r of list){
       if (Q.stop || EI.pay !== Q) break;
       Q.res[r.t.task_id] = '…'; eiDrawPay();
-      try { await eiCall({assign: {task_id: r.t.task_id, task_cat: 'Payment', sub_cat: 'Received', assign: Q.to, remark: rem}}); Q.res[r.t.task_id] = 'ok'; Q.sel[r.t.task_id] = false; }
+      try {
+        // Completed / Dropped: Expert Internal first needs the Sample Return updated for the enquiry – same check as the Task Profile
+        if (gate){ const pf = await eiCall({profile: r.t.task_id}); if (pf.enq_id && (await eiCall({enqCheck: pf.enq_id})).alert) throw new Error('Sample Return not updated in Expert Internal – skipped'); }
+        await eiCall({assign: {task_id: r.t.task_id, task_cat: cat, sub_cat: sub, assign: Q.to, remark: rem}}); Q.res[r.t.task_id] = 'ok'; Q.sel[r.t.task_id] = false; }
       catch(e){ Q.res[r.t.task_id] = String(e.message || e).slice(0, 140); }
       if (EI.pay === Q && current === 'ei_tasks') eiDrawPay();
     }
