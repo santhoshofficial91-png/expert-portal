@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261223115119';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261223115511';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -959,6 +959,7 @@ function eiDrawPay(){
         <label class="sub" style="margin:0">Assign To *<br><select id="eipTo" style="${inp};min-width:220px" ${Q.run ? 'disabled' : ''}><option value="">Select Assign To</option>${Q.people.map(p => `<option value="${esc(p.v)}" ${Q.to === p.v ? 'selected' : ''}>${esc(p.t)}</option>`).join('')}</select></label>
         <label class="sub" style="margin:0;flex:1;min-width:200px">Remarks *<br><input id="eipRem" value="${esc(Q.remark)}" style="${inp};width:100%;box-sizing:border-box" ${Q.run ? 'disabled' : ''}></label>
       </div>
+      ${/^(Completed|Dropped)$/.test(Q.cat) ? '<div class="sub" style="margin:8px 0 0;font-size:12px;color:#b54708">Sample Return is not checked here – the tasks are moved even if Expert Internal has not got the Sample Return.</div>' : ''}
       <div class="sub" style="margin:8px 0 10px;font-size:12px">${EI.link ? `Goes to Expert Internal from your account <b>${esc(EI.link.ei_name || EI.link.ei_code)}</b>, one task at a time. Keep this page open until it finishes.` : 'Link your Expert Internal account first (Task List → Expert Internal account).'}</div>
       ${Q.err ? `<div class="note" style="color:#b42318;margin-bottom:8px">${esc(Q.err)}</div>` : ''}
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -984,7 +985,7 @@ function eiDrawPay(){
   if ($('#eipGo')) $('#eipGo').onclick = async () => {
     const list = Q.rows.filter(r => Q.sel[r.t.task_id] && Q.res[r.t.task_id] !== 'ok');
     const to = (Q.people.find(p => p.v === Q.to) || {}).t || '', rem = Q.remark.trim();
-    const cat = Q.cat, sub = Q.sub, gate = /^(Completed|Dropped)$/.test(cat);
+    const cat = Q.cat, sub = Q.sub;
     if (!cat || !sub || !to || !rem){ toast('Choose Category, SubCategory, Assign To and type the Remarks.'); return; }
     if (!confirm(`Update ${list.length} task${list.length === 1 ? '' : 's'} in Expert Internal?\n\n${cat} → ${sub}\nTo: ${to}\nRemarks: ${rem}\n\nThis cannot be undone from ExpertOne.`)) return;
     if (list.length > 20 && !confirm(`Second check: ${list.length} tasks will be moved to ${cat} → ${sub} for ${to} in Expert Internal. Go ahead?`)) return;
@@ -993,8 +994,8 @@ function eiDrawPay(){
       if (Q.stop || EI.pay !== Q) break;
       Q.res[r.t.task_id] = '…'; eiDrawPay();
       try {
-        // Completed / Dropped: Expert Internal first needs the Sample Return updated for the enquiry – same check as the Task Profile
-        if (gate){ const pf = await eiCall({profile: r.t.task_id}); if (pf.enq_id && (await eiCall({enqCheck: pf.enq_id})).alert) throw new Error('Sample Return not updated in Expert Internal – skipped'); }
+        // no Sample Return check here (Santhosh 23-12-2026): Completed / Dropped go through even when Expert Internal would ask for
+        // the Sample Return first; the single-task Assign on the Task Profile still checks it
         await eiCall({assign: {task_id: r.t.task_id, task_cat: cat, sub_cat: sub, assign: Q.to, remark: rem}}); Q.res[r.t.task_id] = 'ok'; Q.sel[r.t.task_id] = false; }
       catch(e){ Q.res[r.t.task_id] = String(e.message || e).slice(0, 140); }
       if (EI.pay === Q && current === 'ei_tasks') eiDrawPay();
