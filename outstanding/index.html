@@ -1057,7 +1057,7 @@ const fsz = b => b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Ma
 function attachHTML(){
   const fs = F.matt || [], tot = fs.reduce((a, f) => a + f.size, 0);
   return `<div style="margin:12px 0 4px"><button type="button" class="btn" data-act="filePick" data-k="matt" data-acc=".pdf,image/*">📎 Attach invoice copy (from your PC)</button>${F.mattBusy ? ' <span class="mut">Attaching…</span>' : ''} <span class="mut">First mail only · not saved in the app · up to 15 MB in total</span>
-  ${fs.length ? `<ul style="margin:8px 0 0;padding-left:18px">${fs.map((f, i) => `<li>${esc(f.name)} <span class="mut">(${fsz(f.size)})</span> <button class="btn sm" data-act="attDel" data-k="${i}" aria-label="Remove ${esc(f.name)}">Remove</button></li>`).join('')}</ul><div class="${tot > 15 * 1048576 ? 'err' : 'mut'}" style="margin-top:4px">Total ${fsz(tot)}</div>` : ''}</div>`;
+  ${fs.length ? `<ul style="margin:8px 0 0;padding-left:18px">${fs.map((f, i) => `<li>${esc(f.name)} <span class="mut">(${fsz(f.size)})</span> <button class="btn sm" data-act="attDel" data-k="${i}" aria-label="Remove ${esc(f.name)}">Remove</button></li>`).join('')}</ul><div class="${tot > 15 * 1048576 ? 'err' : 'mut'}" style="margin-top:4px"><b>Invoices attached: ${fs.length}</b> · total ${fsz(tot)}</div>` : ''}</div>`;
 }
 
 const defCc = () => String((D.meta.get('mailcc') || {}).cc || '');
@@ -7623,8 +7623,16 @@ function dlvInvCell(d){
 async function dlvInvView(id){
   let L = []; try { L = await dlvInvFiles(id); } catch(e){ toast('Could not load the invoice: ' + e.message); return; }
   if (!L.length){ toast('No invoice file yet.'); return; }
-  const f = L[L.length - 1], q = await Store.sb.storage.from('pr-files').createSignedUrl('dlvinv/' + id + '/' + f.name, 3600);
-  if (q.error){ toast('Could not open the invoice: ' + q.error.message); return; } window.open(q.data.signedUrl, '_blank', 'noopener');
+  if (L.length === 1){ const q = await Store.sb.storage.from('pr-files').createSignedUrl('dlvinv/' + id + '/' + L[0].name, 3600);
+    if (q.error){ toast('Could not open the invoice: ' + q.error.message); return; } window.open(q.data.signedUrl, '_blank', 'noopener'); return; }
+  // several invoices (23-12-2026): a small list, one link each
+  const U = await Promise.all(L.map(f => Store.sb.storage.from('pr-files').createSignedUrl('dlvinv/' + id + '/' + f.name, 3600)));
+  const d = D.dlv.get(id) || {}, o = document.createElement('div'); o.className = 'ovl'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true');
+  o.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:10000;padding:12px';
+  o.innerHTML = `<div class="card" style="max-width:460px;width:100%;max-height:90vh;overflow:auto"><h2 style="margin:0 0 6px">${L.length} invoices attached · ${esc(d.no || '')}</h2>
+    <ol style="margin:6px 0 12px;padding-left:20px">${L.map((f, i) => `<li style="margin:4px 0">${U[i].error ? esc(f.name) + ' <span class="mut">(could not open)</span>' : `<a href="${esc(U[i].data.signedUrl)}" target="_blank" rel="noopener">${esc(String(f.name).replace(/^[a-z0-9]+_/, ''))}</a>`}</li>`).join('')}</ol>
+    <button class="btn" id="dinv_x">Close</button></div>`;
+  const close = () => o.remove(); o.addEventListener('click', ev => { if (ev.target === o) close(); }); document.body.appendChild(o); o.querySelector('#dinv_x').onclick = close; o.querySelector('#dinv_x').focus();
 }
 function soOfDlv(d){ return d.so ? D.mat_so.get(d.so) : null; }
 // what the delivery team filled – Accounts needs the vehicle / transporter to raise the e-way bill (Santhosh 07-12-2026)
@@ -7640,9 +7648,9 @@ function viewDlvInv(){
   const P = pg(L, 'dlv_inv', 15);
   const body = P.items.map(d => { const iv = d.inv || {}, busy = DINV_BUSY[d.id]; return `<tr><td><b class="mono">${esc(d.no)}</b><div class="mut" style="font-size:11px">${fmtD(String(iv.at || '').slice(0, 10))} · ${esc(uname(iv.by) || '')}</div></td><td class="wrap">${esc(d.party)}<div class="mut" style="font-size:11px">by ${esc(uname(d.by) || '—')}</div></td><td class="mono">${esc(d.soNo || 'Without SO')}</td>
     <td class="wrap" style="font-size:12px">${(d.lines || []).map(l => `${esc(l.name)} <b>${l.qty}</b>${l.unit ? ' ' + esc(l.unit) : ''}`).join('<br>')}</td><td class="wrap" style="font-size:12px;min-width:180px;max-width:260px">${dlvDispInfo(d)}</td><td class="wrap" style="max-width:240px">${esc(iv.remarks || '—')}</td>
-    <td><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">${soOfDlv(d) ? `<button class="btn sm" data-act="matPrint" data-m="so" data-id="${esc(d.so)}">👁 SO</button>` : ''}<button class="btn sm" data-act="dlvPrev" data-id="${esc(d.id)}">👁 Request</button><button class="btn sm pri" data-act="dlvInvUp" data-id="${esc(d.id)}">📎 Attach Invoice</button>${F.dinvHas && F.dinvHas[d.id] ? '<span style="font-size:11px;color:#0c7d70">Invoice attached</span>' : ''}</div></td>
+    <td><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">${soOfDlv(d) ? `<button class="btn sm" data-act="matPrint" data-m="so" data-id="${esc(d.so)}">👁 SO</button>` : ''}<button class="btn sm" data-act="dlvPrev" data-id="${esc(d.id)}">👁 Request</button><button class="btn sm pri" data-act="dlvInvUp" data-id="${esc(d.id)}">📎 Attach Invoice</button>${F.dinvHas && F.dinvHas[d.id] ? `<span style="font-size:11px;color:#0c7d70"><b>${F.dinvHas[d.id] === true ? 1 : F.dinvHas[d.id]}</b> invoice${(F.dinvHas[d.id] === true ? 1 : F.dinvHas[d.id]) === 1 ? '' : 's'} attached</span>` : ''}</div></td>
     <td>${busy ? '<span class="pill">Saving…</span>' : `<select class="mdi" data-dinv="${esc(d.id)}" aria-label="Invoice status of ${esc(d.no)}"><option selected>Pending</option><option>Invoiced</option></select>`}</td></tr>`; }).join('');
-  L.forEach(d => { F.dinvHas = F.dinvHas || {}; if (F.dinvHas[d.id] === undefined){ F.dinvHas[d.id] = false; dlvInvFiles(d.id).then(x => { if (x.length){ F.dinvHas[d.id] = true; forceRender = true; render(); } }).catch(() => {}); } });
+  L.forEach(d => { F.dinvHas = F.dinvHas || {}; if (F.dinvHas[d.id] === undefined){ F.dinvHas[d.id] = false; dlvInvFiles(d.id).then(x => { if (x.length){ F.dinvHas[d.id] = x.length; forceRender = true; render(); } }).catch(() => {}); } });
   return `<div class="head"><div><h1>Invoice Requests</h1><p class="sub">Delivery requests waiting for the invoice. Raise the invoice in Tally, attach it, and choose <b>Invoiced</b>: it goes into the Sales Invoice List and is mailed back to the delivery team from finance@ (reply to the same mail).</p></div></div>
   <div class="tw"><table><thead><tr><th>DR No</th><th>Customer</th><th>SO No</th><th>Products</th><th>Dispatch details</th><th>Remarks</th><th>SO / Invoice</th><th>Status</th></tr></thead><tbody>${body || '<tr><td colspan="8" class="empty">No invoice requests pending.</td></tr>'}</tbody></table></div>${P.html}`;
 }
@@ -7666,16 +7674,22 @@ async function dlvInvoiced(id, sel){
   const d = D.dlv.get(id); if (!d || DINV_BUSY[id]) return;
   let L = []; try { L = await dlvInvFiles(id); } catch(e){}
   if (!L.length){ sel.value = 'Pending'; toast('Attach the invoice first (📎 Attach Invoice), then choose Invoiced.'); return; }
-  const f = L[L.length - 1]; DINV_BUSY[id] = 1; forceRender = true; render(); toast(`${d.no}: reading the invoice and saving it…`);
+  DINV_BUSY[id] = 1; forceRender = true; render(); toast(`${d.no}: reading ${L.length} invoice${L.length === 1 ? '' : 's'} and saving ${L.length === 1 ? 'it' : 'them'}…`);
   const stop = m => { delete DINV_BUSY[id]; forceRender = true; render(); if (m) toast(m); };
-  let file = F.dinvF && F.dinvF[id];
-  if (!file){ const q = await Store.sb.storage.from('pr-files').download('dlvinv/' + id + '/' + f.name); if (q.error) return stop('Could not open the invoice: ' + q.error.message); file = new File([q.data], f.name.replace(/^[0-9a-z]+_/, ''), {type:q.data.type || (/\.pdf$/i.test(f.name) ? 'application/pdf' : 'image/jpeg')}); }
-  let si; try { si = await dlvSaveSI(d, file); } catch(e){ return stop(`${d.no}: could not save the invoice in the Sales Invoice List (${e.message || e}). Check the file and choose Invoiced again.`); }
-  try { await dlvMailCall({kind:'inv', id, invNo:si.no, siId:si.id}); }
-  catch(e){ await Store.set('dlv', id, {...D.dlv.get(id), inv:{...(D.dlv.get(id).inv || {}), st:'Invoiced', invNo:si.no, siId:si.id, invAt:nowISO(), invBy:S.me, mailErr:e.message}}).catch(() => {}); return stop(`${d.no}: saved as ${si.no}, but the mail was not sent: ${e.message}`); }
+  // every attached invoice is read and kept in the Sales Invoice List, and all of them go in the one mail
+  const got = [];
+  for (const f of L){
+    let file = F.dinvF && F.dinvF[id] && F.dinvF[id][f.name];
+    if (!file){ const q = await Store.sb.storage.from('pr-files').download('dlvinv/' + id + '/' + f.name); if (q.error) return stop('Could not open ' + f.name + ': ' + q.error.message); file = new File([q.data], f.name.replace(/^[0-9a-z]+_/, ''), {type:q.data.type || (/\.pdf$/i.test(f.name) ? 'application/pdf' : 'image/jpeg')}); }
+    try { const x = await dlvSaveSI(d, file); if (!got.some(g => g.id === x.id)) got.push(x); }
+    catch(e){ return stop(`${d.no}: could not save ${file.name} in the Sales Invoice List (${e.message || e}). Check the file and choose Invoiced again.`); }
+  }
+  const si = {no:got.map(g => g.no).join(', '), id:got[0].id, dup:got.every(g => g.dup)}, ids = got.map(g => g.id);
+  try { await dlvMailCall({kind:'inv', id, invNo:si.no, siId:si.id, siIds:ids}); }
+  catch(e){ await Store.set('dlv', id, {...D.dlv.get(id), inv:{...(D.dlv.get(id).inv || {}), st:'Invoiced', invNo:si.no, siId:si.id, siIds:ids, invAt:nowISO(), invBy:S.me, mailErr:e.message}}).catch(() => {}); return stop(`${d.no}: saved as ${si.no}, but the mail was not sent: ${e.message}`); }
   const tell = [...new Set([d.by, ...DLV_TEAM].filter(x => x && x !== S.me))];
   tell.forEach(to => Store.set('chats', uid('c'), {from:S.me, to, text:`🧾 Invoice ${si.no} is ready for ${d.no} (${d.party}). It was mailed to delivery@ (CC Jayaraj).`, at:nowISO()}).catch(() => {}));
-  await logAct('Delivery', `Invoice ${si.no} for ${d.no}`); stop(''); toastOk(`${d.no}: ${si.dup ? 'invoice ' + si.no + ' was already in the Sales Invoice List' : 'saved as ' + si.no + ' in the Sales Invoice List'} · mail sent to the delivery team.`);
+  await logAct('Delivery', `Invoice ${si.no} for ${d.no}`); stop(''); toastOk(`${d.no}: ${si.dup ? 'invoice ' + si.no + ' was already in the Sales Invoice List' : 'saved as ' + si.no + ' in the Sales Invoice List'} · mail sent to the delivery team with ${L.length} invoice${L.length === 1 ? '' : 's'} attached.`);
 }
 const DINVACT = {
   dlvInvView:t => dlvInvView(t.dataset.id),
@@ -7701,13 +7715,20 @@ const DINVACT = {
       if (FIN_ID !== S.me) Store.set('chats', uid('c'), {from:S.me, to:FIN_ID, text:`🧾 Invoice request for ${d.no} (${d.party}${d.soNo ? ' · ' + d.soNo : ''}). Open Delivery Request → Invoice Requests.`, at:nowISO()}).catch(() => {});
       await logAct('Delivery', `Invoice requested for ${d.no}`); close(); toastOk(`${d.no}: invoice request sent to finance@.`); forceRender = true; render(); };
     o.querySelector('#dir_rm').focus(); },
-  dlvInvUp:t => { const id = t.dataset.id; window.FILEBUSY = Date.now(); const inp = document.createElement('input'); inp.addEventListener('cancel', () => { window.FILEBUSY = 0; }); inp.type = 'file'; inp.accept = 'application/pdf,.pdf,image/*'; inp.style.display = 'none'; document.body.appendChild(inp);
-    inp.onchange = async () => { const f = inp.files && inp.files[0]; inp.remove(); window.FILEBUSY = 0; if (!f) return; const pdf = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name), img = /^image\//.test(f.type);
-      if (!pdf && !img){ toast('Attach a PDF or a photo of the invoice.'); return; } if (f.size > 10485760){ toast('The file is over 10 MB.'); return; }
-      let nm = Date.now().toString(36) + '_' + String(f.name).replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80); if (pdf && !/\.pdf$/i.test(nm)) nm += '.pdf';
-      const q = await Store.sb.storage.from('pr-files').upload('dlvinv/' + id + '/' + nm, f, {contentType:f.type || (pdf ? 'application/pdf' : 'image/jpeg'), upsert:false});
-      if (q.error){ toast('Could not attach: ' + q.error.message); return; }
-      F.dinvHas = F.dinvHas || {}; F.dinvHas[id] = true; F.dinvF = F.dinvF || {}; F.dinvF[id] = f; toastOk('Invoice attached. Now choose Invoiced.'); forceRender = true; render(); };
+  // one or more invoices (Santhosh 23-12-2026: Anbu attaches 4 – 10 invoices for one request; every one goes in the mail)
+  dlvInvUp:t => { const id = t.dataset.id; window.FILEBUSY = Date.now(); const inp = document.createElement('input'); inp.addEventListener('cancel', () => { window.FILEBUSY = 0; }); inp.type = 'file'; inp.multiple = true; inp.accept = 'application/pdf,.pdf,image/*'; inp.style.display = 'none'; document.body.appendChild(inp);
+    inp.onchange = async () => { const fs = [...(inp.files || [])]; inp.remove(); window.FILEBUSY = 0; if (!fs.length) return;
+      const bad = fs.find(f => !(/pdf/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type))); if (bad){ toast(`${bad.name}: attach PDFs or photos of the invoices.`); return; }
+      const big = fs.find(f => f.size > 10485760); if (big){ toast(`${big.name} is over 10 MB.`); return; }
+      let done = 0; toast(`Attaching ${fs.length} file${fs.length === 1 ? '' : 's'}…`);
+      for (const f of fs){ const pdf = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name);
+        let nm = Date.now().toString(36) + '_' + String(f.name).replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80); if (pdf && !/\.pdf$/i.test(nm)) nm += '.pdf';
+        const q = await Store.sb.storage.from('pr-files').upload('dlvinv/' + id + '/' + nm, f, {contentType:f.type || (pdf ? 'application/pdf' : 'image/jpeg'), upsert:false});
+        if (q.error){ toast(`Could not attach ${f.name}: ${q.error.message}`); break; }
+        F.dinvF = F.dinvF || {}; (F.dinvF[id] = F.dinvF[id] || {})[nm] = f; done++; }
+      let n = done; try { n = (await dlvInvFiles(id)).length; } catch(e){}
+      F.dinvHas = F.dinvHas || {}; if (n) F.dinvHas[id] = n;
+      if (done) toastOk(`${done} invoice${done === 1 ? '' : 's'} attached (${n} in all). Now choose Invoiced.`); forceRender = true; render(); };
     inp.click(); },
 };
 document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.dinv){ if (t.value === 'Invoiced') dlvInvoiced(t.dataset.dinv, t); } });

@@ -137,17 +137,26 @@ Deno.serve(async (req) => {
       const iv = d.inv || {};
       if (!iv.msgId) return json({ error: 'No invoice request mail for this delivery request' }, 400);
       const dir = 'dlvinv/' + id, { data: FL } = await admin.storage.from('pr-files').list(dir, { limit: 100 });
-      const f = (FL || []).filter((x: any) => x.name && x.id).sort((a: any, b: any) => String(b.name).localeCompare(String(a.name)))[0];
-      if (!f) return json({ error: 'Attach the invoice first' }, 400);
-      const { data: blob } = await admin.storage.from('pr-files').download(dir + '/' + f.name);
-      if (!blob) return json({ error: 'Could not open the invoice file' }, 500);
-      const pdfx = /\.pdf$/i.test(f.name), invNo = String(body.invNo || iv.invNo || '').trim();
+      // every attached invoice goes in the mail, oldest first (Santhosh 23-12-2026: 4 – 10 invoices for one request)
+      const FS = (FL || []).filter((x: any) => x.name && x.id).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)));
+      if (!FS.length) return json({ error: 'Attach the invoice first' }, 400);
+      const invNo = String(body.invNo || iv.invNo || '').trim(), nos = invNo.split(/\s*,\s*/).filter(Boolean);
+      const atts: any[] = [];
+      for (let i = 0; i < FS.length; i++) {
+        const f = FS[i], { data: blob } = await admin.storage.from('pr-files').download(dir + '/' + f.name);
+        if (!blob) return json({ error: 'Could not open the invoice file ' + f.name }, 500);
+        const pdfx = /\.pdf$/i.test(f.name), base = FS.length === nos.length ? `Invoice ${nos[i]}` : FS.length === 1 ? `Invoice ${invNo || d.no}` : `Invoice ${d.no} (${i + 1} of ${FS.length})`;
+        atts.push({ filename: base.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 140) + (pdfx ? '.pdf' : (f.name.match(/\.[a-z0-9]+$/i)?.[0] || '')), content: await b64(blob), encoding: 'base64', contentType: blob.type || (pdfx ? 'application/pdf' : 'image/jpeg') });
+      }
+      if (atts.reduce((a, x) => a + String(x.content).length * 0.75, 0) > 20 * 1024 * 1024) return json({ error: 'The invoices are over 20 MB together – attach smaller files' }, 400);
       // reply all: back to the request's sender (delivery@ for now; Jayaraj in CC) and everyone who was on the request (finance@ itself left out)
       const to = [DLV_TO], cc = withMust(to, [...new Map([...(iv.cc || [])].filter((x: string) => ok(x) && ![low(DLV_TO), low(DLV0), low(FIN_FROM), 'shanmugam@expertcorporatesolutions.com'].includes(low(x))).map((x: string) => [low(x), x])).values()], FIN_FROM);
-      const si = body.siId ? await getDoc('mat_si', String(body.siId)) : null, sl = ((si?.lines || []) as any[]);
+      const sids = [...new Set([...(Array.isArray(body.siIds) ? body.siIds : []), body.siId].filter(Boolean).map(String))];
+      const SIS = (await Promise.all(sids.map((x) => getDoc('mat_si', x)))).filter(Boolean) as any[];
+      const si = SIS[0] || null, sl = SIS.flatMap((x) => (x.lines || []) as any[]);
       // Branditude invoices are never mailed to anyone (Santhosh 10-12-2026): the request is marked Invoiced without a mail
       if (si && si.co === 'B') { await save({ st: 'Invoiced', invNo, siId: String(body.siId || ''), invAt: new Date().toISOString(), invBy: user.id, noMail: 'Branditude' }); return json({ ok: true, noMail: true, note: 'Branditude invoice: marked Invoiced, no mail sent' }); }
-      const EQ = [...new Set([...enqOf([si?.enq, ...sl.map((l) => l.enq)], sl.map((l) => l.name)), ...EQ0])];
+      const EQ = [...new Set([...enqOf([...SIS.map((x) => x.enq), ...sl.map((l) => l.enq)], sl.map((l) => l.name)), ...EQ0])];
       // same subject as the request (only "Re: " in front) and pointing at the request mail, so Gmail keeps it in one thread
       const subject = /^re:/i.test(iv.subject || '') ? iv.subject : 'Re: ' + (iv.subject || `Invoice Request – ${d.no}`);
       let found: any = null;
@@ -155,14 +164,14 @@ Deno.serve(async (req) => {
       for (let k = 0; k < 2 && !found; k++) { try { found = await Promise.race([findMsg(String(iv.subject || ''), iv.msgId), new Promise((_, no) => setTimeout(() => no(new Error('mailbox lookup timed out')), 9000))]); } catch (e) { console.log('imap', (e as Error).message); } }
       const parent = (found && found.id) || iv.msgId, refs = [...new Set([...String((found && found.refs) || '').split(/\s+/).filter((x: string) => /^<.+>$/.test(x)), parent])];
       const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p('Dear Delivery Team,') +
-        p(`The invoice${invNo ? ' <b>' + E(invNo) + '</b>' : ''} for delivery request <b>${E(d.no)}</b> (${E(d.party)}) is ready.`) + p(`ENQ: ${E(EQ.join(', ') || 'not given')}`) +
-        p('The invoice is attached for your reference.') + `<p style="margin:0">Regards,<br>${E(me.name || 'Accounts')}<br>Accounts Department<br>Expert Corporate Solutions</p></div>` +
+        p(`The invoice${nos.length > 1 ? 's' : ''}${invNo ? ' <b>' + E(invNo) + '</b>' : ''} for delivery request <b>${E(d.no)}</b> (${E(d.party)}) ${nos.length > 1 ? 'are' : 'is'} ready.`) + p(`ENQ: ${E(EQ.join(', ') || 'not given')}`) +
+        p(atts.length > 1 ? `Invoices attached: <b>${atts.length}</b>.` : 'The invoice is attached for your reference.') + `<p style="margin:0">Regards,<br>${E(me.name || 'Accounts')}<br>Accounts Department<br>Expert Corporate Solutions</p></div>` +
         // the request quoted below, the way Gmail's own Reply All does it
         (iv.html ? `<br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On ${E(new Date(iv.at || Date.now()).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }))}, Delivery Team &lt;${iv.from || DLV0}&gt; wrote:<br></div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">${iv.html}</blockquote></div>` : '');
       await smtp(FIN_FROM, FIN_PASS).sendMail({ from: { name: 'Accounts - Expert Corporate Solutions', address: FIN_FROM }, to, cc, subject, html, inReplyTo: parent, references: refs,
-        attachments: [{ filename: `Invoice ${invNo || d.no}`.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 140) + (pdfx ? '.pdf' : (f.name.match(/\.[a-z0-9]+$/i)?.[0] || '')), content: await b64(blob), encoding: 'base64', contentType: blob.type || (pdfx ? 'application/pdf' : 'image/jpeg') }] });
-      await save({ st: 'Invoiced', invNo, siId: String(body.siId || ''), invAt: new Date().toISOString(), invBy: user.id, mailAt: new Date().toISOString(), replyTo: parent, foundInBox: !!found });
-      return json({ ok: true, to, cc, threaded: !!found });
+        attachments: atts });
+      await save({ st: 'Invoiced', invNo, siId: String(body.siId || ''), siIds: sids, files: atts.length, invAt: new Date().toISOString(), invBy: user.id, mailAt: new Date().toISOString(), replyTo: parent, foundInBox: !!found });
+      return json({ ok: true, to, cc, threaded: !!found, files: atts.length });
     }
     return json({ error: 'Unknown request' }, 400);
   } catch (e) {
