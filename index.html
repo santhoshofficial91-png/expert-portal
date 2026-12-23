@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261223110804';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261223112759';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -876,10 +876,19 @@ function eiDrawProfile(){
 function eiBackToList(){ EI.prof = null; eiDraw(); }
 // ---------- "Update Expert Internal payment details" (Santhosh 23-12-2026, Admin only) ----------
 // Tasks of the chosen person in "Payment – Payment?". The enquiry number without its letter (8838-A → 8838) is looked up in
-// ExpertOne's Expert (co E) sales invoices (header ENQ and each line's ENQ). An invoice of that enquiry still Open in Outstanding → payment not
-// received, skipped. Invoices found and none still outstanding → payment received: the task is moved (default Payment → Received; Category, SubCategory, Assign To and Remarks are chosen on the page) in
-// Expert Internal from the Admin's own account. No invoice in ExpertOne → listed apart, not ticked.
+// Accounts → Customer Outstanding only (invoices not Paid there, with the ENQ that page shows for each – Santhosh 23-12-2026):
+// found there → payment not received, skipped; not there → payment received, ticked. The ticked tasks are moved in Expert
+// Internal from the Admin's own account with the Category, SubCategory, Assign To and Remarks chosen on the page
+// (default Payment → Received, Divakar P[Sales], "Payment Received").
 const eiBase = s => (String(s || '').match(/^\s*(\d+)/) || [])[1] || '';
+// same ENQ readers as Customer Outstanding (outstanding/index.html enqFmt / enqOf / gmEnq)
+const eiEnqFmt = x => { const t = String(x || '').toUpperCase().replace(/^ENQ[\s\-:#]*/, '').replace(/\s+/g, ''), m = t.match(/^(\d{3,6})-?([A-Z]{1,3})?$/); return m ? m[1] + (m[2] ? '-' + m[2] : '') : ''; };
+const eiEnqOf = s => { const t = String(s || '').replace(/\s+/g, ' ').trim(), m = t.match(/(?:^|[\s\-–\/#])(?:ENQ[\s\-:#]*)?(\d{3,6}(?:\s*-\s*[A-Za-z]{1,3})?)\s*$/i); return m && /[\-–#]|ENQ/i.test(t.slice(-14)) ? m[1].replace(/\s+/g, '').toUpperCase() : ''; };
+const eiGmEnq = (nm, e0) => { const e = String(e0 || '').toUpperCase().replace(/\s+/g, ''); if (e) return eiEnqFmt(e); const t = String(nm || '').trim(), x = eiEnqOf(t); if (x) return eiEnqFmt(x);
+  const m = t.match(/(\d{4,6}(?:\s*-\s*[A-Za-z]{1,2})?)\s*[-–_]?\s*$/);
+  const alt = () => { const A = [...t.matchAll(/[-–]\s*(\d{4,5}(?:\s*-\s*[A-Za-z]{1,2})?)(?=\s|$)/g)]; return A.length ? A[A.length - 1][1].replace(/\s+/g, '').toUpperCase() : ''; };
+  if (!m) return eiEnqFmt(alt()); const pre = t.slice(0, m.index);
+  return eiEnqFmt(/[A-Za-z]$/.test(m[1]) || /[-–_]\s*$/.test(pre) ? m[1].replace(/\s+/g, '').toUpperCase() : alt()); };
 const eiPayCan = () => !!P && P.role === 'Admin' && !!EI.tf;
 async function eiDocsAll(col, sel){
   const out = [];
@@ -898,22 +907,23 @@ async function eiPayOpen(){
   try {
     if (!tasks.length) throw new Error(`No open tasks of ${who} in "Payment – Payment?".`);
     const [si, ent, prof, subs] = await Promise.all([
-      eiDocsAll('mat_si', 'no:data->>no,co:data->>co,enq:data->>enq,lines:data->lines').then(a => a.filter(x => x.co === 'E')),
+      eiDocsAll('mat_si', 'no:data->>no,enq:data->>enq,lines:data->lines'),
       eiDocsAll('entries', 'ref:data->>ref,st:data->>status'),
       eiCall({profile: tasks[0].task_id}),
       eiCall({subcats: 'Payment'})
     ]);
-    const st = new Map(ent.map(e => [String(e.ref || '').trim(), e.st]));
-    const byEnq = new Map(), siNos = new Set();
-    // only Expert Corporate Solutions (co E): Branditude does not sell to customers directly (Santhosh 23-12-2026)
-    si.forEach(x => { const no = String(x.no || '').trim(); siNos.add(no);
-      const bases = new Set([eiBase(x.enq), ...((x.lines || []).map(l => eiBase(l && l.enq)))].filter(Boolean));
-      bases.forEach(b => (byEnq.get(b) || byEnq.set(b, []).get(b)).push({no, st: st.get(no) || ''})); });
-    Q.noLink = ent.filter(e => e.st === 'Open' && !siNos.has(String(e.ref || '').trim())).length;
-    Q.rows = tasks.map(t => { const b = eiBase(t.enq_no), inv = b ? (byEnq.get(b) || []) : [];
-      const open = inv.filter(i => i.st === 'Open');
-      const cls = !inv.length ? 'none' : open.length ? 'out' : 'paid';
-      return {t, b, inv, open, cls}; });
+    // Customer Outstanding = the invoices not Paid there; their ENQ numbers exactly as that page shows them (enquiry of the
+    // Sales Invoice with the same number: its ENQ field and the ENQ in / at the end of each product line)
+    const out = ent.filter(e => e.st !== 'Paid' && String(e.ref || '').trim()), siBy = new Map();
+    si.forEach(x => { const k = String(x.no || '').trim().toUpperCase(); if (k) (siBy.get(k) || siBy.set(k, []).get(k)).push(x); });
+    const outBy = new Map(); let noEnq = 0;
+    out.forEach(e => { const ref = String(e.ref).trim(), xs = siBy.get(ref.toUpperCase()) || [];
+      const bases = new Set(); xs.forEach(x => { String(x.enq || '').split(/[,;\/\s]+/).forEach(v => bases.add(eiBase(eiEnqFmt(v)))); (x.lines || []).forEach(l => bases.add(eiBase(eiGmEnq(l && l.name, l && l.enq)))); });
+      bases.delete(''); if (!bases.size) noEnq++;
+      bases.forEach(b => (outBy.get(b) || outBy.set(b, []).get(b)).push(ref)); });
+    Q.noLink = noEnq; Q.nOut = out.length;
+    Q.rows = tasks.map(t => { const b = eiBase(t.enq_no), inv = b ? [...new Set(outBy.get(b) || [])] : [];
+      return {t, b, inv, cls: inv.length ? 'out' : 'paid'}; });
     Q.rows.forEach(r => { if (r.cls === 'paid') Q.sel[r.t.task_id] = true; });
     Q.people = prof.people || [];
     const dv = Q.people.find(p => /^divakar p\s*\[/i.test(p.t)); Q.to = dv ? dv.v : '';
@@ -932,16 +942,16 @@ function eiDrawPay(){
   }
   const g = k => Q.rows.filter(r => r.cls === k), nSel = Q.rows.filter(r => Q.sel[r.t.task_id] && Q.res[r.t.task_id] !== 'ok').length;
   const nOk = Object.values(Q.res).filter(x => x === 'ok').length, nBad = Object.values(Q.res).filter(x => x && x !== 'ok' && x !== '…').length;
-  const invTxt = r => r.inv.length ? r.inv.map(i => `${esc(i.no)} <span style="color:${i.st === 'Open' ? '#b42318' : i.st === 'Paid' ? '#067647' : '#667085'}">${i.st === 'Open' ? 'outstanding' : i.st === 'Paid' ? 'paid' : 'not in Outstanding'}</span>`).join('<br>') : '<span class="sub" style="margin:0">no Expert invoice</span>';
+  const invTxt = r => r.inv.length ? r.inv.map(no => `${esc(no)} <span style="color:#b42318">outstanding</span>`).join('<br>') : '<span class="sub" style="margin:0">not in Customer Outstanding</span>';
   const resTxt = id => { const x = Q.res[id]; return !x ? '' : x === '…' ? '<span class="sub" style="margin:0">Updating…</span>' : x === 'ok' ? '<b style="color:#067647">✓ Updated</b>' : `<span style="color:#b42318">✗ ${esc(x)}</span>`; };
-  const table = (list, tick) => `<div style="overflow:auto"><table><thead><tr>${tick ? `<th><input type="checkbox" data-eipall="${tick}" ${list.length && list.every(r => Q.sel[r.t.task_id]) ? 'checked' : ''} ${Q.run ? 'disabled' : ''}></th>` : ''}<th>Enq No</th><th>Company</th><th>Product</th><th>Invoices (ExpertOne)</th><th>Last change</th><th></th></tr></thead><tbody>${list.map(r => `<tr>
+  const table = (list, tick) => `<div style="overflow:auto"><table><thead><tr>${tick ? `<th><input type="checkbox" data-eipall="${tick}" ${list.length && list.every(r => Q.sel[r.t.task_id]) ? 'checked' : ''} ${Q.run ? 'disabled' : ''}></th>` : ''}<th>Enq No</th><th>Company</th><th>Product</th><th>Customer Outstanding</th><th>Last change</th><th></th></tr></thead><tbody>${list.map(r => `<tr>
       ${tick ? `<td><input type="checkbox" data-eipsel="${r.t.task_id}" ${Q.sel[r.t.task_id] ? 'checked' : ''} ${Q.run || Q.res[r.t.task_id] === 'ok' ? 'disabled' : ''}></td>` : ''}
       <td><b>${esc(r.t.enq_no || '')}</b></td><td>${esc(r.t.company || '')}</td><td>${esc(r.t.product || '')}</td><td style="font-size:12.5px;white-space:nowrap">${invTxt(r)}</td>
       <td style="white-space:nowrap">${esc(eiAgo(r.t.last_change) || r.t.timer_text || '')}</td><td>${resTxt(r.t.task_id)}</td></tr>`).join('') || `<tr><td colspan="7" class="sub">None.</td></tr>`}</tbody></table></div>`;
   const inp = 'padding:8px 10px;border:1px solid #d0d5dd;border-radius:8px;font:inherit';
   pg.innerHTML = head + `
-    <div class="note" style="margin-bottom:12px">${Q.rows.length} open task${Q.rows.length === 1 ? '' : 's'} of ${esc(Q.who)} in <b>Payment – Payment?</b>. The enquiry number is matched without its letter (8838-A → 8838) against the ENQ on <b>Expert</b> sales invoices in ExpertOne (Branditude invoices are not looked at).
-      ${Q.noLink ? `<br><span style="color:#b54708">${Q.noLink} outstanding invoice${Q.noLink === 1 ? ' is' : 's are'} not in ExpertOne's Expert sales invoices, so ${Q.noLink === 1 ? 'its' : 'their'} enquiry is unknown – check the ticked list before updating.</span>` : ''}</div>
+    <div class="note" style="margin-bottom:12px">${Q.rows.length} open task${Q.rows.length === 1 ? '' : 's'} of ${esc(Q.who)} in <b>Payment – Payment?</b>. The enquiry number is matched without its letter (8838-A → 8838) against the ENQ of the ${Q.nOut} invoices now in <b>Accounts → Customer Outstanding</b>. In it = payment not received; not in it = payment received.
+      ${Q.noLink ? `<br><span style="color:#b54708">${Q.noLink} invoice${Q.noLink === 1 ? '' : 's'} in Customer Outstanding ${Q.noLink === 1 ? 'has' : 'have'} no ENQ number (no matching Sales Invoice, or ENQ not typed), so ${Q.noLink === 1 ? 'its' : 'their'} enquiry cannot be matched – check the ticked list before updating.</span>` : ''}</div>
     <div style="border:1px solid #e4e7ec;border-radius:12px;padding:14px;background:#fff;margin-bottom:14px">
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
         <label class="sub" style="margin:0">Category *<br><select id="eipCat" style="${inp};min-width:170px" ${Q.run ? 'disabled' : ''}><option value="">Select Category</option>${Q.cats.map(c => `<option ${Q.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
@@ -955,9 +965,9 @@ function eiDrawPay(){
         ${Q.run ? `<button class="btn sec" id="eipStop" ${Q.stop ? 'disabled' : ''}>${Q.stop ? 'Stopping…' : 'Stop'}</button>` : `<button class="btn" id="eipGo" ${!nSel || !EI.link || !Q.cat || !Q.sub ? 'disabled' : ''}>Update ${nSel} task${nSel === 1 ? '' : 's'}${Q.cat && Q.sub ? ` to ${esc(Q.cat)} → ${esc(Q.sub)}` : ''}</button>`}
         ${nOk || nBad ? `<span><b style="color:#067647">${nOk} updated</b>${nBad ? ` · <b style="color:#b42318">${nBad} failed</b>` : ''}</span>` : ''}
       </div></div>
-    <h3 style="margin:14px 0 6px">Payment received – not in Outstanding (${g('paid').length})</h3>${table(g('paid'), 'paid')}
-    <h3 style="margin:18px 0 6px">No Expert invoice found in ExpertOne (${g('none').length}) <span class="sub" style="font-size:13px">– not ticked; tick only if you know the payment came</span></h3>${table(g('none'), 'none')}
-    <h3 style="margin:18px 0 6px">Still in Outstanding – will not change (${g('out').length})</h3>${table(g('out'), '')}`;
+    <h3 style="margin:14px 0 6px">Payment received – not in Customer Outstanding (${g('paid').length})</h3>${table(g('paid'), 'paid')}
+
+    <h3 style="margin:18px 0 6px">Still in Customer Outstanding – will not change (${g('out').length})</h3>${table(g('out'), '')}`;
   $('#eiPayBack').onclick = () => { if (Q.run) return; EI.pay = null; eiDraw(); };
   if (Q.run){ if ($('#eipStop')) $('#eipStop').onclick = () => { Q.stop = true; eiDrawPay(); }; return; }
   $('#eipTo').onchange = ev => { Q.to = ev.target.value; };
