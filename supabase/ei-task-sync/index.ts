@@ -216,7 +216,10 @@ Deno.serve(async (req) => {
         const subs = [...html.matchAll(/<option([^>]*)>([\s\S]*?)<\/option>/gi)].filter((m) => !/disabled/i.test(m[1])).map((m) => { const v = /value="([^"]*)"/i.exec(m[1]); return v ? v[1] : clean(m[2]); }).filter(Boolean);
         return json({ ok: true, subs });
       }
-      if (reqBody.enqCheck) return json({ ok: true, alert: /alert/i.test(await eiAjax(jar, { enq_check: String(reqBody.enqCheck) })) });
+      // Expert Internal answers JSON: exactly "alert" = the Sample Return must be updated first; any other answer = fine
+      // (a plain /alert/ test also matched answers such as "no alert" and blocked every task – fixed 23-12-2026)
+      if (reqBody.enqCheck) { const t = (await eiAjax(jar, { enq_check: String(reqBody.enqCheck) })).trim(); let v: unknown = t; try { v = JSON.parse(t); } catch (_) { /* plain text */ }
+        return json({ ok: true, alert: String(v).trim().toLowerCase() === 'alert', answer: String(v).slice(0, 40) }); }
       const a = reqBody.assign || {}, id = tid(a.task_id);
       for (const k of ['task_cat', 'sub_cat', 'assign', 'remark']) if (!String(a[k] || '').trim()) throw new Error('Fill ' + k.replace('task_cat', 'Category').replace('sub_cat', 'SubCategory').replace('assign', 'Assign To').replace('remark', 'Remarks') + '.');
       // read the page again: the task must still be open and the form values come from it (task id, enquiry id, priority)
