@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261223123550';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261223124050';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -875,7 +875,7 @@ function eiDrawProfile(){
 }
 function eiBackToList(){ EI.prof = null; eiDraw(); }
 // ---------- "Update Expert Internal payment details" (Santhosh 23-12-2026, Admin only) ----------
-// Tasks of the chosen person in "Payment – Payment?". The enquiry number without its letter (8838-A → 8838) is looked up in
+// Tasks of the chosen person in "Payment – Payment?" and in "Delivery" (any sub status). The enquiry number without its letter (8838-A → 8838) is looked up in
 // Accounts → Customer Outstanding only (invoices not Paid there, with the ENQ that page shows for each – Santhosh 23-12-2026):
 // found there → payment not received, skipped; not there → payment received, ticked. The ticked tasks are moved in Expert
 // Internal from the Admin's own account with the Category, SubCategory, Assign To and Remarks chosen on the page
@@ -900,12 +900,13 @@ async function eiDocsAll(col, sel){
 }
 async function eiPayOpen(){
   const who = EI.tf;
-  const tasks = EI.rows.filter(r => r.is_open && r.task_for === who && r.status === 'Payment' && /^payment\?/i.test(r.sub_status || ''));
+  // Payment – Payment? and every Delivery task (Santhosh 23-12-2026): both are checked against Customer Outstanding
+  const tasks = EI.rows.filter(r => r.is_open && r.task_for === who && ((r.status === 'Payment' && /^payment\?/i.test(r.sub_status || '')) || /^delivery$/i.test(r.status || '')));
   EI.pay = {who, loading: true, err: '', rows: [], people: [], to: '', remark: 'Payment Received', cats: [], cat: 'Payment', subs: [], sub: '', subBusy: false, sel: {}, run: false, stop: false, res: {}, noLink: 0};
   eiDraw();
   const Q = EI.pay;
   try {
-    if (!tasks.length) throw new Error(`No open tasks of ${who} in "Payment – Payment?".`);
+    if (!tasks.length) throw new Error(`No open tasks of ${who} in "Payment – Payment?" or "Delivery".`);
     const [si, ent, prof, subs] = await Promise.all([
       eiDocsAll('mat_si', 'no:data->>no,enq:data->>enq,lines:data->lines'),
       eiDocsAll('entries', 'ref:data->>ref,st:data->>status'),
@@ -948,13 +949,13 @@ function eiDrawPay(){
   const nOk = Object.values(Q.res).filter(x => x === 'ok').length, nBad = Object.values(Q.res).filter(x => x && x !== 'ok' && x !== '…').length;
   const invTxt = r => r.inv.length ? r.inv.map(no => `${esc(no)} <span style="color:#b42318">outstanding</span>`).join('<br>') : '<span class="sub" style="margin:0">not in Customer Outstanding</span>';
   const resTxt = id => { const x = Q.res[id]; return !x ? '' : x === '…' ? '<span class="sub" style="margin:0">Updating…</span>' : x === 'ok' ? '<b style="color:#067647">✓ Updated</b>' : `<span style="color:#b42318">✗ ${esc(x)}</span>`; };
-  const table = (list, tick) => `<div style="overflow:auto"><table><thead><tr>${tick ? `<th><input type="checkbox" data-eipall="${tick}" ${list.length && list.every(r => Q.sel[r.t.task_id]) ? 'checked' : ''} ${Q.run ? 'disabled' : ''}></th>` : ''}<th>Enq No</th><th>Company</th><th>Product</th><th>Customer Outstanding</th><th>Last change</th><th></th></tr></thead><tbody>${list.map(r => `<tr>
+  const table = (list, tick) => `<div style="overflow:auto"><table><thead><tr>${tick ? `<th><input type="checkbox" data-eipall="${tick}" ${list.length && list.every(r => Q.sel[r.t.task_id]) ? 'checked' : ''} ${Q.run ? 'disabled' : ''}></th>` : ''}<th>Enq No</th><th>Company</th><th>Product</th><th>Status</th><th>Customer Outstanding</th><th>Last change</th><th></th></tr></thead><tbody>${list.map(r => `<tr>
       ${tick ? `<td><input type="checkbox" data-eipsel="${r.t.task_id}" ${Q.sel[r.t.task_id] ? 'checked' : ''} ${Q.run || Q.res[r.t.task_id] === 'ok' ? 'disabled' : ''}></td>` : ''}
-      <td><b>${esc(r.t.enq_no || '')}</b></td><td>${esc(r.t.company || '')}</td><td>${esc(r.t.product || '')}</td><td style="font-size:12.5px;white-space:nowrap">${invTxt(r)}</td>
-      <td style="white-space:nowrap">${esc(eiAgo(r.t.last_change) || r.t.timer_text || '')}</td><td>${resTxt(r.t.task_id)}</td></tr>`).join('') || `<tr><td colspan="7" class="sub">None.</td></tr>`}</tbody></table></div>`;
+      <td><b>${esc(r.t.enq_no || '')}</b></td><td>${esc(r.t.company || '')}</td><td>${esc(r.t.product || '')}</td><td style="font-size:12.5px">${esc(r.t.status || '')}${r.t.sub_status ? `<div class="sub" style="margin:0;font-size:11.5px">${esc(r.t.sub_status)}</div>` : ''}</td><td style="font-size:12.5px;white-space:nowrap">${invTxt(r)}</td>
+      <td style="white-space:nowrap">${esc(eiAgo(r.t.last_change) || r.t.timer_text || '')}</td><td>${resTxt(r.t.task_id)}</td></tr>`).join('') || `<tr><td colspan="8" class="sub">None.</td></tr>`}</tbody></table></div>`;
   const inp = 'padding:8px 10px;border:1px solid #d0d5dd;border-radius:8px;font:inherit';
   pg.innerHTML = head + `
-    <div class="note" style="margin-bottom:12px">${Q.rows.length} open task${Q.rows.length === 1 ? '' : 's'} of ${esc(Q.who)} in <b>Payment – Payment?</b>. The ENQ is matched against the ${Q.nOut} invoices now in <b>Accounts → Customer Outstanding</b>: a task 8521-A is outstanding when it shows 8521-A or just 8521 there (8521-B does not count). In it = payment not received; not in it = payment received.
+    <div class="note" style="margin-bottom:12px">${Q.rows.length} open task${Q.rows.length === 1 ? '' : 's'} of ${esc(Q.who)} in <b>Payment – Payment?</b> (${Q.rows.filter(r => r.t.status === 'Payment').length}) and <b>Delivery</b> (${Q.rows.filter(r => r.t.status !== 'Payment').length}). The ENQ is matched against the ${Q.nOut} invoices now in <b>Accounts → Customer Outstanding</b>: a task 8521-A is outstanding when it shows 8521-A or just 8521 there (8521-B does not count). In it = payment not received; not in it = payment received.
       ${Q.noLink ? `<br><span style="color:#b54708">${Q.noLink} invoice${Q.noLink === 1 ? '' : 's'} in Customer Outstanding ${Q.noLink === 1 ? 'has' : 'have'} no ENQ number (no matching Sales Invoice, or ENQ not typed), so ${Q.noLink === 1 ? 'its' : 'their'} enquiry cannot be matched – check the ticked list before updating.</span>` : ''}</div>
     <div style="border:1px solid #e4e7ec;border-radius:12px;padding:14px;background:#fff;margin-bottom:14px">
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
