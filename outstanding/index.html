@@ -8477,7 +8477,11 @@ const INWACT = {
     const L = d.lines.map(l => ({...l, qty:r2(+l.qty || 0), ctn:r2(+l.ctn || 0), per:r2(+l.per || 0)})).filter(l => l.qty > 0);
     if (!L.length) return bad('Type the inward quantity for at least one product.');
     const over = L.find(l => l.qty > (fresh[l.li] || 0) + 1e-9); if (over) return bad(`${over.name}: only ${fresh[over.li] || 0} is pending on this PO.`);
-    const noC = L.find(l => !(l.ctn > 0)); if (noC) return bad(`${noC.name}: type the number of master cartons.`);
+    // 0 master cartons is fine (Santhosh 23-12-2026): several products often come packed in one carton, so only one line carries
+    // the count – but the box must not be left blank, and the request must have at least one carton in all
+    const raw = Object.fromEntries(d.lines.map(l => [l.li, String(l.ctn ?? '').trim()]));
+    const noC = L.find(l => raw[l.li] === '' || l.ctn < 0); if (noC) return bad(`${noC.name}: type the number of master cartons (0 if it comes in another product's carton).`);
+    if (!L.some(l => l.ctn > 0)) return bad('Type the master cartons on at least one product.');
     if (!String(d.from || '').trim() || !String(d.to || '').trim()) return bad('Fill the From location and the To location.');
     if (!String(d.carrier || '').trim()) return bad(`Type the ${d.mode === 'Courier' ? 'courier' : 'transporter'} name.`);
     const mob = String(d.mobile || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
