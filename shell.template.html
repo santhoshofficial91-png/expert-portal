@@ -711,6 +711,7 @@ function eiFiltered(){
     (!q || [r.enq_no, r.company, r.product, r.created_by, r.task_for, r.status, r.sub_status].some(x => String(x || '').toLowerCase().includes(q))));
 }
 function eiDraw(){
+  if (EI.pay) return eiDrawPay();
   const pg = $('#page'), all = EI.showClosed ? EI.rows.concat(EI.closed) : EI.rows;
   const count = (k, v) => all.filter(r => r[k] === v).length;
   const statuses = [...new Set(all.map(r => r.status).filter(Boolean))].sort((a, b) => count('status', b) - count('status', a));
@@ -727,7 +728,7 @@ function eiDraw(){
     <td style="white-space:nowrap"><button class="btn sm" data-eiprof="${esc(r.task_id)}">Profile</button> <a href="${EI_URL}${encodeURIComponent(r.task_id)}" target="_blank" rel="noopener" class="btn sm sec" style="text-decoration:none" title="Open in Expert Internal">↗</a></td></tr>`).join('');
   pg.innerHTML = `<div style="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap">
       <div><h2>Expert Internal – Task List</h2><div class="sub" style="margin:0 0 4px">${eiSyncLine()}</div>${P && P.role !== 'Admin' && (P.eiTeam || []).length && !P.eiTeam.includes('*') ? `<div class="sub" style="margin:0 0 4px">Your team: ${esc(P.eiTeam.join(', '))}</div>` : ''}</div>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${eiLinkBox()}<button class="btn" id="eiSync" ${EI.busy ? 'disabled' : ''}>${EI.busy ? 'Syncing…' : 'Sync now'}</button></div></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${eiLinkBox()}${eiPayCan() ? '<button class="btn sec" id="eiPay">Update Expert Internal payment details</button>' : ''}<button class="btn" id="eiSync" ${EI.busy ? 'disabled' : ''}>${EI.busy ? 'Syncing…' : 'Sync now'}</button></div></div>
     ${EI.linkForm ? eiLinkForm() : ''}
     <div style="margin:12px 0 6px">${chips}${EI.st ? '<button class="btn sm sec" data-eist="" style="margin:0 6px 6px 0">All statuses</button>' : ''}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
@@ -746,6 +747,7 @@ function eiDraw(){
   pg.querySelectorAll('[data-eist]').forEach(b => b.onclick = () => { EI.st = b.dataset.eist; EI.page = 0; eiDraw(); });
   pg.querySelectorAll('[data-eipg]').forEach(b => b.onclick = () => { EI.page = +b.dataset.eipg; eiDraw(); const t = pg.querySelector('table'); if (t) t.scrollIntoView({block:'start'}); });
   $('#eiSync').onclick = eiSyncNow;
+  if ($('#eiPay')) $('#eiPay').onclick = eiPayOpen;
   pg.querySelectorAll('[data-eiprof]').forEach(b => b.onclick = () => eiOpenProfile(+b.dataset.eiprof));
   eiLinkWire();
 }
@@ -872,6 +874,115 @@ function eiDrawProfile(){
   };
 }
 function eiBackToList(){ EI.prof = null; eiDraw(); }
+// ---------- "Update Expert Internal payment details" (Santhosh 23-12-2026, Admin only) ----------
+// Tasks of the chosen person in "Payment – Payment?". The enquiry number without its letter (8838-A → 8838) is looked up in
+// ExpertOne's sales invoices (header ENQ and each line's ENQ). An invoice of that enquiry still Open in Outstanding → payment not
+// received, skipped. Invoices found and none still outstanding → payment received: the task is moved to Payment → Received in
+// Expert Internal from the Admin's own account. No invoice in ExpertOne → listed apart, not ticked.
+const eiBase = s => (String(s || '').match(/^\s*(\d+)/) || [])[1] || '';
+const eiPayCan = () => !!P && P.role === 'Admin' && !!EI.tf;
+async function eiDocsAll(col, sel){
+  const out = [];
+  for (let from = 0; ; from += 1000){
+    const {data, error} = await sb.from('docs').select(sel).eq('col', col).order('id').range(from, from + 999);
+    if (error) throw new Error(error.message); out.push(...(data || [])); if (!data || data.length < 1000) break;
+  }
+  return out;
+}
+async function eiPayOpen(){
+  const who = EI.tf;
+  const tasks = EI.rows.filter(r => r.is_open && r.task_for === who && r.status === 'Payment' && /^payment\?/i.test(r.sub_status || ''));
+  EI.pay = {who, loading: true, err: '', rows: [], people: [], to: '', remark: 'Payment Received', sub: 'Received', subOk: false, sel: {}, run: false, stop: false, res: {}, noLink: 0};
+  eiDraw();
+  const Q = EI.pay;
+  try {
+    if (!tasks.length) throw new Error(`No open tasks of ${who} in "Payment – Payment?".`);
+    const [si, ent, prof, subs] = await Promise.all([
+      eiDocsAll('mat_si', 'no:data->>no,enq:data->>enq,lines:data->lines'),
+      eiDocsAll('entries', 'ref:data->>ref,st:data->>status'),
+      eiCall({profile: tasks[0].task_id}),
+      eiCall({subcats: 'Payment'})
+    ]);
+    const st = new Map(ent.map(e => [String(e.ref || '').trim(), e.st]));
+    const byEnq = new Map(), siNos = new Set();
+    si.forEach(x => { const no = String(x.no || '').trim(); siNos.add(no);
+      const bases = new Set([eiBase(x.enq), ...((x.lines || []).map(l => eiBase(l && l.enq)))].filter(Boolean));
+      bases.forEach(b => (byEnq.get(b) || byEnq.set(b, []).get(b)).push({no, st: st.get(no) || ''})); });
+    Q.noLink = ent.filter(e => e.st === 'Open' && !siNos.has(String(e.ref || '').trim())).length;
+    Q.rows = tasks.map(t => { const b = eiBase(t.enq_no), inv = b ? (byEnq.get(b) || []) : [];
+      const open = inv.filter(i => i.st === 'Open');
+      const cls = !inv.length ? 'none' : open.length ? 'out' : 'paid';
+      return {t, b, inv, open, cls}; });
+    Q.rows.forEach(r => { if (r.cls === 'paid') Q.sel[r.t.task_id] = true; });
+    Q.people = prof.people || [];
+    const dv = Q.people.find(p => /^divakar p\s*\[/i.test(p.t)); Q.to = dv ? dv.v : '';
+    Q.subOk = (subs.subs || []).includes('Received');
+    if (!Q.subOk) Q.err = 'Expert Internal has no "Received" sub category under Payment any more – nothing can be updated.';
+  } catch(e){ Q.err = e.message || String(e); }
+  Q.loading = false; if (current === 'ei_tasks' && EI.pay === Q) eiDraw();
+}
+function eiDrawPay(){
+  const Q = EI.pay, pg = $('#page');
+  const head = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><button class="btn sec" id="eiPayBack" ${Q.run ? 'disabled' : ''}>← Task List</button>
+    <h2 style="margin:0;flex:1">Update Expert Internal payment details <span class="sub" style="font-size:14px">· ${esc(Q.who)}</span></h2></div>`;
+  if (Q.loading || (Q.err && !Q.rows.length)){
+    pg.innerHTML = head + (Q.err ? `<div class="note" style="color:#b42318">${esc(Q.err)}</div>` : '<div class="sub">Reading the tasks, ExpertOne invoices and Outstanding…</div>');
+    $('#eiPayBack').onclick = () => { EI.pay = null; eiDraw(); }; return;
+  }
+  const g = k => Q.rows.filter(r => r.cls === k), nSel = Q.rows.filter(r => Q.sel[r.t.task_id] && Q.res[r.t.task_id] !== 'ok').length;
+  const nOk = Object.values(Q.res).filter(x => x === 'ok').length, nBad = Object.values(Q.res).filter(x => x && x !== 'ok' && x !== '…').length;
+  const invTxt = r => r.inv.length ? r.inv.map(i => `${esc(i.no)} <span style="color:${i.st === 'Open' ? '#b42318' : i.st === 'Paid' ? '#067647' : '#667085'}">${i.st === 'Open' ? 'outstanding' : i.st === 'Paid' ? 'paid' : 'not in Outstanding'}</span>`).join('<br>') : '<span class="sub" style="margin:0">no invoice in ExpertOne</span>';
+  const resTxt = id => { const x = Q.res[id]; return !x ? '' : x === '…' ? '<span class="sub" style="margin:0">Updating…</span>' : x === 'ok' ? '<b style="color:#067647">✓ Updated</b>' : `<span style="color:#b42318">✗ ${esc(x)}</span>`; };
+  const table = (list, tick) => `<div style="overflow:auto"><table><thead><tr>${tick ? `<th><input type="checkbox" data-eipall="${tick}" ${list.length && list.every(r => Q.sel[r.t.task_id]) ? 'checked' : ''} ${Q.run ? 'disabled' : ''}></th>` : ''}<th>Enq No</th><th>Company</th><th>Product</th><th>Invoices (ExpertOne)</th><th>Last change</th><th></th></tr></thead><tbody>${list.map(r => `<tr>
+      ${tick ? `<td><input type="checkbox" data-eipsel="${r.t.task_id}" ${Q.sel[r.t.task_id] ? 'checked' : ''} ${Q.run || Q.res[r.t.task_id] === 'ok' ? 'disabled' : ''}></td>` : ''}
+      <td><b>${esc(r.t.enq_no || '')}</b></td><td>${esc(r.t.company || '')}</td><td>${esc(r.t.product || '')}</td><td style="font-size:12.5px;white-space:nowrap">${invTxt(r)}</td>
+      <td style="white-space:nowrap">${esc(eiAgo(r.t.last_change) || r.t.timer_text || '')}</td><td>${resTxt(r.t.task_id)}</td></tr>`).join('') || `<tr><td colspan="7" class="sub">None.</td></tr>`}</tbody></table></div>`;
+  const inp = 'padding:8px 10px;border:1px solid #d0d5dd;border-radius:8px;font:inherit';
+  pg.innerHTML = head + `
+    <div class="note" style="margin-bottom:12px">${Q.rows.length} open task${Q.rows.length === 1 ? '' : 's'} of ${esc(Q.who)} in <b>Payment – Payment?</b>. The enquiry number is matched without its letter (8838-A → 8838) against the ENQ on ExpertOne sales invoices.
+      ${Q.noLink ? `<br><span style="color:#b54708">${Q.noLink} outstanding invoice${Q.noLink === 1 ? ' is' : 's are'} not in ExpertOne's sales invoices, so ${Q.noLink === 1 ? 'its' : 'their'} enquiry is unknown – check the ticked list before updating.</span>` : ''}</div>
+    <div style="border:1px solid #e4e7ec;border-radius:12px;padding:14px;background:#fff;margin-bottom:14px">
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+        <label class="sub" style="margin:0">Category<br><input value="Payment" readonly style="${inp};background:#f9fafb;width:120px"></label>
+        <label class="sub" style="margin:0">SubCategory<br><input value="Received" readonly style="${inp};background:#f9fafb;width:120px"></label>
+        <label class="sub" style="margin:0">Assign To *<br><select id="eipTo" style="${inp};min-width:220px" ${Q.run ? 'disabled' : ''}><option value="">Select Assign To</option>${Q.people.map(p => `<option value="${esc(p.v)}" ${Q.to === p.v ? 'selected' : ''}>${esc(p.t)}</option>`).join('')}</select></label>
+        <label class="sub" style="margin:0;flex:1;min-width:200px">Remarks *<br><input id="eipRem" value="${esc(Q.remark)}" style="${inp};width:100%;box-sizing:border-box" ${Q.run ? 'disabled' : ''}></label>
+      </div>
+      <div class="sub" style="margin:8px 0 10px;font-size:12px">${EI.link ? `Goes to Expert Internal from your account <b>${esc(EI.link.ei_name || EI.link.ei_code)}</b>, one task at a time. Keep this page open until it finishes.` : 'Link your Expert Internal account first (Task List → Expert Internal account).'}</div>
+      ${Q.err ? `<div class="note" style="color:#b42318;margin-bottom:8px">${esc(Q.err)}</div>` : ''}
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        ${Q.run ? `<button class="btn sec" id="eipStop" ${Q.stop ? 'disabled' : ''}>${Q.stop ? 'Stopping…' : 'Stop'}</button>` : `<button class="btn" id="eipGo" ${!nSel || !EI.link || !Q.subOk ? 'disabled' : ''}>Update ${nSel} task${nSel === 1 ? '' : 's'} to Payment → Received</button>`}
+        ${nOk || nBad ? `<span><b style="color:#067647">${nOk} updated</b>${nBad ? ` · <b style="color:#b42318">${nBad} failed</b>` : ''}</span>` : ''}
+      </div></div>
+    <h3 style="margin:14px 0 6px">Payment received – not in Outstanding (${g('paid').length})</h3>${table(g('paid'), 'paid')}
+    <h3 style="margin:18px 0 6px">No invoice found in ExpertOne (${g('none').length}) <span class="sub" style="font-size:13px">– not ticked; tick only if you know the payment came</span></h3>${table(g('none'), 'none')}
+    <h3 style="margin:18px 0 6px">Still in Outstanding – will not change (${g('out').length})</h3>${table(g('out'), '')}`;
+  $('#eiPayBack').onclick = () => { if (Q.run) return; EI.pay = null; eiDraw(); };
+  if (Q.run){ if ($('#eipStop')) $('#eipStop').onclick = () => { Q.stop = true; eiDrawPay(); }; return; }
+  $('#eipTo').onchange = ev => { Q.to = ev.target.value; };
+  $('#eipRem').oninput = ev => { Q.remark = ev.target.value; };
+  pg.querySelectorAll('[data-eipsel]').forEach(c => c.onchange = () => { Q.sel[c.dataset.eipsel] = c.checked; eiDrawPay(); });
+  pg.querySelectorAll('[data-eipall]').forEach(c => c.onchange = () => { g(c.dataset.eipall).forEach(r => { if (Q.res[r.t.task_id] !== 'ok') Q.sel[r.t.task_id] = c.checked; }); eiDrawPay(); });
+  if ($('#eipGo')) $('#eipGo').onclick = async () => {
+    const list = Q.rows.filter(r => Q.sel[r.t.task_id] && Q.res[r.t.task_id] !== 'ok');
+    const to = (Q.people.find(p => p.v === Q.to) || {}).t || '', rem = Q.remark.trim();
+    if (!to || !rem){ toast('Choose Assign To and type the Remarks.'); return; }
+    if (!confirm(`Update ${list.length} task${list.length === 1 ? '' : 's'} in Expert Internal?\n\nPayment → Received\nTo: ${to}\nRemarks: ${rem}\n\nThis cannot be undone from ExpertOne.`)) return;
+    if (list.length > 20 && !confirm(`Second check: ${list.length} tasks will be moved to ${to} in Expert Internal. Go ahead?`)) return;
+    Q.run = true; Q.stop = false; eiDrawPay();
+    for (const r of list){
+      if (Q.stop || EI.pay !== Q) break;
+      Q.res[r.t.task_id] = '…'; eiDrawPay();
+      try { await eiCall({assign: {task_id: r.t.task_id, task_cat: 'Payment', sub_cat: 'Received', assign: Q.to, remark: rem}}); Q.res[r.t.task_id] = 'ok'; Q.sel[r.t.task_id] = false; }
+      catch(e){ Q.res[r.t.task_id] = String(e.message || e).slice(0, 140); }
+      if (EI.pay === Q && current === 'ei_tasks') eiDrawPay();
+    }
+    Q.run = false; if (EI.pay === Q && current === 'ei_tasks') eiDrawPay();
+    const ok = Object.values(Q.res).filter(x => x === 'ok').length; toast(`${ok} task${ok === 1 ? '' : 's'} updated in Expert Internal.`);
+    eiSyncNow();
+  };
+}
+
 
 async function eiSyncNow(){
   if (EI.busy) return; EI.busy = true; if (!EI.prof) eiDraw();
@@ -887,10 +998,10 @@ async function eiSyncNow(){
 async function renderEiTasks(){
   const pg = $('#page'); pg.innerHTML = '<h2>Expert Internal – Task List</h2><div class="sub">Loading…</div>';
   try { await eiLoad(); } catch(e){ pg.innerHTML = `<h2>Expert Internal – Task List</h2><div class="note">Could not load the tasks: ${esc(e.message || e)}</div>`; return; }
-  EI.prof = null; if (current === 'ei_tasks') eiDraw();
+  EI.prof = null; if (EI.pay && !EI.pay.run) EI.pay = null; if (current === 'ei_tasks') eiDraw();
 }
 // keep the page fresh while it is open (the copy itself changes every 15 minutes)
-setInterval(async () => { if (current !== 'ei_tasks' || EI.busy || document.hidden) return; try { await eiLoad(); if (current === 'ei_tasks' && !EI.prof && !EI.linkForm && !(document.activeElement && document.activeElement.id === 'eiQ')) eiDraw(); } catch(e){} }, 5 * 60000);
+setInterval(async () => { if (current !== 'ei_tasks' || EI.busy || document.hidden) return; try { await eiLoad(); if (current === 'ei_tasks' && !EI.prof && !EI.pay && !EI.linkForm && !(document.activeElement && document.activeElement.id === 'eiQ')) eiDraw(); } catch(e){} }, 5 * 60000);
 
 /* ---------- Users & Access (admin) ---------- */
 let USERS = [];
