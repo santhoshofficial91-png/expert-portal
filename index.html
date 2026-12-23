@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261223121428';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261223121804';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -916,13 +916,17 @@ async function eiPayOpen(){
     // Sales Invoice with the same number: its ENQ field and the ENQ in / at the end of each product line)
     const out = ent.filter(e => e.st !== 'Paid' && String(e.ref || '').trim()), siBy = new Map();
     si.forEach(x => { const k = String(x.no || '').trim().toUpperCase(); if (k) (siBy.get(k) || siBy.set(k, []).get(k)).push(x); });
-    const outBy = new Map(); let noEnq = 0;
+    const outBy = new Map(), outBase = new Map(); let noEnq = 0;
     out.forEach(e => { const ref = String(e.ref).trim(), xs = siBy.get(ref.toUpperCase()) || [];
-      const bases = new Set(); xs.forEach(x => { String(x.enq || '').split(/[,;\/\s]+/).forEach(v => bases.add(eiBase(eiEnqFmt(v)))); (x.lines || []).forEach(l => bases.add(eiBase(eiGmEnq(l && l.name, l && l.enq)))); });
-      bases.delete(''); if (!bases.size) noEnq++;
-      bases.forEach(b => (outBy.get(b) || outBy.set(b, []).get(b)).push(ref)); });
+      const enqs = new Set(); xs.forEach(x => { String(x.enq || '').split(/[,;\/\s]+/).forEach(v => enqs.add(eiEnqFmt(v))); (x.lines || []).forEach(l => enqs.add(eiGmEnq(l && l.name, l && l.enq))); });
+      enqs.delete(''); if (!enqs.size) noEnq++;
+      enqs.forEach(q => { (outBy.get(q) || outBy.set(q, []).get(q)).push(ref); const b = eiBase(q); (outBase.get(b) || outBase.set(b, []).get(b)).push(ref); }); });
     Q.noLink = noEnq; Q.nOut = out.length;
-    Q.rows = tasks.map(t => { const b = eiBase(t.enq_no), inv = b ? [...new Set(outBy.get(b) || [])] : [];
+    // task 8521-A is outstanding when Customer Outstanding has 8521-A or the plain 8521 (8521-B alone does not count);
+    // a plain task number 8521 is outstanding when any 8521 / 8521-x is there (Santhosh 23-12-2026)
+    const outOf = t => { const f = eiEnqFmt(t.enq_no) || String(t.enq_no || '').trim().toUpperCase(), b = eiBase(f); if (!b) return [];
+      return f === b ? (outBase.get(b) || []) : [...(outBy.get(f) || []), ...(outBy.get(b) || [])]; };
+    Q.rows = tasks.map(t => { const b = eiBase(t.enq_no), inv = [...new Set(outOf(t))];
       return {t, b, inv, cls: inv.length ? 'out' : 'paid'}; });
     Q.rows.forEach(r => { if (r.cls === 'paid') Q.sel[r.t.task_id] = true; });
     Q.people = prof.people || [];
@@ -950,7 +954,7 @@ function eiDrawPay(){
       <td style="white-space:nowrap">${esc(eiAgo(r.t.last_change) || r.t.timer_text || '')}</td><td>${resTxt(r.t.task_id)}</td></tr>`).join('') || `<tr><td colspan="7" class="sub">None.</td></tr>`}</tbody></table></div>`;
   const inp = 'padding:8px 10px;border:1px solid #d0d5dd;border-radius:8px;font:inherit';
   pg.innerHTML = head + `
-    <div class="note" style="margin-bottom:12px">${Q.rows.length} open task${Q.rows.length === 1 ? '' : 's'} of ${esc(Q.who)} in <b>Payment – Payment?</b>. The enquiry number is matched without its letter (8838-A → 8838) against the ENQ of the ${Q.nOut} invoices now in <b>Accounts → Customer Outstanding</b>. In it = payment not received; not in it = payment received.
+    <div class="note" style="margin-bottom:12px">${Q.rows.length} open task${Q.rows.length === 1 ? '' : 's'} of ${esc(Q.who)} in <b>Payment – Payment?</b>. The ENQ is matched against the ${Q.nOut} invoices now in <b>Accounts → Customer Outstanding</b>: a task 8521-A is outstanding when it shows 8521-A or just 8521 there (8521-B does not count). In it = payment not received; not in it = payment received.
       ${Q.noLink ? `<br><span style="color:#b54708">${Q.noLink} invoice${Q.noLink === 1 ? '' : 's'} in Customer Outstanding ${Q.noLink === 1 ? 'has' : 'have'} no ENQ number (no matching Sales Invoice, or ENQ not typed), so ${Q.noLink === 1 ? 'its' : 'their'} enquiry cannot be matched – check the ticked list before updating.</span>` : ''}</div>
     <div style="border:1px solid #e4e7ec;border-radius:12px;padding:14px;background:#fff;margin-bottom:14px">
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
