@@ -658,7 +658,15 @@ function openView(k){
 /* ---------- Expert Internal → Task List (22-12-2026) ----------
    Read-only copy of expertinternal.in/task_list.php. The ei-task-sync function signs in there every 15 minutes
    and saves each task in public.ei_tasks. "Open" goes to the task's page in Expert Internal. */
-const EI = {rows: [], closed: [], log: null, lastOk: null, st: '', tf: '', q: '', showClosed: false, shown: 200, busy: false};
+const EI = {rows: [], closed: [], log: null, lastOk: null, st: '', tf: '', q: '', showClosed: false, page: 0, busy: false};
+const EI_PER = 10;   // 10 tasks a page, with page numbers below (Santhosh 23-12-2026)
+function eiPager(n){
+  const pages = Math.ceil(n / EI_PER); if (pages <= 1) return '';
+  const cur = EI.page, want = new Set([0, pages - 1]); for (let i = cur - 2; i <= cur + 2; i++) if (i >= 0 && i < pages) want.add(i);
+  const nums = [...want].sort((a, b) => a - b); let out = '', last = -1;
+  for (const i of nums){ if (i - last > 1) out += '<span style="padding:0 4px;color:#667085">…</span>'; out += `<button class="btn sm ${i === cur ? '' : 'sec'}" data-eipg="${i}" style="min-width:34px" ${i === cur ? 'aria-current="page"' : ''}>${i + 1}</button>`; last = i; }
+  return `<div style="display:flex;gap:6px;justify-content:center;align-items:center;flex-wrap:wrap;margin:14px 0"><button class="btn sm sec" data-eipg="${cur - 1}" ${cur ? '' : 'disabled'}>‹ Prev</button>${out}<button class="btn sm sec" data-eipg="${cur + 1}" ${cur < pages - 1 ? '' : 'disabled'}>Next ›</button></div>`;
+}
 const EI_URL = 'https://expertinternal.in/task_profile.php?task_id=';
 const eiDate = d => { if (!d) return ''; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d); return m ? `${m[3]}-${m[2]}-${m[1]}` : d; };
 const eiWhen = iso => { if (!iso) return ''; const d = new Date(iso); return d.toLocaleString('en-IN', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit', hour12:true}); };
@@ -707,10 +715,12 @@ function eiDraw(){
   const count = (k, v) => all.filter(r => r[k] === v).length;
   const statuses = [...new Set(all.map(r => r.status).filter(Boolean))].sort((a, b) => count('status', b) - count('status', a));
   const people = [...new Set(all.map(r => r.task_for).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  const list = eiFiltered(), show = list.slice(0, EI.shown);
+  const list = eiFiltered(), pages = Math.max(1, Math.ceil(list.length / EI_PER));
+  if (EI.page > pages - 1) EI.page = pages - 1; if (EI.page < 0) EI.page = 0;
+  const first = EI.page * EI_PER, show = list.slice(first, first + EI_PER);
   const chips = statuses.map(s => `<button class="btn sm ${EI.st === s ? '' : 'sec'}" data-eist="${esc(s)}" style="margin:0 6px 6px 0">${esc(s)} <b>${count('status', s)}</b></button>`).join('');
   const rows = show.map((r, i) => `<tr${r.is_open ? '' : ' style="opacity:.55"'}>
-    <td>${i + 1}</td><td><b>${esc(r.enq_no || '')}</b></td><td>${esc(r.company || '')}</td><td>${esc(r.product || '')}</td>
+    <td>${first + i + 1}</td><td><b>${esc(r.enq_no || '')}</b></td><td>${esc(r.company || '')}</td><td>${esc(r.product || '')}</td>
     <td style="white-space:nowrap">${esc(r.bqv_text || '')}</td><td>${esc(r.created_by || '')}<div class="sub" style="margin:0;font-size:11px">${esc(eiDate(r.created_on))}</div></td>
     <td>${esc(r.task_for || '')}</td><td>${esc(r.status || '')}${r.sub_status ? `<div class="sub" style="margin:0;font-size:11px">${esc(r.sub_status)}</div>` : ''}${r.is_open ? '' : '<div style="color:#b42318;font-size:11px">Closed / left the list</div>'}</td>
     <td style="white-space:nowrap">${esc(eiAgo(r.last_change) || r.timer_text || '')}</td>
@@ -725,16 +735,16 @@ function eiDraw(){
       <select id="eiTf" style="padding:8px 10px;border:1px solid #d0d5dd;border-radius:8px"><option value="">Task for: everyone</option>${people.map(p => `<option ${EI.tf === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>
       <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="eiClosed" ${EI.showClosed ? 'checked' : ''}> Show tasks closed in the last 30 days</label>
     </div>
-    <div class="sub" style="margin:0 0 8px">${list.length} task${list.length === 1 ? '' : 's'}${list.length > show.length ? ` – showing the first ${show.length}` : ''}</div>
+    <div class="sub" style="margin:0 0 8px">${list.length} task${list.length === 1 ? '' : 's'}${pages > 1 ? ` – page ${EI.page + 1} of ${pages} (${first + 1}–${first + show.length})` : ''}</div>
     <div style="overflow:auto"><table><thead><tr><th>#</th><th>Enq No</th><th>Company</th><th>Product</th><th>Budget - Qty - Value</th><th>Created by</th><th>Task for</th><th>Status - Sub status</th><th>Last change</th><th></th></tr></thead>
     <tbody>${rows || '<tr><td colspan="10" class="sub">No tasks.</td></tr>'}</tbody></table></div>
-    ${list.length > show.length ? '<div style="text-align:center;margin:12px 0"><button class="btn sec" id="eiMore">Show 200 more</button></div>' : ''}`;
+    ${eiPager(list.length)}`;
   const qi = $('#eiQ');
-  qi.oninput = () => { EI.q = qi.value; EI.shown = 200; const pos = qi.selectionStart; eiDraw(); const n = $('#eiQ'); n.focus(); try { n.setSelectionRange(pos, pos); } catch(e){} };
-  $('#eiTf').onchange = ev => { EI.tf = ev.target.value; EI.shown = 200; eiDraw(); };
-  $('#eiClosed').onchange = async ev => { EI.showClosed = ev.target.checked; if (EI.showClosed && !EI.closed.length){ try { EI.closed = await eiFetchAll(false); } catch(e){ toast('Could not load closed tasks: ' + (e.message || e)); } } eiDraw(); };
-  pg.querySelectorAll('[data-eist]').forEach(b => b.onclick = () => { EI.st = b.dataset.eist; EI.shown = 200; eiDraw(); });
-  if ($('#eiMore')) $('#eiMore').onclick = () => { EI.shown += 200; eiDraw(); };
+  qi.oninput = () => { EI.q = qi.value; EI.page = 0; const pos = qi.selectionStart; eiDraw(); const n = $('#eiQ'); n.focus(); try { n.setSelectionRange(pos, pos); } catch(e){} };
+  $('#eiTf').onchange = ev => { EI.tf = ev.target.value; EI.page = 0; eiDraw(); };
+  $('#eiClosed').onchange = async ev => { EI.showClosed = ev.target.checked; EI.page = 0; if (EI.showClosed && !EI.closed.length){ try { EI.closed = await eiFetchAll(false); } catch(e){ toast('Could not load closed tasks: ' + (e.message || e)); } } eiDraw(); };
+  pg.querySelectorAll('[data-eist]').forEach(b => b.onclick = () => { EI.st = b.dataset.eist; EI.page = 0; eiDraw(); });
+  pg.querySelectorAll('[data-eipg]').forEach(b => b.onclick = () => { EI.page = +b.dataset.eipg; eiDraw(); const t = pg.querySelector('table'); if (t) t.scrollIntoView({block:'start'}); });
   $('#eiSync').onclick = eiSyncNow;
   pg.querySelectorAll('[data-eiprof]').forEach(b => b.onclick = () => eiOpenProfile(+b.dataset.eiprof));
   eiLinkWire();
