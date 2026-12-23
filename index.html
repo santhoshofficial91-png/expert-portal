@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261223115511';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261223121428';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -968,7 +968,7 @@ function eiDrawPay(){
       </div></div>
     <h3 style="margin:14px 0 6px">Payment received – not in Customer Outstanding (${g('paid').length})</h3>${table(g('paid'), 'paid')}
 
-    <h3 style="margin:18px 0 6px">Still in Customer Outstanding – will not change (${g('out').length})</h3>${table(g('out'), '')}`;
+    <h3 style="margin:18px 0 6px">Still in Customer Outstanding (${g('out').length}) <span class="sub" style="font-size:13px">– not ticked; tick the ones to move with the Category, SubCategory, Assign To and Remarks above</span></h3>${table(g('out'), 'out')}`;
   $('#eiPayBack').onclick = () => { if (Q.run) return; EI.pay = null; eiDraw(); };
   if (Q.run){ if ($('#eipStop')) $('#eipStop').onclick = () => { Q.stop = true; eiDrawPay(); }; return; }
   $('#eipTo').onchange = ev => { Q.to = ev.target.value; };

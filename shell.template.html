@@ -968,7 +968,7 @@ function eiDrawPay(){
       </div></div>
     <h3 style="margin:14px 0 6px">Payment received – not in Customer Outstanding (${g('paid').length})</h3>${table(g('paid'), 'paid')}
 
-    <h3 style="margin:18px 0 6px">Still in Customer Outstanding – will not change (${g('out').length})</h3>${table(g('out'), '')}`;
+    <h3 style="margin:18px 0 6px">Still in Customer Outstanding (${g('out').length}) <span class="sub" style="font-size:13px">– not ticked; tick the ones to move with the Category, SubCategory, Assign To and Remarks above</span></h3>${table(g('out'), 'out')}`;
   $('#eiPayBack').onclick = () => { if (Q.run) return; EI.pay = null; eiDraw(); };
   if (Q.run){ if ($('#eipStop')) $('#eipStop').onclick = () => { Q.stop = true; eiDrawPay(); }; return; }
   $('#eipTo').onchange = ev => { Q.to = ev.target.value; };
