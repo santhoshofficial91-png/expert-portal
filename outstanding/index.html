@@ -4565,23 +4565,38 @@ function egTree(co, from, to){
   const par = egParentOf(co), nameOfK = new Map();
   [...TALLY_PRIMARY, ...Object.keys(TALLY_SUB), ...Object.keys((D.meta.get('ledgroups_' + co) || {}).map || {})].forEach(n => nameOfK.set(lgKey(n), n));
   const topOf = g => { for (let i = 0, x = g; i < 15 && x; i++){ const k = lgKey(x); if (EG_TOP.some(t => lgKey(t) === k)) return EG_TOP.find(t => lgKey(t) === k); if (!par.has(k)) return null; x = par.get(k); } return ''; };
-  const node = (name) => ({name, kids:new Map(), leds:[], amt:0, n:0});
+  const node = (name) => ({name, kids:new Map(), leds:[], amt:0, n:0, mon:{}});
   const roots = new Map(EG_TOP.map(t => [lgKey(t), node(t)])), loose = new Map();
   const E = vchEntries(co);
   [...D.ledgers.values()].filter(L => L.co === co && L.kind === 'oth' && L.group).forEach(L => {
     const top = topOf(L.group); if (top === '') return;   // reaches another primary group (assets, incomes …): not an expense
-    let amt = 0, n = 0; entOf(L, E).forEach(e => { if (e.date >= from && e.date <= to){ amt += (+e.dr || 0) - (+e.cr || 0); n++; } }); amt = r2(amt);
+    let amt = 0, n = 0; const mon = {}; entOf(L, E).forEach(e => { if (e.date >= from && e.date <= to){ const v = (+e.dr || 0) - (+e.cr || 0); amt += v; n++; const ym = String(e.date).slice(0, 7); mon[ym] = (mon[ym] || 0) + v; } }); amt = r2(amt);
     const row = {L, amt, n};
     if (top === null){ const k = lgKey(L.group); const g = loose.get(k) || loose.set(k, node(L.group)).get(k); g.leds.push(row); g.amt = r2(g.amt + amt); g.n += n; return; }
     // the path from the top group down to the ledger's own group
     const path = []; for (let i = 0, x = L.group; i < 15 && x && lgKey(x) !== lgKey(top); i++){ path.unshift(nameOfK.get(lgKey(x)) || x); x = par.get(lgKey(x)); }
-    let cur = roots.get(lgKey(top)); cur.amt = r2(cur.amt + amt); cur.n += n;
+    let cur = roots.get(lgKey(top)); cur.amt = r2(cur.amt + amt); cur.n += n; Object.entries(mon).forEach(([ym, v]) => { cur.mon[ym] = (cur.mon[ym] || 0) + v; });
     path.forEach(g => { const k = lgKey(g); if (!cur.kids.has(k)) cur.kids.set(k, node(g)); cur = cur.kids.get(k); cur.amt = r2(cur.amt + amt); cur.n += n; });
     cur.leds.push(row);
   });
   return {roots:[...roots.values()], loose:[...loose.values()].sort(EG_AZ)};
 }
+// Monthly (Santhosh 24-12-2026): one row per month with Direct and Indirect Expenses; a month opens the group tree for that month
+function viewExpMonthly(){
+  const co = curCo(), from = F.egMFrom || FY_START, to = F.egMTo || egM1();
+  const T = egTree(co, from, to), D0 = T.roots.find(r => lgKey(r.name) === lgKey('Direct Expenses')) || {mon:{}}, I0 = T.roots.find(r => lgKey(r.name) === lgKey('Indirect Expenses')) || {mon:{}};
+  const months = []; for (let ym = from.slice(0, 7), i = 0; ym <= to.slice(0, 7) && i < 120; i++){ months.push(ym); const [y, m] = ym.split('-').map(Number); ym = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; }
+  const cell = v => { v = r2(v || 0); return `<td class="r num">${Math.abs(v) > 0.004 ? (v < 0 ? inr(-v) + ' Cr' : inr(v)) : '–'}</td>`; };
+  let tD = 0, tI = 0;
+  const body = months.map(ym => { const d = r2(D0.mon[ym] || 0), i = r2(I0.mon[ym] || 0); tD += d; tI += i; const [y, m] = ym.split('-');
+    return `<tr class="clk" data-act="egMonOpen" data-ym="${ym}" tabindex="0"><td><b>${MON[+m - 1]} ${y}</b></td>${cell(d)}${cell(i)}<td class="r num"><b>${Math.abs(d + i) > 0.004 ? inr(r2(d + i)) : '–'}</b></td></tr>`; }).join('');
+  return `<div class="head"><div><h1>Expenses by Group – Monthly</h1><p class="sub">${COS[co].name} · Direct and Indirect Expenses month by month · click a month to see its groups and ledgers</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="egMonOff">Group view</button></div></div>
+  <div class="bar sfb"><label class="sf"><span>From</span><input type="date" data-f="egMFrom" value="${esc(from)}"></label><label class="sf"><span>To</span><input type="date" data-f="egMTo" value="${esc(to)}"></label></div>
+  <div class="tw"><table><thead><tr><th>Month</th><th class="r">Direct Expenses</th><th class="r">Indirect Expenses</th><th class="r">Total</th></tr></thead><tbody>${body || '<tr><td colspan="4" class="empty">No months in this range.</td></tr>'}</tbody>
+  <tfoot><tr><td class="r">Total (${fmtD(from)} – ${fmtD(to)})</td><td class="r num"><b>${inr(r2(tD))}</b></td><td class="r num"><b>${inr(r2(tI))}</b></td><td class="r num"><b>${inr(r2(tD + tI))}</b></td></tr></tfoot></table></div>`;
+}
 function viewExpGroups(){
+  if (F.egMon) return viewExpMonthly();
   // Debit / Credit columns like Tally's Group Summary: each row's net balance in its own column (Santhosh 24-12-2026)
   const dc = (v, bold) => { v = r2(v); const w = x => bold ? `<b>${x}</b>` : x; return `<td class="r num">${v > 0.004 ? w(inr(v)) : ''}</td><td class="r num">${v < -0.004 ? w(inr(-v)) : ''}</td>`; };
   const co = curCo(), from = (F.egFrom || egM0()), to = (F.egTo || egM1()), all = !!F.egAll, open = F.egOpen || (F.egOpen = {});
@@ -4599,7 +4614,7 @@ function viewExpGroups(){
   T.roots.forEach(nd => walk(nd, 0, ''));
   let tDr = 0, tCr = 0; T.roots.forEach(nd => [...[...nd.kids.values()].map(c => c.amt), ...nd.leds.map(x => x.amt)].forEach(v => { v = r2(v); if (v > 0) tDr += v; else tCr -= v; }));
   const loose = T.loose.filter(show);
-  return `<div class="head"><div><h1>Expenses by Group</h1><p class="sub">${COS[co].name} · Tally's groups with the expense of each ledger (Dr − Cr of its vouchers) · click a ledger for its statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="egAllOpen">Open all</button><button class="btn" data-act="egAllClose">Close all</button></div></div>
+  return `<div class="head"><div><h1>Expenses by Group</h1><p class="sub">${COS[co].name} · Tally's groups with the expense of each ledger (Dr − Cr of its vouchers) · click a ledger for its statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${F.egFromMon ? '<button class="btn" data-act="egMonBack">← Monthly</button>' : ''}<button class="btn pri" data-act="egMonOn">📅 Monthly</button><button class="btn" data-act="egAllOpen">Open all</button><button class="btn" data-act="egAllClose">Close all</button></div></div>
   ${!hasMap ? `<div class="note" style="margin-bottom:10px">The group tree is not loaded yet, so groups you made (like Administration Expenses) are listed at the bottom under <b>Groups not placed yet</b>. Load the groups once: TallyPrime → Chart of Accounts → <b>Groups</b> → Alt+E (Export) → Format <b>XML (Data Interchange)</b>, then Accounts → Ledgers → Import Tally ledgers (XML) and pick that file. After that new groups come in by themselves with Tally's Ctrl+K.</div>` : ''}
   <div class="bar sfb"><label class="sf"><span>From</span><input type="date" data-f="egFrom" value="${esc(from)}"></label><label class="sf"><span>To</span><input type="date" data-f="egTo" value="${esc(to)}"></label>
     <label class="sf" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-act="egAll" ${all ? 'checked' : ''}> Show ledgers with no vouchers</label></div>
@@ -4664,6 +4679,10 @@ const EGACT = {
   egAllOpen:() => { const o = F.egOpen = {}; const T = egTree(curCo(), (F.egFrom || egM0()), (F.egTo || egM1())); const w = (nd, key) => { const k = key + '>' + lgKey(nd.name); o[k] = true; nd.kids.forEach(c => w(c, k)); }; T.roots.forEach(nd => w(nd, '')); T.loose.forEach(nd => { o['?>' + lgKey(nd.name)] = true; }); forceRender = true; render(); },
   egAllClose:() => { const o = F.egOpen = {}; EG_TOP.forEach(t => { o['>' + lgKey(t)] = false; }); forceRender = true; render(); },
   egAll:t => { F.egAll = t.checked; forceRender = true; render(); },
+  egMonOn:() => { F.egMon = true; F.egFromMon = false; forceRender = true; render(); window.scrollTo(0, 0); },
+  egMonOff:() => { F.egMon = false; F.egFromMon = false; forceRender = true; render(); },
+  egMonBack:() => { F.egMon = true; F.egFromMon = false; forceRender = true; render(); window.scrollTo(0, 0); },
+  egMonOpen:t => { const ym = t.dataset.ym; F.egFrom = ym + '-01'; F.egTo = monLast(ym); F.egMon = false; F.egFromMon = true; F.egOpen = {}; forceRender = true; render(); window.scrollTo(0, 0); },
   egLed:t => { const id = t.dataset.id; navQuiet('ledgers'); F.backTo = 'Expenses by Group'; ACT.ledOpen({dataset:{id}}); F.ledF = (F.egFrom || egM0()); F.ledT = (F.egTo || egM1()); forceRender = true; render(); },
 };
 function viewLedgers(){
