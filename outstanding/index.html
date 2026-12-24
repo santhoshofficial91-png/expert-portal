@@ -3942,7 +3942,11 @@ function vchEntries(co){
   const out = [];
   const inv = (m, sign, type) => [...D[AVK[m].col].values()].filter(x => coOf(x, AVK[m].col) === co).forEach(x => { const t = avTot(x).total;
     out.push({date:x.date, mid:+x.mid || 0, type, no:x.no, ref:x.ref || '', led:x.party, gst:String(x.gstin || '').toUpperCase(), dr:sign > 0 ? t : 0, cr:sign < 0 ? t : 0, m, id:x.id,
-      bills:(x.bills && x.bills.length) ? sgBills(x.bills.map(b => ({...b, amt:b.amt || t})), t) : (m === 'cn' || m === 'dn') && x.ref ? [{type:'agst', ref:x.ref, amt:t}] : [{type:'new', ref:x.no, amt:t}]}); });
+      bills:(x.bills && x.bills.length) ? sgBills(x.bills.map(b => ({...b, amt:b.amt || t})), t) : (m === 'cn' || m === 'dn') && x.ref ? [{type:'agst', ref:x.ref, amt:t}] : [{type:'new', ref:x.no, amt:t}]});
+    // the extra ledger lines of the invoice (freight, round off, other charges – Tally's ledger lines under the items), so their
+    // ledgers (e.g. "Fright Charges" in Direct Expenses) show these amounts too: on the other side of the party (24-12-2026)
+    (x.xl || []).forEach(l => { const a = r2(+l.amt || 0); if (!a || !String(l.name || '').trim()) return; const dr = sign < 0 ? a : -a;
+      out.push({date:x.date, mid:+x.mid || 0, type, no:x.no, ref:x.party || '', led:String(l.name).trim(), gst:'', dr:dr > 0 ? dr : 0, cr:dr < 0 ? -dr : 0, m, id:x.id, bills:[], xl:1}); }); });
   inv('pi', -1, 'Purchase'); inv('dn', 1, 'Debit Note'); inv('si', 1, 'Sales'); inv('cn', -1, 'Credit Note');
   Object.entries(ACK).forEach(([t, K]) => [...D[K.col].values()].filter(x => x.co === co).forEach(x => accLines(x).forEach(l =>
     out.push({date:x.date, mid:+x.mid || 0, type:K.one, no:x.no, ref:x.narration || '', led:l.ledger, gst:'', dr:l.side === 'dr' ? +l.amt : 0, cr:l.side === 'cr' ? +l.amt : 0, a:t, id:x.id, bills:sgBills(l.bills, l.amt)}))));
