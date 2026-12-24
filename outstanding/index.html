@@ -1656,6 +1656,25 @@ const enqBase = e => (String(e || '').match(/\d{3,6}/) || [''])[0];   // 8521-D 
 const enqStrip = s => String(s || '').replace(/[\s\-–#]*(?:ENQ[\s\-:#]*)?\d{3,6}(?:\s*-\s*[A-Za-z]{1,3})?\s*$/i, '').trim();
 const PO_WHY = {keep:'Keep in stock', return:'Return to supplier', free:'Free / sample'};
 // received qty per PO line, from every GRN line that points at it
+// ---------- double PO guard (24-12-2026) ----------
+const poProdKey = nm => normName(String(nm || '').replace(/[\s\-–_]*(?:ENQ[\s\-:#]*)?\d{3,6}(?:\s*-\s*[A-Za-z]{1,3})?\s*$/i, ''));
+function poDupCheck(d, lines){
+  const M = poRecvMap(), msgs = [];
+  lines.forEach(l => {
+    const q = enqFmt(String(l.enq || '').trim() || enqOf(l.name) || ''), nm = String(l.name || '').trim() || (l.item ? D.inv_items.get(l.item)?.name || '' : ''), key = poProdKey(nm), it = l.item && l.item !== '__new' ? l.item : '';
+    if (!q || !(key || it)) return;
+    const same = x => (it && x.item === it) || (key && poProdKey(x.name) === key);
+    const prior = []; let pq = 0;
+    D.mat_po.forEach(po => { if (po.id === d.id) return; (po.lines || []).forEach((x, i) => { if (enqFmt(x.enq || enqOf(x.name) || '') !== q || !same(x)) return;
+      const n = po.closed ? ((M.get(po.id + '|' + i) || {q:0}).q) : (+x.qty || 0); if (!(n > 0)) return; pq += n; prior.push(`${po.no} (${n} ${x.unit || ''})`.replace(' )', ')')); }); });
+    if (!prior.length) return;
+    let sq = 0; D.mat_so.forEach(so => { (so.lines || []).forEach(x => { if (enqFmt(x.enq || so.enq || enqOf(x.name) || '') === q && same(x)) sq += +x.qty || 0; }); });
+    const tot = pq + (+l.qty || 0);
+    if (sq > 0 && tot <= sq + 1e-9) return;   // the SO still needs it: a second PO is fine
+    msgs.push(`ENQ ${q} – ${nm}: already on ${prior.join(', ')}; with this PO ${tot}${sq > 0 ? ` but the Sales Order has only ${sq}` : ' and no Sales Order quantity was found to allow more'}.`);
+  });
+  return msgs.length ? 'Looks like a double PO. ' + msgs.join(' ') : '';
+}
 function poRecvMap(skipGrn){ const M = new Map(); D.mat_in.forEach(g => { if (g.id === skipGrn) return; (g.lines || []).forEach(l => { if (!l.po) return; const k = l.po + '|' + l.pl, o = M.get(k) || {q:0, grns:[], why:[], items:[]}; o.q += +l.qty || 0; if (l.item && l.item !== '__new') o.items.push(l.item); o.grns.push(g.grnNo || g.invNo); if (l.exWhy) o.why.push(PO_WHY[l.exWhy] || l.exWhy); M.set(k, o); }); }); return M; }
 function poLinesX(po, M){ M = M || poRecvMap(); return (po.lines || []).map((l, i) => { const r = M.get(po.id + '|' + i) || {q:0, grns:[], why:[]}; return {...l, item:l.item || (r.items || [])[0] || '', i, recv:r2(r.q), left:r2((+l.qty || 0) - r.q), grns:[...new Set(r.grns)], why:[...new Set(r.why)]}; }); }
 function poStatus(po, M){ const L = poLinesX(po, M), any = L.some(l => l.recv > 0), ex = L.some(l => l.recv > (+l.qty || 0) + 1e-9), full = L.length && L.every(l => l.recv >= (+l.qty || 0) - 1e-9);
@@ -2217,13 +2236,18 @@ const POACT = {
     if (!B && !TEAMS.includes(d.comp)) return bad('Pick the team (Karthik, Vignesh or Sundar).');
     if (!B && (!d.exec || !userName(d.exec))) return bad('Pick the executive.');
     if (shipOk(d)) return bad(shipOk(d));
+    // same ENQ + same product already on another PO (Santhosh 24-12-2026): stop a double PO. Allowed when the Sales Order of that
+    // ENQ still needs more (all POs together within the SO quantity); otherwise only the Admin can save it, with a reason
+    if (!B){ const dup = poDupCheck(d, lines); if (!dup) delete d.dupOk;
+      if (dup){ if (!isAdm()) return bad(dup + ' Ask the Admin if this extra PO is really needed.');
+        if (!d.dupOk){ const why = prompt(dup + '\n\nAdmin: type the reason to save this PO anyway (for example: extra for damaged pieces).'); if (!why || !why.trim()) return bad(dup); d.dupOk = why.trim(); } } }
     const nw = lines.filter(l => l.item === '__new'); for (const [k2, l] of nw.entries()){ l.ni.comp = d.comp; l.fromPo = 1; if (B) continue; const e = niCheck(l, k2); if (e) return bad(e); }
     { const nn = nw.map(l => normName(l.ni.name)); if (new Set(nn).size < nn.length) return bad('Two new stock items have the same name. Change one.'); }
     t.disabled = true;
     try { await poSupplier(d); for (const l of nw) await niCreate(l); } catch(e){ t.disabled = false; forceRender = true; render(); return bad('Could not create: ' + (e.message || e)); }
     const id = d.id || uid('po'), clean = lines.map(l => ({name:String(l.name || '').trim() || (l.item ? D.inv_items.get(l.item)?.name || '' : ''), enq:String(l.enq || '').trim().toUpperCase() || enqOf(l.name) || '', item:l.item && l.item !== '__new' ? l.item : '', hsn:String(l.hsn || '').replace(/\D/g, ''), qty:r2(l.qty), unit:l.unit || '', rate:r2(l.rate), value:r2(l.value || (+l.qty || 0) * (+l.rate || 0)), gst:+l.gst || 0}));
     const doc = {...d, id, lines:clean, enq:[...new Set(clean.map(l => l.enq).filter(Boolean))].join(', '), value:r2(clean.reduce((a, l) => a + l.value, 0)), by:d.by || S.me, at:d.at || nowISO(), editedBy:d.id ? S.me : undefined, editedAt:d.id ? nowISO() : undefined};
-    doc.co = coOf(d, 'mat_po'); doc.ship = shipClean(d); delete doc.bulk; delete doc.porLink; delete doc.supAddr; delete doc.inMaster; delete doc.teamSet; delete doc.execSet; doc.execName = doc.exec ? userName(doc.exec) : ''; try { await teamItems(clean, doc.comp); await teamSupplier(doc); } catch(e){}
+    doc.co = coOf(d, 'mat_po'); doc.ship = shipClean(d); if (d.dupOk){ doc.dupOk = {why:d.dupOk, by:S.me, at:nowISO()}; } delete doc.bulk; delete doc.porLink; delete doc.supAddr; delete doc.inMaster; delete doc.teamSet; delete doc.execSet; doc.execName = doc.exec ? userName(doc.exec) : ''; try { await teamItems(clean, doc.comp); await teamSupplier(doc); } catch(e){}
     try { if (await Store.set('mat_po', id, doc) === false){ t.disabled = false; return bad('The Purchase Order was not saved (the server refused it). Nothing was added to the PO Master.'); } await logAct('Inventory', `Purchase Order ${d.id ? 'edited' : 'saved'}: ${doc.no} · ${doc.supName}`); } catch(e){ t.disabled = false; return bad('Could not save: ' + (e.message || e)); }
     let pm = ''; try { pm = d.id ? await poMasterEdit(oldNo, doc) : await poMaster(doc); } catch(e){ toast('PO saved, but it could not be added to the PO Master: ' + (e.message || e)); }
     if (d.porId && (!d.id || d.porLink)){ try { await porRaised(d.porId, doc); } catch(e){ toast('PO saved, but the PO request was not marked PO Raised: ' + (e.message || e)); } }
