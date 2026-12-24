@@ -4412,8 +4412,14 @@ async function ledXmlFile(t){
   const file = t.files[0]; if (!file) return; t.value = '';
   if (!canLedEdit()){ toast('Only the Admin, Anbu and Hariharan can import or change ledgers.'); return; }
   let R; try { R = tallyLedgers(await xmlText(file)); } catch(e){ toast(e.message || 'Could not read the XML file.'); return; }
-  if (!R.list.length){ toast('No ledger found in this XML. In Tally: Gateway → Display → List of Accounts → Alt+E → XML (Data Interchange).'); return; }
   const co = curCo(), cname = COS[co].name;
+  // a Groups-only file (TallyPrime: Chart of Accounts → Groups → Alt+E): keep the group tree, no ledgers to save (24-12-2026)
+  if (!R.list.length && R.groups && R.groups.length){
+    const fc = /branditude|excoso/i.test(R.co) ? 'B' : /expert/i.test(R.co) ? 'E' : '';
+    if (fc && fc !== co){ toast(`This XML is from "${R.co}". Open the ${COS[fc].name} tab first, then import.`); return; }
+    try { await ledGroupsSave(co, R.groups); } catch(e){ F.ledRes = {msg:'Could not save the groups: ' + (e.message || e), bad:1}; forceRender = true; render(); return; }
+    F.ledRes = {msg:`${R.groups.length} groups of ${cname} saved. Accounts → Expenses by Group now shows them in Tally's order.`}; forceRender = true; render(); return; }
+  if (!R.list.length){ toast('No ledger or group found in this XML. In TallyPrime: Chart of Accounts → Groups (or Ledgers) → Alt+E → Export → XML (Data Interchange).'); return; }
   // the file says which Tally company it is: refuse the other company's file
   const fileCo = /branditude|excoso/i.test(R.co) ? 'B' : /expert/i.test(R.co) ? 'E' : '';
   if (fileCo && fileCo !== co){ toast(`This XML is from "${R.co}". Open the ${COS[fileCo].name} tab first, then import.`); return; }
@@ -4581,7 +4587,7 @@ function viewExpGroups(){
   const tot = r2(T.roots.reduce((a, x) => a + x.amt, 0));
   const loose = T.loose.filter(show);
   return `<div class="head"><div><h1>Expenses by Group</h1><p class="sub">${COS[co].name} · Tally's groups with the expense of each ledger (Dr − Cr of its vouchers) · click a ledger for its statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="egAllOpen">Open all</button><button class="btn" data-act="egAllClose">Close all</button></div></div>
-  ${!hasMap ? `<div class="note" style="margin-bottom:10px">The group tree is not loaded yet, so groups you made (like Administration Expenses) are listed at the bottom under <b>Groups not placed yet</b>. Import the ledgers once: Tally → Gateway → Display → List of Accounts → Alt+E → XML, then Accounts → Ledgers → Import Tally ledgers (XML). After that new groups come in by themselves with Tally's Ctrl+K.</div>` : ''}
+  ${!hasMap ? `<div class="note" style="margin-bottom:10px">The group tree is not loaded yet, so groups you made (like Administration Expenses) are listed at the bottom under <b>Groups not placed yet</b>. Load the groups once: TallyPrime → Chart of Accounts → <b>Groups</b> → Alt+E (Export) → Format <b>XML (Data Interchange)</b>, then Accounts → Ledgers → Import Tally ledgers (XML) and pick that file. After that new groups come in by themselves with Tally's Ctrl+K.</div>` : ''}
   <div class="bar sfb"><label class="sf"><span>From</span><input type="date" data-f="egFrom" value="${esc(from)}"></label><label class="sf"><span>To</span><input type="date" data-f="egTo" value="${esc(to)}"></label>
     <label class="sf" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-act="egAll" ${all ? 'checked' : ''}> Show ledgers with no vouchers</label></div>
   <div class="tw"><table><thead><tr><th>Group / Ledger</th><th class="r">Amount</th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="2" class="empty">No expense ledgers.</td></tr>'}</tbody>
