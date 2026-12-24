@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261224080134';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261224082615';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -392,7 +392,7 @@ window.addEventListener('storage', async () => { if (!P) return; const s = (awai
 /* ---------- menu ---------- */
 // Expert Internal task copy (22-12-2026): Admin, and only the people listed in ei_team ('*' = all tasks: Bala, Sam; else their own / team names)
 const isEiUser = () => !!P && (P.role === 'Admin' || (P.eiTeam || []).length > 0);
-function allowedViews(){ const v = myMods().map(m => MODULES[m].key); if (isAdmin()) v.push('access'); if (isEiUser()) v.push('ei_tasks'); return v; }
+function allowedViews(){ const v = myMods().map(m => MODULES[m].key); if (isAdmin()) v.push('access'); if (isEiUser()) v.push('ei_tasks'); if (isEiSales()) v.push('ei_sales'); return v; }
 const viewAllowed = k => allowedViews().includes(k);
 const defaultView = () => allowedViews()[0];
 const CHEV = '<svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>';
@@ -485,7 +485,7 @@ function buildNav(){
   // 1 Dashboard
   const dash = get('dashboard'); if (dash) h += topBtn('outstanding', dash);
   // 1b Expert Internal (22-12-2026, right under Dashboard for everyone who has it): copy of expertinternal.in's task list, refreshed every 15 minutes
-  if (viewAllowed('ei_tasks')) h += groupHTML('eint', 'Expert Internal', `<button class="si ${current === 'ei_tasks' ? 'on' : ''}" data-v="ei_tasks">Task List</button>`, current === 'ei_tasks');
+  if (viewAllowed('ei_tasks') || viewAllowed('ei_sales')) h += groupHTML('eint', 'Expert Internal', (viewAllowed('ei_tasks') ? `<button class="si ${current === 'ei_tasks' ? 'on' : ''}" data-v="ei_tasks">Task List</button>` : '') + (viewAllowed('ei_sales') ? `<button class="si ${current === 'ei_sales' ? 'on' : ''}" data-v="ei_sales">Sales Order</button>` : ''), current === 'ei_tasks' || current === 'ei_sales');
   // 2 Sales: sales order, sales invoice, credit note, delivery challan, returnable DC, pending samples, contacts, customers
   const sal = [get('gm'), get('enq_gm'), vch('mat_so', 'so_new'), vch('mat_si', 'si_new'), vch('mat_cn', 'cn_new'), vch('mat_dc', 'dc_new'), vch('mat_rdc', 'rdc_new'), get('smp_pend'), get('contacts'), get('cust_list')].filter(Boolean);
   if (sal.length) h += groupHTML('sales', 'Sales', sub(sal), anyOn(sal));
@@ -651,6 +651,10 @@ function openView(k){
     frameMod = null; frameReady = false;
     $('#frame').classList.add('hide'); $('#frame').src = 'about:blank';
     $('#page').classList.remove('hide'); renderEiTasks();
+  } else if (k === 'ei_sales'){
+    frameMod = null; frameReady = false;
+    $('#frame').classList.add('hide'); $('#frame').src = 'about:blank';
+    $('#page').classList.remove('hide'); renderEiSales();
   }
   buildNav(); try { updateBadge(); } catch(e){}
 }
@@ -692,8 +696,8 @@ async function eiFetchAll(open){
 async function eiLoad(){
   const [rows, log, ok] = await Promise.all([
     eiFetchAll(true),
-    sb.from('ei_sync_log').select('*').order('at', {ascending: false}).limit(1).maybeSingle(),
-    sb.from('ei_sync_log').select('at,rows_read').eq('ok', true).order('at', {ascending: false}).limit(1).maybeSingle()
+    sb.from('ei_sync_log').select('*').eq('kind', 'tasks').order('at', {ascending: false}).limit(1).maybeSingle(),
+    sb.from('ei_sync_log').select('at,rows_read').eq('kind', 'tasks').eq('ok', true).order('at', {ascending: false}).limit(1).maybeSingle()
   ]);
   EI.rows = rows; EI.log = log.data || null; EI.lastOk = ok.data || null;
   try { const uid = (await sb.auth.getSession()).data.session?.user?.id; const {data} = await sb.from('ei_links').select('ei_code,ei_name,linked_at').eq('user_id', uid).maybeSingle(); EI.link = data || null; } catch(e){ EI.link = null; }
@@ -1030,6 +1034,108 @@ async function renderEiTasks(){
 }
 // keep the page fresh while it is open (the copy itself changes every 15 minutes)
 setInterval(async () => { if (current !== 'ei_tasks' || EI.busy || document.hidden) return; try { await eiLoad(); if (current === 'ei_tasks' && !EI.prof && !EI.pay && !EI.linkForm && !(document.activeElement && document.activeElement.id === 'eiQ')) eiDraw(); } catch(e){} }, 5 * 60000);
+
+/* ---------- Expert Internal → Sales Orders (Santhosh 24-12-2026) ----------
+   A copy of Expert Internal's Sales list (every SO from the first one), kept by the ei-sales-sync function every 5 minutes
+   in public.ei_sales, with each SO's profile (sales + billing information, products, purchase / invoice lists).
+   Admin, Bala and Sam only (ei_team '*'). Read only: nothing here changes Expert Internal. */
+const isEiSales = () => !!P && (P.role === 'Admin' || (P.eiTeam || []).includes('*'));
+const ES = {rows: [], q: '', st: '', page: 0, so: null, busy: false, at: null, log: null};
+const ES_PER = 10;
+async function esCall(body){
+  const s = (await sb.auth.getSession()).data.session;
+  const r = await fetch(SB_URL + '/functions/v1/ei-sales-sync', {method: 'POST', headers: {'Authorization': 'Bearer ' + (s && s.access_token), 'apikey': SB_KEY, 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({})); if (!j.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j;
+}
+async function esLoad(){
+  const out = [];
+  for (let from = 0; ; from += 1000){
+    const {data, error} = await sb.from('ei_sales').select('so_id,quot_no,enq_no,enq_type,so_date,company,products,branding,qty,total,status,is_open,detail_at').order('so_id', {ascending: false}).range(from, from + 999);
+    if (error) throw new Error(error.message); out.push(...(data || [])); if (!data || data.length < 1000) break;
+  }
+  ES.rows = out;
+  const {data: lg} = await sb.from('ei_sync_log').select('at,ok,msg').eq('kind', 'sales').order('at', {ascending: false}).limit(1).maybeSingle();
+  ES.log = lg || null;
+}
+const esInr = v => v == null ? '' : '₹' + Number(v).toLocaleString('en-IN', {maximumFractionDigits: 2});
+const esDate = d => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
+function esList(){
+  const q = ES.q.trim().toLowerCase();
+  return ES.rows.filter(r => (!ES.st || (r.status || '') === ES.st) && (!q || [r.so_id, r.quot_no, r.enq_no, r.company, r.status, r.enq_type].join(' ').toLowerCase().includes(q)));
+}
+function esPager(n){
+  const pages = Math.ceil(n / ES_PER); if (pages <= 1) return '';
+  const cur = ES.page, want = new Set([0, pages - 1]); for (let i = cur - 2; i <= cur + 2; i++) if (i >= 0 && i < pages) want.add(i);
+  const nums = [...want].sort((a, b) => a - b); let out = '', last = -1;
+  for (const i of nums){ if (i - last > 1) out += '<span style="padding:0 4px;color:#667085">…</span>'; out += `<button class="btn sm ${i === cur ? '' : 'sec'}" data-espg="${i}" style="min-width:34px" ${i === cur ? 'aria-current="page"' : ''}>${i + 1}</button>`; last = i; }
+  return `<div style="display:flex;gap:6px;justify-content:center;align-items:center;flex-wrap:wrap;margin:14px 0"><button class="btn sm sec" data-espg="${cur - 1}" ${cur ? '' : 'disabled'}>‹ Prev</button>${out}<button class="btn sm sec" data-espg="${cur + 1}" ${cur < pages - 1 ? '' : 'disabled'}>Next ›</button></div>`;
+}
+function esDraw(){
+  if (ES.so) return esDrawSo();
+  const pg = $('#page'), list = esList(), pages = Math.max(1, Math.ceil(list.length / ES_PER));
+  if (ES.page > pages - 1) ES.page = pages - 1; if (ES.page < 0) ES.page = 0;
+  const first = ES.page * ES_PER, show = list.slice(first, first + ES_PER);
+  const sts = {}; ES.rows.forEach(r => { const s = r.status || '—'; sts[s] = (sts[s] || 0) + 1; });
+  const noDet = ES.rows.filter(r => !r.detail_at).length, L = ES.log;
+  const ago = L ? Math.max(0, Math.round((Date.now() - new Date(L.at).getTime()) / 60000)) : null;
+  pg.innerHTML = `
+    <div style="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;margin-bottom:10px">
+      <div><h2 style="margin:0">Expert Internal – Sales Orders</h2>
+        <div class="sub" style="margin:4px 0 0">${ES.rows.length} sales orders${L ? ` · last sync ${ago < 1 ? 'just now' : ago + ' min ago'}${L.ok ? '' : ' (<span style="color:#b42318">' + esc(String(L.msg || '').slice(0, 120)) + '</span>)'}` : ' · not synced yet'} · runs every 5 minutes${noDet ? ` · details still being read for ${noDet}` : ''}</div></div>
+      <button class="btn" id="esSync" ${ES.busy ? 'disabled' : ''}>${ES.busy ? 'Syncing…' : 'Sync now'}</button></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${Object.entries(sts).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<button class="btn sm ${ES.st === s ? '' : 'sec'}" data-esst="${esc(s)}">${esc(s)} ${n}</button>`).join('')}</div>
+    <input id="esQ" type="search" placeholder="Search SO ID, quotation, enquiry no, company…" value="${esc(ES.q)}" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #d0d5dd;border-radius:10px;font:inherit;margin-bottom:8px">
+    <div class="sub" style="margin:0 0 6px">${list.length} sales order${list.length === 1 ? '' : 's'}${pages > 1 ? ` – page ${ES.page + 1} of ${pages} (${first + 1}–${first + show.length})` : ''}</div>
+    <div style="overflow:auto"><table><thead><tr><th>SO ID</th><th>Quot No</th><th>Enq No</th><th>Type</th><th>Date</th><th>Company</th><th style="text-align:right">Products</th><th>Branding</th><th style="text-align:right">Qty</th><th style="text-align:right">Total</th><th>Status</th><th></th></tr></thead><tbody>
+    ${show.map(r => `<tr data-esso="${r.so_id}" style="cursor:pointer"><td><b>${r.so_id}</b></td><td>${esc(r.quot_no || '')}</td><td>${esc(r.enq_no || '')}</td><td>${esc(r.enq_type || '')}</td><td style="white-space:nowrap">${esDate(r.so_date)}</td><td>${esc(r.company || '')}</td><td style="text-align:right">${r.products ?? ''}</td><td>${esc(r.branding || '')}</td><td style="text-align:right">${r.qty ?? ''}</td><td style="text-align:right;white-space:nowrap">${esInr(r.total)}</td><td>${esc(r.status || '')}${r.is_open ? '' : ' <span class="sub" style="margin:0">(not in the list now)</span>'}</td><td><button class="btn sm" data-esso="${r.so_id}">Profile</button></td></tr>`).join('') || '<tr><td colspan="12" class="sub">No sales orders.</td></tr>'}
+    </tbody></table></div>${esPager(list.length)}`;
+  $('#esSync').onclick = esSyncNow;
+  const qi = $('#esQ'); qi.oninput = () => { ES.q = qi.value; ES.page = 0; const pos = qi.selectionStart; esDraw(); const n = $('#esQ'); n.focus(); try { n.setSelectionRange(pos, pos); } catch(e){} };
+  pg.querySelectorAll('[data-esst]').forEach(b => b.onclick = () => { ES.st = ES.st === b.dataset.esst ? '' : b.dataset.esst; ES.page = 0; esDraw(); });
+  pg.querySelectorAll('[data-espg]').forEach(b => b.onclick = () => { ES.page = +b.dataset.espg; esDraw(); const t = pg.querySelector('table'); if (t) t.scrollIntoView({block: 'start'}); });
+  pg.querySelectorAll('[data-esso]').forEach(el => el.onclick = ev => { ev.stopPropagation(); esOpen(+el.dataset.esso); });
+}
+async function esOpen(id){
+  ES.so = {id, loading: true, err: '', d: null}; esDraw();
+  try {
+    const {data, error} = await sb.from('ei_sales').select('detail,detail_at').eq('so_id', id).maybeSingle(); if (error) throw new Error(error.message);
+    ES.so.d = data && data.detail; ES.so.at = data && data.detail_at;
+    if (!ES.so.d){ const j = await esCall({profile: id}); ES.so.d = j.detail; ES.so.at = new Date().toISOString(); }
+  } catch(e){ ES.so.err = e.message || String(e); }
+  if (ES.so && ES.so.id === id){ ES.so.loading = false; if (current === 'ei_sales') esDraw(); }
+}
+function esDrawSo(){
+  const pg = $('#page'), S = ES.so, r = ES.rows.find(x => x.so_id === S.id) || {so_id: S.id};
+  const head = `<button class="btn sec" id="esBack" style="margin-bottom:10px">← Sales Orders</button>
+    <h2 style="margin:0 0 4px">Sales Order ${S.id}${r.company ? ' · ' + esc(r.company) : ''}</h2>
+    <div class="sub" style="margin:0 0 12px">${[r.enq_no && 'Enq ' + esc(r.enq_no), r.quot_no && 'Quot ' + esc(r.quot_no), esDate(r.so_date), r.status && esc(r.status), esInr(r.total)].filter(Boolean).join(' · ')}${S.at ? ` · details read ${new Date(S.at).toLocaleString('en-IN', {day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'})}` : ''}
+      · <a href="https://expertinternal.in/sales_profile.php?so=${S.id}" target="_blank" rel="noopener">Open in Expert Internal ↗</a> · <a href="#" id="esReload">Read again</a></div>`;
+  let body = '';
+  if (S.loading) body = '<div class="sub">Reading the sales order…</div>';
+  else if (S.err) body = `<div class="note" style="color:#b42318">${esc(S.err)}</div>`;
+  else if (S.d){
+    const secs = {}; (S.d.info || []).forEach(x => { (secs[x.sec || 'Sales Information'] = secs[x.sec || 'Sales Information'] || []).push(x); });
+    body = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:12px">${Object.entries(secs).map(([sec, L]) => `<div style="border:1px solid #e4e7ec;border-radius:12px;padding:14px;background:#fff"><h3 style="margin:0 0 8px">${esc(sec)}</h3>${L.map(x => `<div style="display:grid;grid-template-columns:150px 1fr;gap:8px;padding:5px 0;border-top:1px solid #f2f4f7"><span class="sub" style="margin:0">${esc(x.k)}</span><span>${esc(x.v || '—')}${x.link ? ` <a href="${esc(x.link)}" target="_blank" rel="noopener">View</a>` : ''}</span></div>`).join('')}</div>`).join('')}</div>` +
+      (S.d.tables || []).map(t => `<h3 style="margin:14px 0 6px">${esc(t.title)} <span class="sub" style="font-size:13px">(${t.rows.length})</span></h3><div style="overflow:auto"><table><thead><tr>${t.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(row => `<tr>${row.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${t.head.length || 1}" class="sub">None.</td></tr>`}</tbody></table></div>`).join('');
+  }
+  pg.innerHTML = head + body;
+  $('#esBack').onclick = () => { ES.so = null; esDraw(); };
+  $('#esReload').onclick = async ev => { ev.preventDefault(); const id = S.id; ES.so = {id, loading: true, err: '', d: null}; esDraw();
+    try { const j = await esCall({profile: id}); if (ES.so && ES.so.id === id){ ES.so.d = j.detail; ES.so.at = new Date().toISOString(); } } catch(e){ if (ES.so) ES.so.err = e.message || String(e); }
+    if (ES.so && ES.so.id === id){ ES.so.loading = false; if (current === 'ei_sales') esDraw(); } };
+}
+async function esSyncNow(){
+  if (ES.busy) return; ES.busy = true; esDraw();
+  try { const j = await esCall({}); toast(`Sales orders synced: ${j.saved} saved, ${j.profiles} profiles read${j.left > 0 ? `, ${j.left} still to read (they come in by themselves)` : ''}.`); }
+  catch(e){ toast('Sync failed: ' + (e.message || e)); }
+  ES.busy = false; try { await esLoad(); } catch(e){} if (current === 'ei_sales') esDraw();
+}
+async function renderEiSales(){
+  const pg = $('#page'); pg.innerHTML = '<h2>Expert Internal – Sales Orders</h2><div class="sub">Loading…</div>';
+  try { await esLoad(); } catch(e){ pg.innerHTML = `<h2>Expert Internal – Sales Orders</h2><div class="note">Could not load the sales orders: ${esc(e.message || e)}</div>`; return; }
+  ES.so = null; if (current === 'ei_sales') esDraw();
+}
+setInterval(async () => { if (current !== 'ei_sales' || ES.busy || ES.so || document.hidden || (document.activeElement && document.activeElement.id === 'esQ')) return; try { await esLoad(); if (current === 'ei_sales' && !ES.so) esDraw(); } catch(e){} }, 120000);
 
 /* ---------- Users & Access (admin) ---------- */
 let USERS = [];
