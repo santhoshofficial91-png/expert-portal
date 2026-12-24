@@ -4542,7 +4542,7 @@ const lgKey = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
 async function ledGroupsSave(co, groups){
   const id = 'ledgroups_' + co, old = (D.meta.get(id) || {}).map || {}, map = {...old};
   groups.forEach(g => { map[g.name] = g.parent || ''; });
-  await Store.set('meta', id, {id, map, at:nowISO(), by:S.me});
+  if (await Store.set('meta', id, {id, map, at:nowISO(), by:S.me}) === false) throw new Error('the server refused it');
 }
 function egParentOf(co){
   const saved = (D.meta.get('ledgroups_' + co) || {}).map || {}, M = new Map();
@@ -4660,7 +4660,7 @@ function viewLedgers(){
   const list = all.filter(x => (!kd || x.kind === kd) && (!q || [x.name, x.group, x.gstin, x.addr1, x.addr2, x.addr3].join(' ').toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name));
   const P = pg(list, 'ledlist', 50), tot = list.reduce((a, x) => a + (+x.opening || 0), 0);
   const R = F.ledRes, note = R ? `<div class="note ${R.bad ? '' : 'good'}" style="margin-bottom:10px">${esc(R.msg)}</div>` : '';
-  const imp = canLedEdit() ? `<label class="btn pri" for="led_xml" style="cursor:pointer">📄 Import Tally ledgers (XML)</label><input id="led_xml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px"><label class="btn" for="led_open" style="cursor:pointer" title="Tally: Trial Balance as on 31-March (Alt+E, XML) and/or Bills Receivable/Payable as on 31-March (Alt+E, XML). You can pick both files together.">📥 Import opening (${fmtD(FY_START)})</label><input id="led_open" type="file" multiple accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : '';
+  const imp = canLedEdit() ? `<button class="btn pri" data-act="ledXmlPick">📄 Import Tally ledgers / groups (XML)</button><label class="btn" for="led_open" style="cursor:pointer" title="Tally: Trial Balance as on 31-March (Alt+E, XML) and/or Bills Receivable/Payable as on 31-March (Alt+E, XML). You can pick both files together.">📥 Import opening (${fmtD(FY_START)})</label><input id="led_open" type="file" multiple accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : '';
   const body = P.items.map(x => `<tr class="clk" data-act="ledOpen" data-id="${esc(x.id)}" tabindex="0"><td class="wrap"><b>${esc(x.name)}</b>${x.gstin ? `<div class="mut mono" style="font-size:12px">${esc(x.gstin)}</div>` : ''}</td><td class="wrap">${esc(x.group || '')}</td><td>${LED_KIND[x.kind] || ''}</td><td class="r num">${drcr(x.opening)}</td><td class="r num">${drcr(ledClosing(x))}</td></tr>`).join('');
   return `<div class="head"><div><h1>Ledgers</h1><p class="sub">${COS[co].name} · ${all.length} ledgers · click one to see its statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${imp}${XB('xLedgers')}</div></div>
   ${note}${canLedEdit() && !all.length ? `<div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 6px">Import the ${COS[co].name} ledgers from Tally</h2><p class="mut" style="margin:0">Open the ${COS[co].name} company in Tally → Gateway → Display → List of Accounts → Alt+E (Export) → Format: XML (Data Interchange) → Export. Then press "Import Tally ledgers (XML)" here. Name, group, GST number, address and opening balance come in. Sundry Creditors are also added to the Supplier List, Sundry Debtors to the Customer List. Importing again updates the opening balances.</p></div>` : ''}
@@ -4896,6 +4896,12 @@ function viewLedger0(L){
 const LEDACT = {
   // a ledger opens on the current month (Santhosh 20-12-2026); the dates can be changed or cleared afterwards
   ledOpen:t => { F.ledI = t.dataset.id; F.ledOut = false; F.ledMon = false; F.pgs = {}; F.ledF = TODAY.slice(0, 7) + '-01'; F.ledT = monLast(TODAY.slice(0, 7)); forceRender = true; render(); window.scrollTo(0, 0); },
+  ledXmlPick:() => { window.FILEBUSY = Date.now(); const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.xml,text/xml,application/xml'; inp.style.cssText = 'position:fixed;left:-9999px;width:1px;height:1px;opacity:0';
+    inp.addEventListener('cancel', () => { window.FILEBUSY = 0; inp.remove(); });
+    inp.onchange = async () => { const f = inp.files && inp.files[0]; inp.remove(); window.FILEBUSY = 0; if (!f) return; toast(`Reading ${f.name}…`);
+      try { await ledXmlFile({files:[f], value:''}); } catch(e){ toast('Could not import: ' + (e.message || e)); }
+      const R = F.ledRes; if (R && R.msg && !R.busy){ (R.bad ? toast : toastOk)(R.msg); window.scrollTo(0, 0); } };
+    document.body.appendChild(inp); inp.click(); },
   ledBack:() => { if (backBtnTo()){ F.backTo = ''; F.ledI = null; history.back(); return; } F.ledI = null; forceRender = true; render(); },
   ledPrint:() => window.print(),
   coMode:t => { F.coMode = t.dataset.k; F.pgs = {}; forceRender = true; render(); },
