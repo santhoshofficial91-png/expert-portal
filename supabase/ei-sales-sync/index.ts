@@ -111,7 +111,9 @@ async function caller(req: Request): Promise<{ ok: boolean; uid?: string }> {
   const { data: user } = await u.auth.getUser(); if (!user?.user) return { ok: false };
   const { data: role } = await u.rpc('my_role');
   const { data: tm } = await admin.from('ei_team').select('ei_name').eq('user_id', user.user.id);
-  return { ok: role === 'Admin' || (tm || []).some((x: any) => x.ei_name === '*'), uid: user.user.id };
+  // + the managers listed in ei_sales_users (Divakar, Sundar, Karthik, Vignesh, Shankar, Prabu, Velkumaran – 24-12-2026)
+  const { data: su } = await admin.from('ei_sales_users').select('user_id').eq('user_id', user.user.id).maybeSingle();
+  return { ok: role === 'Admin' || (tm || []).some((x: any) => x.ei_name === '*') || !!su, uid: user.user.id };
 }
 
 async function saveProfile(jar: Map<string, string>, id: number) {

@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261224082615';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261224083724';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -367,6 +367,8 @@ async function enter(){
   P = data; await withTimeout(loadAcl(), 6000).catch(() => {});
   // Expert Internal task view for managers (22-12-2026): the names listed for me in ei_team
   try { const uid = (await sb.auth.getSession()).data.session?.user?.id; const r = await withTimeout(sb.from('ei_team').select('ei_name').eq('user_id', uid), 6000); P.eiTeam = (r.data || []).map(x => x.ei_name); } catch(e){ P.eiTeam = []; }
+  // Expert Internal Sales Orders for the managers in ei_sales_users (24-12-2026)
+  try { const uid = (await sb.auth.getSession()).data.session?.user?.id; const r = await withTimeout(sb.from('ei_sales_users').select('user_id').eq('user_id', uid).maybeSingle(), 6000); P.eiSales = !!(r && r.data); } catch(e){ P.eiSales = false; }
   if (!myMods().length){ await sb.auth.signOut(); showLogin('No module access has been given to this account. Ask the Admin.'); return; }
   $('#meName').textContent = P.name || P.username;
   $('#meRole').textContent = '@' + P.username;
@@ -1038,8 +1040,8 @@ setInterval(async () => { if (current !== 'ei_tasks' || EI.busy || document.hidd
 /* ---------- Expert Internal → Sales Orders (Santhosh 24-12-2026) ----------
    A copy of Expert Internal's Sales list (every SO from the first one), kept by the ei-sales-sync function every 5 minutes
    in public.ei_sales, with each SO's profile (sales + billing information, products, purchase / invoice lists).
-   Admin, Bala and Sam only (ei_team '*'). Read only: nothing here changes Expert Internal. */
-const isEiSales = () => !!P && (P.role === 'Admin' || (P.eiTeam || []).includes('*'));
+   Admin, Bala and Sam (ei_team '*') and the managers in ei_sales_users (Divakar, Sundar, Karthik, Vignesh, Shankar, Prabu, Velkumaran). Read only: nothing here changes Expert Internal. */
+const isEiSales = () => !!P && (P.role === 'Admin' || (P.eiTeam || []).includes('*') || !!P.eiSales);
 const ES = {rows: [], q: '', st: '', page: 0, so: null, busy: false, at: null, log: null};
 const ES_PER = 10;
 async function esCall(body){
