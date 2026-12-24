@@ -1116,12 +1116,30 @@ function esDrawSo(){
   if (S.loading) body = '<div class="sub">Reading the sales order…</div>';
   else if (S.err) body = `<div class="note" style="color:#b42318">${esc(S.err)}</div>`;
   else if (S.d){
+    // laid out like Expert Internal's Sales Order Profile: information on the left, Details / Purchase-Invoice tabs on the right
     const secs = {}; (S.d.info || []).forEach(x => { (secs[x.sec || 'Sales Information'] = secs[x.sec || 'Sales Information'] || []).push(x); });
-    body = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:12px">${Object.entries(secs).map(([sec, L]) => `<div style="border:1px solid #e4e7ec;border-radius:12px;padding:14px;background:#fff"><h3 style="margin:0 0 8px">${esc(sec)}</h3>${L.map(x => `<div style="display:grid;grid-template-columns:150px 1fr;gap:8px;padding:5px 0;border-top:1px solid #f2f4f7"><span class="sub" style="margin:0">${esc(x.k)}</span><span>${esc(x.v || '—')}${x.link ? ` <a href="${esc(x.link)}" target="_blank" rel="noopener">View</a>` : ''}</span></div>`).join('')}</div>`).join('')}</div>` +
-      (S.d.tables || []).map(t => `<h3 style="margin:14px 0 6px">${esc(t.title)} <span class="sub" style="font-size:13px">(${t.rows.length})</span></h3><div style="overflow:auto"><table><thead><tr>${t.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(row => `<tr>${row.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${t.head.length || 1}" class="sub">None.</td></tr>`}</tbody></table></div>`).join('');
+    const okLink = l => l && !/^https:\/\/expertinternal\.in\/*$/i.test(l);
+    const T = n => (S.d.tables || []).find(t => t.title === n);
+    const n2 = v => { const x = parseFloat(String(v || '').replace(/[₹,\s]/g, '')); return Number.isFinite(x) ? x : 0; };
+    const f2 = v => v.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    const tbl = (t, total) => { if (!t) return '';
+      const H = t.head.map(h => h.toLowerCase());
+      let foot = '';
+      if (total && t.rows.length){ const sumCols = ['qty', 'base price', 'branding', 'transportation', 'total price', 'amount'];
+        foot = `<tfoot><tr style="font-weight:600">${H.map((h, i) => i === 1 ? '<td style="text-align:right">Total</td>' : sumCols.includes(h) ? `<td>${h === 'qty' ? t.rows.reduce((a, r) => a + n2(r[i]), 0) : f2(t.rows.reduce((a, r) => a + n2(r[i]), 0))}</td>` : '<td></td>').join('')}</tr></tfoot>`; }
+      return `<div style="overflow:auto;border:1px solid #e4e7ec;border-radius:10px;background:#fff"><table style="margin:0"><thead><tr>${t.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(row => `<tr>${row.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${t.head.length || 1}" class="sub" style="text-align:center">No data available.</td></tr>`}</tbody>${foot}</table></div>`; };
+    const tab = ES.soTab || 'det';
+    const left = `<div style="border:1px solid #e4e7ec;border-radius:12px;padding:14px 16px;background:#fff">${Object.entries(secs).map(([sec, L], si) => `<h3 style="margin:${si ? '16px' : '0'} 0 8px;text-decoration:underline;text-underline-offset:3px">${esc(sec)}</h3>${L.map(x => `<div style="display:grid;grid-template-columns:140px 1fr;gap:8px;padding:5px 0"><span class="sub" style="margin:0">${esc(x.k)}</span><span>${esc(x.v || '—')}${okLink(x.link) ? ` <a href="${esc(x.link)}" target="_blank" rel="noopener">View</a>` : ''}</span></div>`).join('')}`).join('')}</div>`;
+    const tb = (k, l) => `<button class="esTab" data-t="${k}" style="background:none;border:0;border-bottom:2px solid ${tab === k ? '#101828' : 'transparent'};padding:6px 4px;margin-right:18px;font:inherit;cursor:pointer;color:${tab === k ? '#101828' : '#667085'};font-weight:${tab === k ? 600 : 400}">${l}</button>`;
+    const right = `<div><div style="border-bottom:1px solid #e4e7ec;margin-bottom:12px">${tb('det', 'Details')}${tb('pi', 'Purchase / Invoice')}</div>` +
+      (tab === 'det' ? tbl(T('Products'), true)
+        : `<h3 style="margin:0 0 8px">Purchase List</h3>${tbl(T('Purchase List') || {head: [], rows: []})}<h3 style="margin:18px 0 8px">Invoice List</h3>${tbl(T('Invoice List') || {head: [], rows: []})}`) + '</div>';
+    body = `<div class="esGrid" style="display:grid;grid-template-columns:minmax(280px,380px) 1fr;gap:16px;align-items:start">${left}${right}</div>
+      <style>@media (max-width:760px){ .esGrid{grid-template-columns:1fr !important} }</style>`;
   }
   pg.innerHTML = head + body;
-  $('#esBack').onclick = () => { ES.so = null; esDraw(); };
+  $('#esBack').onclick = () => { ES.so = null; ES.soTab = 'det'; esDraw(); };
+  document.querySelectorAll('.esTab').forEach(b => b.onclick = () => { ES.soTab = b.dataset.t; esDraw(); });
   $('#esReload').onclick = async ev => { ev.preventDefault(); const id = S.id; ES.so = {id, loading: true, err: '', d: null}; esDraw();
     try { const j = await esCall({profile: id}); if (ES.so && ES.so.id === id){ ES.so.d = j.detail; ES.so.at = new Date().toISOString(); } } catch(e){ if (ES.so) ES.so.err = e.message || String(e); }
     if (ES.so && ES.so.id === id){ ES.so.loading = false; if (current === 'ei_sales') esDraw(); } };
