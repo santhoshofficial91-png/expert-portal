@@ -4570,12 +4570,12 @@ function egTree(co, from, to){
   const E = vchEntries(co);
   [...D.ledgers.values()].filter(L => L.co === co && L.kind === 'oth' && L.group).forEach(L => {
     const top = topOf(L.group); if (top === '') return;   // reaches another primary group (assets, incomes …): not an expense
-    let amt = 0, n = 0; const mon = {}; entOf(L, E).forEach(e => { if (e.date >= from && e.date <= to){ const v = (+e.dr || 0) - (+e.cr || 0); amt += v; n++; const ym = String(e.date).slice(0, 7); mon[ym] = (mon[ym] || 0) + v; } }); amt = r2(amt);
+    let amt = 0, n = 0; const mon = {}; entOf(L, E).forEach(e => { if (e.date >= from && e.date <= to){ const v = (+e.dr || 0) - (+e.cr || 0); amt += v; n++; const ym = String(e.date).slice(0, 7), M = mon[ym] || (mon[ym] = {dr:0, cr:0}); M.dr += +e.dr || 0; M.cr += +e.cr || 0; } }); amt = r2(amt);
     const row = {L, amt, n};
     if (top === null){ const k = lgKey(L.group); const g = loose.get(k) || loose.set(k, node(L.group)).get(k); g.leds.push(row); g.amt = r2(g.amt + amt); g.n += n; return; }
     // the path from the top group down to the ledger's own group
     const path = []; for (let i = 0, x = L.group; i < 15 && x && lgKey(x) !== lgKey(top); i++){ path.unshift(nameOfK.get(lgKey(x)) || x); x = par.get(lgKey(x)); }
-    let cur = roots.get(lgKey(top)); cur.amt = r2(cur.amt + amt); cur.n += n; Object.entries(mon).forEach(([ym, v]) => { cur.mon[ym] = (cur.mon[ym] || 0) + v; });
+    let cur = roots.get(lgKey(top)); cur.amt = r2(cur.amt + amt); cur.n += n; Object.entries(mon).forEach(([ym, v]) => { const M = cur.mon[ym] || (cur.mon[ym] = {dr:0, cr:0}); M.dr += v.dr; M.cr += v.cr; });
     path.forEach(g => { const k = lgKey(g); if (!cur.kids.has(k)) cur.kids.set(k, node(g)); cur = cur.kids.get(k); cur.amt = r2(cur.amt + amt); cur.n += n; });
     cur.leds.push(row);
   });
@@ -4583,17 +4583,22 @@ function egTree(co, from, to){
 }
 // Monthly (Santhosh 24-12-2026): one row per month with Direct and Indirect Expenses; a month opens the group tree for that month
 function viewExpMonthly(){
+  // like Tally's Group Monthly Summary: Debit and Credit of Direct + Indirect Expenses for each month, and the running closing balance
   const co = curCo(), from = F.egMFrom || FY_START, to = F.egMTo || egM1();
-  const T = egTree(co, from, to), D0 = T.roots.find(r => lgKey(r.name) === lgKey('Direct Expenses')) || {mon:{}}, I0 = T.roots.find(r => lgKey(r.name) === lgKey('Indirect Expenses')) || {mon:{}};
+  const fy = (() => { const [y, m] = from.split('-').map(Number); return (m >= 4 ? y : y - 1) + '-04-01'; })();   // closing balance runs from the start of that year
+  const T = egTree(co, fy < from ? fy : from, to), mon = {};
+  T.roots.forEach(r => Object.entries(r.mon).forEach(([ym, v]) => { const M = mon[ym] || (mon[ym] = {dr:0, cr:0}); M.dr += v.dr; M.cr += v.cr; }));
   const months = []; for (let ym = from.slice(0, 7), i = 0; ym <= to.slice(0, 7) && i < 120; i++){ months.push(ym); const [y, m] = ym.split('-').map(Number); ym = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; }
-  const cell = v => { v = r2(v || 0); return `<td class="r num">${Math.abs(v) > 0.004 ? (v < 0 ? inr(-v) + ' Cr' : inr(v)) : '–'}</td>`; };
-  let tD = 0, tI = 0;
-  const body = months.map(ym => { const d = r2(D0.mon[ym] || 0), i = r2(I0.mon[ym] || 0); tD += d; tI += i; const [y, m] = ym.split('-');
-    return `<tr class="clk" data-act="egMonOpen" data-ym="${ym}" tabindex="0"><td><b>${MON[+m - 1]} ${y}</b></td>${cell(d)}${cell(i)}<td class="r num"><b>${Math.abs(d + i) > 0.004 ? inr(r2(d + i)) : '–'}</b></td></tr>`; }).join('');
-  return `<div class="head"><div><h1>Expenses by Group – Monthly</h1><p class="sub">${COS[co].name} · Direct and Indirect Expenses month by month · click a month to see its groups and ledgers</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="egMonOff">Group view</button></div></div>
+  let bal = 0; Object.entries(mon).forEach(([ym, v]) => { if (ym < from.slice(0, 7)) bal += v.dr - v.cr; });
+  const open = r2(bal), cl = v => { v = r2(v); return Math.abs(v) < 0.005 ? '' : inr(Math.abs(v)) + (v > 0 ? ' Dr' : ' Cr'); }, am = v => Math.abs(v) > 0.004 ? inr(r2(v)) : '';
+  let tD = 0, tC = 0;
+  const body = months.map(ym => { const v = mon[ym] || {dr:0, cr:0}; tD += v.dr; tC += v.cr; const has = v.dr || v.cr; if (has || ym <= TODAY.slice(0, 7)) bal += v.dr - v.cr; const [y, m] = ym.split('-');
+    return `<tr class="clk" data-act="egMonOpen" data-ym="${ym}" tabindex="0"><td><b>${MON[+m - 1]} ${y}</b></td><td class="r num">${am(v.dr)}</td><td class="r num">${am(v.cr)}</td><td class="r num">${has || ym <= TODAY.slice(0, 7) ? cl(bal) : ''}</td></tr>`; }).join('');
+  return `<div class="head"><div><h1>Expenses by Group – Monthly</h1><p class="sub">${COS[co].name} · Direct + Indirect Expenses, like Tally's Group Monthly Summary · click a month to see Direct and Indirect Expenses with their groups and ledgers</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="egMonOff">Group view</button></div></div>
   <div class="bar sfb"><label class="sf"><span>From</span><input type="date" data-f="egMFrom" value="${esc(from)}"></label><label class="sf"><span>To</span><input type="date" data-f="egMTo" value="${esc(to)}"></label></div>
-  <div class="tw"><table><thead><tr><th>Month</th><th class="r">Direct Expenses</th><th class="r">Indirect Expenses</th><th class="r">Total</th></tr></thead><tbody>${body || '<tr><td colspan="4" class="empty">No months in this range.</td></tr>'}</tbody>
-  <tfoot><tr><td class="r">Total (${fmtD(from)} – ${fmtD(to)})</td><td class="r num"><b>${inr(r2(tD))}</b></td><td class="r num"><b>${inr(r2(tI))}</b></td><td class="r num"><b>${inr(r2(tD + tI))}</b></td></tr></tfoot></table></div>`;
+  <div class="tw"><table><thead><tr><th>Month</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Closing Balance</th></tr></thead><tbody>
+  <tr><td><i>Opening Balance</i></td><td></td><td></td><td class="r num">${cl(open)}</td></tr>${body || '<tr><td colspan="4" class="empty">No months in this range.</td></tr>'}</tbody>
+  <tfoot><tr><td class="r">Grand Total (${fmtD(from)} – ${fmtD(to)})</td><td class="r num"><b>${inr(r2(tD))}</b></td><td class="r num"><b>${inr(r2(tC))}</b></td><td class="r num"><b>${cl(r2(open + tD - tC))}</b></td></tr></tfoot></table></div>`;
 }
 function viewExpGroups(){
   if (F.egMon) return viewExpMonthly();
