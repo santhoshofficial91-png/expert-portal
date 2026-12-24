@@ -4541,6 +4541,8 @@ function ledClosing(L){ return r2((+L.opening || 0) + ledMoves(L).reduce((a, r) 
 const TALLY_PRIMARY = ['Branch / Divisions', 'Capital Account', 'Current Assets', 'Current Liabilities', 'Direct Expenses', 'Direct Incomes', 'Fixed Assets', 'Indirect Expenses', 'Indirect Incomes', 'Investments', 'Loans (Liability)', 'Misc. Expenses (ASSET)', 'Purchase Accounts', 'Sales Accounts', 'Suspense A/c'];
 const TALLY_SUB = {'Bank Accounts':'Current Assets', 'Cash-in-Hand':'Current Assets', 'Deposits (Asset)':'Current Assets', 'Loans & Advances (Asset)':'Current Assets', 'Stock-in-Hand':'Current Assets', 'Sundry Debtors':'Current Assets', 'Duties & Taxes':'Current Liabilities', 'Provisions':'Current Liabilities', 'Sundry Creditors':'Current Liabilities', 'Reserves & Surplus':'Capital Account', 'Bank OD A/c':'Loans (Liability)', 'Secured Loans':'Loans (Liability)', 'Unsecured Loans':'Loans (Liability)'};
 const EG_TOP = ['Direct Expenses', 'Indirect Expenses'];
+// opens on the current month (Santhosh 24-12-2026); the ledger opened from here gets the same dates
+const egM0 = () => TODAY.slice(0, 7) + '-01', egM1 = () => monLast(TODAY.slice(0, 7));
 const lgKey = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
 async function ledGroupsSave(co, groups){
   const id = 'ledgroups_' + co, old = (D.meta.get(id) || {}).map || {}, map = {...old};
@@ -4574,7 +4576,7 @@ function egTree(co, from, to){
   return {roots:[...roots.values()], loose:[...loose.values()].sort((a, b) => Math.abs(b.amt) - Math.abs(a.amt))};
 }
 function viewExpGroups(){
-  const co = curCo(), from = F.egFrom || FY_START, to = F.egTo || TODAY, all = !!F.egAll, open = F.egOpen || (F.egOpen = {});
+  const co = curCo(), from = (F.egFrom || egM0()), to = (F.egTo || egM1()), all = !!F.egAll, open = F.egOpen || (F.egOpen = {});
   const T = egTree(co, from, to), hasMap = !!((D.meta.get('ledgroups_' + co) || {}).map);
   const show = x => all || Math.abs(x.amt) > 0.004 || x.n > 0;
   const rows = [];
@@ -4651,10 +4653,10 @@ const GPACT = {
 };
 const EGACT = {
   egTog:t => { const k = t.dataset.k, o = F.egOpen || (F.egOpen = {}); o[k] = !(k.split('>').length === 2 && !k.startsWith('?') ? o[k] !== false : !!o[k]); forceRender = true; render(); },
-  egAllOpen:() => { const o = F.egOpen = {}; const T = egTree(curCo(), F.egFrom || FY_START, F.egTo || TODAY); const w = (nd, key) => { const k = key + '>' + lgKey(nd.name); o[k] = true; nd.kids.forEach(c => w(c, k)); }; T.roots.forEach(nd => w(nd, '')); T.loose.forEach(nd => { o['?>' + lgKey(nd.name)] = true; }); forceRender = true; render(); },
+  egAllOpen:() => { const o = F.egOpen = {}; const T = egTree(curCo(), (F.egFrom || egM0()), (F.egTo || egM1())); const w = (nd, key) => { const k = key + '>' + lgKey(nd.name); o[k] = true; nd.kids.forEach(c => w(c, k)); }; T.roots.forEach(nd => w(nd, '')); T.loose.forEach(nd => { o['?>' + lgKey(nd.name)] = true; }); forceRender = true; render(); },
   egAllClose:() => { const o = F.egOpen = {}; EG_TOP.forEach(t => { o['>' + lgKey(t)] = false; }); forceRender = true; render(); },
   egAll:t => { F.egAll = t.checked; forceRender = true; render(); },
-  egLed:t => { const id = t.dataset.id; navQuiet('ledgers'); F.backTo = 'Expenses by Group'; ACT.ledOpen({dataset:{id}}); F.ledF = F.egFrom || FY_START; F.ledT = F.egTo || TODAY; forceRender = true; render(); },
+  egLed:t => { const id = t.dataset.id; navQuiet('ledgers'); F.backTo = 'Expenses by Group'; ACT.ledOpen({dataset:{id}}); F.ledF = (F.egFrom || egM0()); F.ledT = (F.egTo || egM1()); forceRender = true; render(); },
 };
 function viewLedgers(){
   if (F.ledI && D.ledgers.get(F.ledI)) return viewLedger(D.ledgers.get(F.ledI));
