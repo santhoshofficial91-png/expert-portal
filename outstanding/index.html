@@ -4404,7 +4404,9 @@ function tallyLedgers(text){
       // opening bills (bill-wise details on 1-Apr), Dr +, for the Outstanding of the ledger
       opBills:kids(l, 'BILLALLOCATIONS.LIST').map(b => ({ref:one(b, 'NAME'), date:ymdT(one(b, 'BILLDATE')), amt:r2(amt(one(b, 'OPENINGBALANCE', 'AMOUNT'))), days:parseInt(one(b, 'BILLCREDITPERIOD')) || 0})).filter(b => b.ref && b.amt)});
   });
-  return {co, list:out};
+  // the groups too (Santhosh 24-12-2026): name → parent, so the Expenses by Group page can show Tally's group tree
+  const groups = [...doc.getElementsByTagName('GROUP')].map(g => ({name:nameOf(g), parent:one(g, 'PARENT')})).filter(g => g.name);
+  return {co, list:out, groups};
 }
 async function ledXmlFile(t){
   const file = t.files[0]; if (!file) return; t.value = '';
@@ -4428,6 +4430,7 @@ async function ledXmlFile(t){
   let nSup = 0, nCust = 0; const bad = [];
   const supL = docs.filter(d => d.kind === 'sup'), TOT = docs.length + supL.length + 1, lp = d => impProg(`Importing ledgers (${cname})`, d, TOT); lp(0);
   try { await Store.setMany('ledgers', docs, d => lp(d)); } catch(e){ F.ledRes = {msg:'Could not save the ledgers: ' + e.message, bad:1}; forceRender = true; render(); return; }
+  if (R.groups && R.groups.length){ try { await ledGroupsSave(co, R.groups); } catch(e){ toast('Ledgers saved, but the groups could not be saved: ' + (e.message || e)); } }
   // suppliers: add the missing Sundry Creditors to the Supplier List (name, GST, address)
   if (SB){ try { const r = await supAll(); if (!r.error) SUPL = r.data || []; } catch(e){} }
   let si = 0;
@@ -4522,6 +4525,79 @@ function ledMoves(L){
     .sort((a, b) => String(a.date).localeCompare(String(b.date)) || (a.mid && b.mid ? a.mid - b.mid : 0) || String(a.no).localeCompare(String(b.no), undefined, {numeric:true}));
 }
 function ledClosing(L){ return r2((+L.opening || 0) + ledMoves(L).reduce((a, r) => a + r.dr - r.cr, 0)); }
+/* ---------- Expenses by Group (Santhosh 24-12-2026) ----------
+   Tally's group tree (Indirect Expenses → Administration Expenses → Printing & Stationery …) with the expense of each ledger for a
+   period. The groups come from the Tally ledgers XML (List of Accounts, and the Ctrl+K masters): meta 'ledgroups_<co>' {map:{name:parent}}.
+   Amount of a ledger = Dr − Cr of its vouchers in the period (Payments, Receipts, Journals, Contra, invoices, notes). */
+const TALLY_PRIMARY = ['Branch / Divisions', 'Capital Account', 'Current Assets', 'Current Liabilities', 'Direct Expenses', 'Direct Incomes', 'Fixed Assets', 'Indirect Expenses', 'Indirect Incomes', 'Investments', 'Loans (Liability)', 'Misc. Expenses (ASSET)', 'Purchase Accounts', 'Sales Accounts', 'Suspense A/c'];
+const TALLY_SUB = {'Bank Accounts':'Current Assets', 'Cash-in-Hand':'Current Assets', 'Deposits (Asset)':'Current Assets', 'Loans & Advances (Asset)':'Current Assets', 'Stock-in-Hand':'Current Assets', 'Sundry Debtors':'Current Assets', 'Duties & Taxes':'Current Liabilities', 'Provisions':'Current Liabilities', 'Sundry Creditors':'Current Liabilities', 'Reserves & Surplus':'Capital Account', 'Bank OD A/c':'Loans (Liability)', 'Secured Loans':'Loans (Liability)', 'Unsecured Loans':'Loans (Liability)'};
+const EG_TOP = ['Direct Expenses', 'Indirect Expenses'];
+const lgKey = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+async function ledGroupsSave(co, groups){
+  const id = 'ledgroups_' + co, old = (D.meta.get(id) || {}).map || {}, map = {...old};
+  groups.forEach(g => { map[g.name] = g.parent || ''; });
+  await Store.set('meta', id, {id, map, at:nowISO(), by:S.me});
+}
+function egParentOf(co){
+  const saved = (D.meta.get('ledgroups_' + co) || {}).map || {}, M = new Map();
+  Object.entries(TALLY_SUB).forEach(([k, v]) => M.set(lgKey(k), v)); TALLY_PRIMARY.forEach(k => M.set(lgKey(k), ''));
+  Object.entries(saved).forEach(([k, v]) => { if (!TALLY_PRIMARY.some(x => lgKey(x) === lgKey(k))) M.set(lgKey(k), v || ''); });
+  return M;   // lower-case group name → parent name ('' = primary); missing = parent not known yet
+}
+function egTree(co, from, to){
+  const par = egParentOf(co), nameOfK = new Map();
+  [...TALLY_PRIMARY, ...Object.keys(TALLY_SUB), ...Object.keys((D.meta.get('ledgroups_' + co) || {}).map || {})].forEach(n => nameOfK.set(lgKey(n), n));
+  const topOf = g => { for (let i = 0, x = g; i < 15 && x; i++){ const k = lgKey(x); if (EG_TOP.some(t => lgKey(t) === k)) return EG_TOP.find(t => lgKey(t) === k); if (!par.has(k)) return null; x = par.get(k); } return ''; };
+  const node = (name) => ({name, kids:new Map(), leds:[], amt:0, n:0});
+  const roots = new Map(EG_TOP.map(t => [lgKey(t), node(t)])), loose = new Map();
+  const E = vchEntries(co);
+  [...D.ledgers.values()].filter(L => L.co === co && L.kind === 'oth' && L.group).forEach(L => {
+    const top = topOf(L.group); if (top === '') return;   // reaches another primary group (assets, incomes …): not an expense
+    let amt = 0, n = 0; entOf(L, E).forEach(e => { if (e.date >= from && e.date <= to){ amt += (+e.dr || 0) - (+e.cr || 0); n++; } }); amt = r2(amt);
+    const row = {L, amt, n};
+    if (top === null){ const k = lgKey(L.group); const g = loose.get(k) || loose.set(k, node(L.group)).get(k); g.leds.push(row); g.amt = r2(g.amt + amt); g.n += n; return; }
+    // the path from the top group down to the ledger's own group
+    const path = []; for (let i = 0, x = L.group; i < 15 && x && lgKey(x) !== lgKey(top); i++){ path.unshift(nameOfK.get(lgKey(x)) || x); x = par.get(lgKey(x)); }
+    let cur = roots.get(lgKey(top)); cur.amt = r2(cur.amt + amt); cur.n += n;
+    path.forEach(g => { const k = lgKey(g); if (!cur.kids.has(k)) cur.kids.set(k, node(g)); cur = cur.kids.get(k); cur.amt = r2(cur.amt + amt); cur.n += n; });
+    cur.leds.push(row);
+  });
+  return {roots:[...roots.values()], loose:[...loose.values()].sort((a, b) => Math.abs(b.amt) - Math.abs(a.amt))};
+}
+function viewExpGroups(){
+  const co = curCo(), from = F.egFrom || FY_START, to = F.egTo || TODAY, all = !!F.egAll, open = F.egOpen || (F.egOpen = {});
+  const T = egTree(co, from, to), hasMap = !!((D.meta.get('ledgroups_' + co) || {}).map);
+  const show = x => all || Math.abs(x.amt) > 0.004 || x.n > 0;
+  const rows = [];
+  const walk = (nd, depth, key) => {
+    const k = key + '>' + lgKey(nd.name), isOpen = depth === 0 ? open[k] !== false : !!open[k], kids = [...nd.kids.values()].filter(show).sort((a, b) => b.amt - a.amt), leds = nd.leds.filter(show).sort((a, b) => b.amt - a.amt);
+    const has = kids.length + leds.length;
+    rows.push(`<tr class="${depth === 0 ? 'ttop' : ''}"><td style="padding-left:${10 + depth * 20}px">${has ? `<button class="btn sm sec" data-act="egTog" data-k="${esc(k)}" aria-expanded="${isOpen}" style="min-width:28px;padding:2px 6px;margin-right:6px">${isOpen ? '−' : '+'}</button>` : '<span style="display:inline-block;width:34px"></span>'}<b>${esc(nd.name)}</b> ${has ? '' : '<span class="mut" style="font-size:12px">(no vouchers in this period)</span>'}<span class="mut" style="font-size:12px">${has ? '(' : ''}${kids.length ? kids.length + ' group' + (kids.length === 1 ? '' : 's') + (leds.length ? ', ' : '') : ''}${leds.length ? leds.length + ' ledger' + (leds.length === 1 ? '' : 's') : ''}${has ? ')' : ''}</span></td><td class="r num"><b>${drcr(nd.amt)}</b></td></tr>`);
+    if (!isOpen) return;
+    kids.forEach(c => walk(c, depth + 1, k));
+    leds.forEach(x => rows.push(`<tr class="clk" data-act="egLed" data-id="${esc(x.L.id)}" tabindex="0"><td style="padding-left:${10 + (depth + 1) * 20 + 34}px">${esc(x.L.name)} <span class="mut" style="font-size:12px">${x.n} voucher${x.n === 1 ? '' : 's'}</span></td><td class="r num">${drcr(x.amt)}</td></tr>`));
+  };
+  T.roots.forEach(nd => walk(nd, 0, ''));
+  const tot = r2(T.roots.reduce((a, x) => a + x.amt, 0));
+  const loose = T.loose.filter(show);
+  return `<div class="head"><div><h1>Expenses by Group</h1><p class="sub">${COS[co].name} · Tally's groups with the expense of each ledger (Dr − Cr of its vouchers) · click a ledger for its statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="egAllOpen">Open all</button><button class="btn" data-act="egAllClose">Close all</button></div></div>
+  ${!hasMap ? `<div class="note" style="margin-bottom:10px">The group tree is not loaded yet, so groups you made (like Administration Expenses) are listed at the bottom under <b>Groups not placed yet</b>. Import the ledgers once: Tally → Gateway → Display → List of Accounts → Alt+E → XML, then Accounts → Ledgers → Import Tally ledgers (XML). After that new groups come in by themselves with Tally's Ctrl+K.</div>` : ''}
+  <div class="bar sfb"><label class="sf"><span>From</span><input type="date" data-f="egFrom" value="${esc(from)}"></label><label class="sf"><span>To</span><input type="date" data-f="egTo" value="${esc(to)}"></label>
+    <label class="sf" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-act="egAll" ${all ? 'checked' : ''}> Show ledgers with no vouchers</label></div>
+  <div class="tw"><table><thead><tr><th>Group / Ledger</th><th class="r">Amount</th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="2" class="empty">No expense ledgers.</td></tr>'}</tbody>
+  <tfoot><tr><td class="r">Total expenses (${fmtD(from)} – ${fmtD(to)})</td><td class="r num"><b>${drcr(tot)}</b></td></tr></tfoot></table></div>
+  ${loose.length ? `<h2 style="margin:18px 0 6px">Groups not placed yet (${loose.length})</h2><p class="mut" style="margin:0 0 8px">Their parent group is not known here yet${hasMap ? ' (not in the last ledgers import)' : ''}. They may be expenses or not.</p>
+  <div class="tw"><table><thead><tr><th>Group / Ledger</th><th class="r">Amount</th></tr></thead><tbody>${loose.map(nd => { const k = '?>' + lgKey(nd.name), op = !!open[k], leds = nd.leds.filter(show).sort((a, b) => b.amt - a.amt);
+    return `<tr><td><button class="btn sm sec" data-act="egTog" data-k="${esc(k)}" aria-expanded="${op}" style="min-width:28px;padding:2px 6px;margin-right:6px">${op ? '−' : '+'}</button><b>${esc(nd.name)}</b> <span class="mut" style="font-size:12px">(${leds.length} ledger${leds.length === 1 ? '' : 's'})</span></td><td class="r num"><b>${drcr(nd.amt)}</b></td></tr>` +
+      (op ? leds.map(x => `<tr class="clk" data-act="egLed" data-id="${esc(x.L.id)}" tabindex="0"><td style="padding-left:64px">${esc(x.L.name)} <span class="mut" style="font-size:12px">${x.n} voucher${x.n === 1 ? '' : 's'}</span></td><td class="r num">${drcr(x.amt)}</td></tr>`).join('') : ''); }).join('')}</tbody></table></div>` : ''}`;
+}
+const EGACT = {
+  egTog:t => { const k = t.dataset.k, o = F.egOpen || (F.egOpen = {}); o[k] = !(k.split('>').length === 2 && !k.startsWith('?') ? o[k] !== false : !!o[k]); forceRender = true; render(); },
+  egAllOpen:() => { const o = F.egOpen = {}; const T = egTree(curCo(), F.egFrom || FY_START, F.egTo || TODAY); const w = (nd, key) => { const k = key + '>' + lgKey(nd.name); o[k] = true; nd.kids.forEach(c => w(c, k)); }; T.roots.forEach(nd => w(nd, '')); T.loose.forEach(nd => { o['?>' + lgKey(nd.name)] = true; }); forceRender = true; render(); },
+  egAllClose:() => { const o = F.egOpen = {}; EG_TOP.forEach(t => { o['>' + lgKey(t)] = false; }); forceRender = true; render(); },
+  egAll:t => { F.egAll = t.checked; forceRender = true; render(); },
+  egLed:t => { const id = t.dataset.id; navQuiet('ledgers'); F.backTo = 'Expenses by Group'; ACT.ledOpen({dataset:{id}}); F.ledF = F.egFrom || FY_START; F.ledT = F.egTo || TODAY; forceRender = true; render(); },
+};
 function viewLedgers(){
   if (F.ledI && D.ledgers.get(F.ledI)) return viewLedger(D.ledgers.get(F.ledI));
   const co = curCo(), q = (F.ledq || '').trim().toLowerCase(), kd = F.ledk || '';
@@ -4752,7 +4828,7 @@ function viewLedger0(L){
   if (F.ledMon){ const MM = {}; let cb = +L.opening || 0; M.forEach(r => { const k = String(r.date || '').slice(0, 7); if (!k) return; const x = MM[k] || (MM[k] = {dr:0, cr:0}); x.dr += r.dr; x.cr += r.cr; });
     monB = `<div class="tw"><table><thead><tr><th>Month</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Closing balance</th></tr></thead><tbody><tr class="mut"><td colspan="3"><i>Opening balance</i></td><td class="r num">${drcr(+L.opening || 0)}</td></tr>${Object.keys(MM).sort().map(k => { cb += MM[k].dr - MM[k].cr; return `<tr class="clk" data-act="monPick" data-k="led" data-ym="${k}" data-fk="ledF" data-tk="ledT" tabindex="0"><td><b>${MONF[+k.slice(5) - 1]} ${k.slice(0, 4)}</b></td><td class="r num">${MM[k].dr ? inr(MM[k].dr) : ''}</td><td class="r num">${MM[k].cr ? inr(MM[k].cr) : ''}</td><td class="r num">${drcr(r2(cb))}</td></tr>`; }).join('')}</tbody></table></div>`; }
   const f = (k, v) => `<div><div class="mut" style="font-size:12px">${k}</div><b>${v || '—'}</b></div>`;
-  return `<div class="head"><div><h1>${esc(L.name)}</h1><p class="sub">${COS[L.co].name} · ${esc(L.group || LED_KIND[L.kind])} · Ledger statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="ledOutG">Outstanding (pending bills)</button>${XB('xLedger')}<button class="btn" data-act="ledPrint">Print</button></div></div>
+  return `${backBtnTo() ? `<button class="btn" data-act="ledBack" style="margin-bottom:8px">← ${esc(backBtnTo())}</button>` : ''}<div class="head"><div><h1>${esc(L.name)}</h1><p class="sub">${COS[L.co].name} · ${esc(L.group || LED_KIND[L.kind])} · Ledger statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="ledOutG">Outstanding (pending bills)</button>${XB('xLedger')}<button class="btn" data-act="ledPrint">Print</button></div></div>
   <div class="card"><div class="igrid">${f('GSTIN', esc(L.gstin))}${f('Address', esc([L.addr1, L.addr2, L.addr3].filter(Boolean).join(', ')))}${f('State', esc(L.state))}${f('Opening on 1-Apr', drcr(L.opening))}${f('Closing', drcr(r2(bal + M.filter(r => to && r.date > to).reduce((a, r) => a + r.dr - r.cr, 0))))}</div></div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px"><button class="btn${F.ledMon ? ' pri' : ''}" data-act="ledMonT" aria-pressed="${!!F.ledMon}">📅 Monthly</button>${!F.ledMon && (fr || to) ? `<button class="btn sm" data-act="monAll" data-fk="ledF" data-tk="ledT">Show all dates</button>` : ''}</div>
   ${F.ledMon ? monB + '<!--ledcut-->' : ''}
@@ -4765,7 +4841,7 @@ function viewLedger0(L){
 const LEDACT = {
   // a ledger opens on the current month (Santhosh 20-12-2026); the dates can be changed or cleared afterwards
   ledOpen:t => { F.ledI = t.dataset.id; F.ledOut = false; F.ledMon = false; F.pgs = {}; F.ledF = TODAY.slice(0, 7) + '-01'; F.ledT = monLast(TODAY.slice(0, 7)); forceRender = true; render(); window.scrollTo(0, 0); },
-  ledBack:() => { F.ledI = null; forceRender = true; render(); },
+  ledBack:() => { if (backBtnTo()){ F.backTo = ''; F.ledI = null; history.back(); return; } F.ledI = null; forceRender = true; render(); },
   ledPrint:() => window.print(),
   coMode:t => { F.coMode = t.dataset.k; F.pgs = {}; forceRender = true; render(); },
   cusTab:t => { F.cosub = t.dataset.k; F.pgs = {}; forceRender = true; render(); },
@@ -6419,7 +6495,7 @@ const DBACT = {
 };
 
 const NAV = [
-  ['dashboard','Dashboard',()=>hrOnly() ? (expAdvCard() || '<div class="head"><div><h1>Dashboard</h1><p class="sub">No pending expense vouchers in your name.</p></div></div>') : expAdvCard() + (purDash() ? viewPurDash() : !noSales() ? viewDashboard() : '<div class="head"><div><h1>Dashboard</h1></div></div>'),()=>purDash() || !noSales() || !!expAdvMine() || (expMulti() && expVisible().length > 0)],['wa','Send WhatsApp Alert',viewWA,()=>canAlert() && waPeople().length > 0],['mail','Send Payment Mail',viewMail,canAlert],['create','Create',viewCreate,isAdm],['outstanding','Outstanding',viewOutstanding,()=>!noSales() && salesOut()],['cus_out','CUS Outstanding',viewCusOut,isAdm],['billing','Billing',viewBilling,()=>!noSales() && salesOut()],['collection','Collection',viewCollection,()=>!noSales() && salesOut()],['contacts','Customer Contacts',viewContacts,isTop],['inv_stock','Stock List',viewStock,canStock],['inv_item','Create Stock Item',viewInvItems,canStock],['po_new','Create Purchase Order',viewPOnew,()=>!execRO() && canPurV()],['mat_in_new','Create GRN',()=>viewMatIn('new'),canPur],['mat_in','GRN Register',()=>viewMatIn('list'),canPur],['mat_po','Purchase Order List',viewPOReg,canPurV],['pi_new','Create Purchase Invoice',()=>viewAvNew('pi'),()=>!execRO() && canPurV()],['mat_pi','Purchase Register',()=>viewAvReg('pi'),canPurV],['so_new','Create Sales Order',()=>viewAvNew('so'),()=>!execRO() && canStock()],['mat_so','Sales Order Register',()=>viewAvReg('so'),canSalV],['si_new','Create Sales Invoice',()=>viewAvNew('si'),()=>!execRO() && canStock()],['mat_si','Sales Invoice Register',()=>viewAvReg('si'),canSalV],['po_rep','PO vs Received',viewPORep,canPur],['gm','Gross Margin',viewGM,()=>canGM() || S.me === ANBU],['enq_gm','Enquiry-wise Margin',viewEnqGM,()=>canGM() || S.me === ANBU],['dc_new','Create Delivery Challan',()=>viewMatOut('dc','dc'),canStock],['rdc_new','Create Returnable DC',()=>viewMatOut('dc','rdc'),canStock],['mat_dc','Delivery Challan Register',()=>viewMatOut('dc'),canSalV],['mat_rdc','Returnable DC Register',()=>viewMatOut('dc'),canSalV],['rn_new','Create Receipt Note',()=>viewMatOut('rn','new'),canPur],['mat_rn','Receipt Note Register',()=>viewMatOut('rn'),canPur],['backup','Backup Download',viewBackup,()=>isAdm()||tsCan()],['ledgers','Ledgers',viewLedgers,canLedger],['cn_new','Create Credit Note',()=>viewAvNew('cn'),()=>!execRO() && canStock()],['mat_cn','Credit Note List',()=>viewAvReg('cn'),canSalV],['dn_new','Create Debit Note',()=>viewAvNew('dn'),()=>!execRO() && canPur()],['mat_dn','Debit Note List',()=>viewAvReg('dn'),canPur],['pay_new','Create Payment',()=>viewAcNew('pay'),()=>canAcc() || canPur()],['mat_pay','Payment List',()=>viewAcReg('pay'),()=>canAcc() || canPur()],['rcpt_new','Create Receipt',()=>viewAcNew('rcpt'),canAcc],['mat_rcpt','Receipt List',()=>viewAcReg('rcpt'),canAcc],['jv_new','Create Journal',()=>viewAcNew('jv'),canAcc],['daybook','Day Book',viewDayBook,isTop],['mat_jv','Journal List',()=>viewAcReg('jv'),canAcc],['ct_new','Create Contra',()=>viewAcNew('ct'),isTop],['mat_ct','Contra List',()=>viewAcReg('ct'),isTop],['enq_exp','Enquiry-wise Expense',viewEnqExp,()=>canAcc() || canPur()],['cust_list','Customer List',viewCustList,()=>isTop() || (role() === 'Manager' && !noSales())],['ps_new','Create Physical Stock',()=>viewPS('new'),canStock],['cls_stock','Closing Stock Details',viewClosing,()=>true],['mat_ps','Physical Stock Register',()=>viewPS('list'),canStock],['sj_new','Create Stock Journal',()=>viewSJ('new'),()=>canStock() || canAcc()],['mat_sj','Stock Journal Register',()=>viewSJ('list'),()=>canStock() || canAcc()],['smp_pend','Pending Samples',viewSamplesPending,()=>true],['inv_brand','Brand',()=>viewMaster('brand'),canStock],['inv_cat','Category',()=>viewMaster('cat'),canStock],['inv_sub','Sub Category',()=>viewMaster('sub'),canStock],['inv_unit','Units',()=>viewMaster('unit'),canStock],['inv_gst','GST Percentage',()=>viewMaster('gst'),canStock],['chat','Chat',viewChat,()=>true],
+  ['dashboard','Dashboard',()=>hrOnly() ? (expAdvCard() || '<div class="head"><div><h1>Dashboard</h1><p class="sub">No pending expense vouchers in your name.</p></div></div>') : expAdvCard() + (purDash() ? viewPurDash() : !noSales() ? viewDashboard() : '<div class="head"><div><h1>Dashboard</h1></div></div>'),()=>purDash() || !noSales() || !!expAdvMine() || (expMulti() && expVisible().length > 0)],['wa','Send WhatsApp Alert',viewWA,()=>canAlert() && waPeople().length > 0],['mail','Send Payment Mail',viewMail,canAlert],['create','Create',viewCreate,isAdm],['outstanding','Outstanding',viewOutstanding,()=>!noSales() && salesOut()],['cus_out','CUS Outstanding',viewCusOut,isAdm],['billing','Billing',viewBilling,()=>!noSales() && salesOut()],['collection','Collection',viewCollection,()=>!noSales() && salesOut()],['contacts','Customer Contacts',viewContacts,isTop],['inv_stock','Stock List',viewStock,canStock],['inv_item','Create Stock Item',viewInvItems,canStock],['po_new','Create Purchase Order',viewPOnew,()=>!execRO() && canPurV()],['mat_in_new','Create GRN',()=>viewMatIn('new'),canPur],['mat_in','GRN Register',()=>viewMatIn('list'),canPur],['mat_po','Purchase Order List',viewPOReg,canPurV],['pi_new','Create Purchase Invoice',()=>viewAvNew('pi'),()=>!execRO() && canPurV()],['mat_pi','Purchase Register',()=>viewAvReg('pi'),canPurV],['so_new','Create Sales Order',()=>viewAvNew('so'),()=>!execRO() && canStock()],['mat_so','Sales Order Register',()=>viewAvReg('so'),canSalV],['si_new','Create Sales Invoice',()=>viewAvNew('si'),()=>!execRO() && canStock()],['mat_si','Sales Invoice Register',()=>viewAvReg('si'),canSalV],['po_rep','PO vs Received',viewPORep,canPur],['gm','Gross Margin',viewGM,()=>canGM() || S.me === ANBU],['enq_gm','Enquiry-wise Margin',viewEnqGM,()=>canGM() || S.me === ANBU],['dc_new','Create Delivery Challan',()=>viewMatOut('dc','dc'),canStock],['rdc_new','Create Returnable DC',()=>viewMatOut('dc','rdc'),canStock],['mat_dc','Delivery Challan Register',()=>viewMatOut('dc'),canSalV],['mat_rdc','Returnable DC Register',()=>viewMatOut('dc'),canSalV],['rn_new','Create Receipt Note',()=>viewMatOut('rn','new'),canPur],['mat_rn','Receipt Note Register',()=>viewMatOut('rn'),canPur],['backup','Backup Download',viewBackup,()=>isAdm()||tsCan()],['ledgers','Ledgers',viewLedgers,canLedger],['exp_grp','Expenses by Group',viewExpGroups,canLedger],['cn_new','Create Credit Note',()=>viewAvNew('cn'),()=>!execRO() && canStock()],['mat_cn','Credit Note List',()=>viewAvReg('cn'),canSalV],['dn_new','Create Debit Note',()=>viewAvNew('dn'),()=>!execRO() && canPur()],['mat_dn','Debit Note List',()=>viewAvReg('dn'),canPur],['pay_new','Create Payment',()=>viewAcNew('pay'),()=>canAcc() || canPur()],['mat_pay','Payment List',()=>viewAcReg('pay'),()=>canAcc() || canPur()],['rcpt_new','Create Receipt',()=>viewAcNew('rcpt'),canAcc],['mat_rcpt','Receipt List',()=>viewAcReg('rcpt'),canAcc],['jv_new','Create Journal',()=>viewAcNew('jv'),canAcc],['daybook','Day Book',viewDayBook,isTop],['mat_jv','Journal List',()=>viewAcReg('jv'),canAcc],['ct_new','Create Contra',()=>viewAcNew('ct'),isTop],['mat_ct','Contra List',()=>viewAcReg('ct'),isTop],['enq_exp','Enquiry-wise Expense',viewEnqExp,()=>canAcc() || canPur()],['cust_list','Customer List',viewCustList,()=>isTop() || (role() === 'Manager' && !noSales())],['ps_new','Create Physical Stock',()=>viewPS('new'),canStock],['cls_stock','Closing Stock Details',viewClosing,()=>true],['mat_ps','Physical Stock Register',()=>viewPS('list'),canStock],['sj_new','Create Stock Journal',()=>viewSJ('new'),()=>canStock() || canAcc()],['mat_sj','Stock Journal Register',()=>viewSJ('list'),()=>canStock() || canAcc()],['smp_pend','Pending Samples',viewSamplesPending,()=>true],['inv_brand','Brand',()=>viewMaster('brand'),canStock],['inv_cat','Category',()=>viewMaster('cat'),canStock],['inv_sub','Sub Category',()=>viewMaster('sub'),canStock],['inv_unit','Units',()=>viewMaster('unit'),canStock],['inv_gst','GST Percentage',()=>viewMaster('gst'),canStock],['chat','Chat',viewChat,()=>true],
   ['exp_pend','Pending Vouchers',viewExpPend,()=>expCanSee()],['tx_vch','List of Vouchers',viewTxVch,()=>txCan()],['inw_po','Pending PO',viewInwPO,()=>inwMenuPur()],['inw_new','Inward Request',viewInwNew,()=>inwMenuPur()],['inw_tr','In Transit',viewInwTr,()=>inwMenuAll()],['inw_rcv','Received Stock',viewInwRcv,()=>inwMenuAll()],['inw_done','Completed PO',viewInwDone,()=>inwMenuPur()],
   ['dlv_so','Pending SO',viewDlvSO,()=>dlvCanRaise()],['dlv_new','Delivery Request',viewDlvNew,()=>dlvCanRaise()],
   ['por_new','Raise PO Request',viewPorNew,()=>porCan()],['por_mine','Pending PO Request',viewPorMine,()=>!isTop() && !isPoDesk() && (role() === 'Executive' || role() === 'Manager')],['por_appr','Waiting for PO Approval',viewPorAppr,()=>isAdm() || role() === 'Manager'],['por_recv','Approved PO',viewPorRecv,()=>porDesk()],['por_done','Raised PO',viewPorDone,()=>porDesk()],
@@ -8600,7 +8676,7 @@ const INWACT = {
     if (!await dlvAsk('Cancel this inward request?', `${r.no}: its quantity goes back to pending on ${r.poNo}. The request stays in the records as Cancelled.`, 'Cancel request', 'Keep it', true)) return;
     try { await Store.set('inw', r.id, {...r, status:'Cancelled', log:[...(r.log || []), {at:nowISO(), by:S.me, what:'Cancelled'}]}); } catch(e){ toast('Could not cancel: ' + (e.message || e)); return; } forceRender = true; render(); }
 };
-Object.assign(ACT, MATACT, ENQXACT, EGMACT); Object.assign(ACT, TSYNCACT); Object.assign(ACT, TXACT, DBACT); Object.assign(ACT, SMACT); Object.assign(ACT, INWACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, PDACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
+Object.assign(ACT, MATACT, ENQXACT, EGMACT, EGACT); Object.assign(ACT, TSYNCACT); Object.assign(ACT, TXACT, DBACT); Object.assign(ACT, SMACT); Object.assign(ACT, INWACT); Object.assign(ACT, TRIPACT); Object.assign(ACT, PBACT); Object.assign(ACT, CPOACT); Object.assign(ACT, PDACT); Object.assign(ACT, SJACT); Object.assign(ACT, DLVACT); Object.assign(ACT, DINVACT); Object.assign(ACT, PORACT); Object.assign(ACT, XACT2); Object.assign(ACT, LEDACT); Object.assign(ACT, ACACT);
 let armed = null;
 function confirmDel(t, text){ if (armed === t.dataset.id){ armed = null; return true; } armed = t.dataset.id; t.textContent = 'Click again to confirm'; setTimeout(() => { if (armed === t.dataset.id){ armed = null; if (t.isConnected) t.textContent = 'Delete'; } }, 4000); return false; }
 document.addEventListener('click', ev => {
