@@ -4580,6 +4580,8 @@ function egTree(co, from, to){
   return {roots:[...roots.values()], loose:[...loose.values()].sort((a, b) => Math.abs(b.amt) - Math.abs(a.amt))};
 }
 function viewExpGroups(){
+  // Debit / Credit columns like Tally's Group Summary: each row's net balance in its own column (Santhosh 24-12-2026)
+  const dc = (v, bold) => { v = r2(v); const w = x => bold ? `<b>${x}</b>` : x; return `<td class="r num">${v > 0.004 ? w(inr(v)) : ''}</td><td class="r num">${v < -0.004 ? w(inr(-v)) : ''}</td>`; };
   const co = curCo(), from = (F.egFrom || egM0()), to = (F.egTo || egM1()), all = !!F.egAll, open = F.egOpen || (F.egOpen = {});
   const T = egTree(co, from, to), hasMap = !!((D.meta.get('ledgroups_' + co) || {}).map);
   const show = x => all || Math.abs(x.amt) > 0.004 || x.n > 0;
@@ -4587,24 +4589,24 @@ function viewExpGroups(){
   const walk = (nd, depth, key) => {
     const k = key + '>' + lgKey(nd.name), isOpen = depth === 0 ? open[k] !== false : !!open[k], kids = [...nd.kids.values()].filter(show).sort((a, b) => b.amt - a.amt), leds = nd.leds.filter(show).sort((a, b) => b.amt - a.amt);
     const has = kids.length + leds.length;
-    rows.push(`<tr class="${depth === 0 ? 'ttop' : ''}"><td style="padding-left:${10 + depth * 20}px">${has ? `<button class="btn sm sec" data-act="egTog" data-k="${esc(k)}" aria-expanded="${isOpen}" style="min-width:28px;padding:2px 6px;margin-right:6px">${isOpen ? '−' : '+'}</button>` : '<span style="display:inline-block;width:34px"></span>'}<b>${esc(nd.name)}</b> ${has ? '' : '<span class="mut" style="font-size:12px">(no vouchers in this period)</span>'}<span class="mut" style="font-size:12px">${has ? '(' : ''}${kids.length ? kids.length + ' group' + (kids.length === 1 ? '' : 's') + (leds.length ? ', ' : '') : ''}${leds.length ? leds.length + ' ledger' + (leds.length === 1 ? '' : 's') : ''}${has ? ')' : ''}</span></td><td class="r num"><b>${drcr(nd.amt)}</b></td></tr>`);
+    rows.push(`<tr class="${depth === 0 ? 'ttop' : ''}"><td style="padding-left:${10 + depth * 20}px">${has ? `<button class="btn sm sec" data-act="egTog" data-k="${esc(k)}" aria-expanded="${isOpen}" style="min-width:28px;padding:2px 6px;margin-right:6px">${isOpen ? '−' : '+'}</button>` : '<span style="display:inline-block;width:34px"></span>'}<b>${esc(nd.name)}</b> ${has ? '' : '<span class="mut" style="font-size:12px">(no vouchers in this period)</span>'}<span class="mut" style="font-size:12px">${has ? '(' : ''}${kids.length ? kids.length + ' group' + (kids.length === 1 ? '' : 's') + (leds.length ? ', ' : '') : ''}${leds.length ? leds.length + ' ledger' + (leds.length === 1 ? '' : 's') : ''}${has ? ')' : ''}</span></td>${dc(nd.amt, 1)}</tr>`);
     if (!isOpen) return;
     kids.forEach(c => walk(c, depth + 1, k));
-    leds.forEach(x => rows.push(`<tr class="clk" data-act="egLed" data-id="${esc(x.L.id)}" tabindex="0"><td style="padding-left:${10 + (depth + 1) * 20 + 34}px">${esc(x.L.name)} <span class="mut" style="font-size:12px">${x.n} voucher${x.n === 1 ? '' : 's'}</span></td><td class="r num">${drcr(x.amt)}</td></tr>`));
+    leds.forEach(x => rows.push(`<tr class="clk" data-act="egLed" data-id="${esc(x.L.id)}" tabindex="0"><td style="padding-left:${10 + (depth + 1) * 20 + 34}px">${esc(x.L.name)} <span class="mut" style="font-size:12px">${x.n} voucher${x.n === 1 ? '' : 's'}</span></td>${dc(x.amt)}</tr>`));
   };
   T.roots.forEach(nd => walk(nd, 0, ''));
-  const tot = r2(T.roots.reduce((a, x) => a + x.amt, 0));
+  let tDr = 0, tCr = 0; T.roots.forEach(nd => [...[...nd.kids.values()].map(c => c.amt), ...nd.leds.map(x => x.amt)].forEach(v => { v = r2(v); if (v > 0) tDr += v; else tCr -= v; }));
   const loose = T.loose.filter(show);
   return `<div class="head"><div><h1>Expenses by Group</h1><p class="sub">${COS[co].name} · Tally's groups with the expense of each ledger (Dr − Cr of its vouchers) · click a ledger for its statement</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="egAllOpen">Open all</button><button class="btn" data-act="egAllClose">Close all</button></div></div>
   ${!hasMap ? `<div class="note" style="margin-bottom:10px">The group tree is not loaded yet, so groups you made (like Administration Expenses) are listed at the bottom under <b>Groups not placed yet</b>. Load the groups once: TallyPrime → Chart of Accounts → <b>Groups</b> → Alt+E (Export) → Format <b>XML (Data Interchange)</b>, then Accounts → Ledgers → Import Tally ledgers (XML) and pick that file. After that new groups come in by themselves with Tally's Ctrl+K.</div>` : ''}
   <div class="bar sfb"><label class="sf"><span>From</span><input type="date" data-f="egFrom" value="${esc(from)}"></label><label class="sf"><span>To</span><input type="date" data-f="egTo" value="${esc(to)}"></label>
     <label class="sf" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-act="egAll" ${all ? 'checked' : ''}> Show ledgers with no vouchers</label></div>
-  <div class="tw"><table><thead><tr><th>Group / Ledger</th><th class="r">Amount</th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="2" class="empty">No expense ledgers.</td></tr>'}</tbody>
-  <tfoot><tr><td class="r">Total expenses (${fmtD(from)} – ${fmtD(to)})</td><td class="r num"><b>${drcr(tot)}</b></td></tr></tfoot></table></div>
+  <div class="tw"><table><thead><tr><th>Group / Ledger</th><th class="r">Debit</th><th class="r">Credit</th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="3" class="empty">No expense ledgers.</td></tr>'}</tbody>
+  <tfoot><tr><td class="r">Grand total (${fmtD(from)} – ${fmtD(to)})</td><td class="r num"><b>${inr(r2(tDr))}</b></td><td class="r num"><b>${tCr ? inr(r2(tCr)) : ''}</b></td></tr></tfoot></table></div>
   ${loose.length ? `<h2 style="margin:18px 0 6px">Groups not placed yet (${loose.length})</h2><p class="mut" style="margin:0 0 8px">Their parent group is not known here yet${hasMap ? ' (not in the last ledgers import)' : ''}. They may be expenses or not.</p>
-  <div class="tw"><table><thead><tr><th>Group / Ledger</th><th class="r">Amount</th></tr></thead><tbody>${loose.map(nd => { const k = '?>' + lgKey(nd.name), op = !!open[k], leds = nd.leds.filter(show).sort((a, b) => b.amt - a.amt);
-    return `<tr><td><button class="btn sm sec" data-act="egTog" data-k="${esc(k)}" aria-expanded="${op}" style="min-width:28px;padding:2px 6px;margin-right:6px">${op ? '−' : '+'}</button><b>${esc(nd.name)}</b> <span class="mut" style="font-size:12px">(${leds.length} ledger${leds.length === 1 ? '' : 's'})</span></td><td class="r num"><b>${drcr(nd.amt)}</b></td></tr>` +
-      (op ? leds.map(x => `<tr class="clk" data-act="egLed" data-id="${esc(x.L.id)}" tabindex="0"><td style="padding-left:64px">${esc(x.L.name)} <span class="mut" style="font-size:12px">${x.n} voucher${x.n === 1 ? '' : 's'}</span></td><td class="r num">${drcr(x.amt)}</td></tr>`).join('') : ''); }).join('')}</tbody></table></div>` : ''}`;
+  <div class="tw"><table><thead><tr><th>Group / Ledger</th><th class="r">Debit</th><th class="r">Credit</th></tr></thead><tbody>${loose.map(nd => { const k = '?>' + lgKey(nd.name), op = !!open[k], leds = nd.leds.filter(show).sort((a, b) => b.amt - a.amt);
+    return `<tr><td><button class="btn sm sec" data-act="egTog" data-k="${esc(k)}" aria-expanded="${op}" style="min-width:28px;padding:2px 6px;margin-right:6px">${op ? '−' : '+'}</button><b>${esc(nd.name)}</b> <span class="mut" style="font-size:12px">(${leds.length} ledger${leds.length === 1 ? '' : 's'})</span></td>${dc(nd.amt, 1)}</tr>` +
+      (op ? leds.map(x => `<tr class="clk" data-act="egLed" data-id="${esc(x.L.id)}" tabindex="0"><td style="padding-left:64px">${esc(x.L.name)} <span class="mut" style="font-size:12px">${x.n} voucher${x.n === 1 ? '' : 's'}</span></td>${dc(x.amt)}</tr>`).join('') : ''); }).join('')}</tbody></table></div>` : ''}`;
 }
 // ---------- Groups (Santhosh 24-12-2026): Tally's whole group tree, each group with its sub groups and ledgers ----------
 function grpTree(co){
