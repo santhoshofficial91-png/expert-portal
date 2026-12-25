@@ -4609,34 +4609,35 @@ function viewExpMonthly(){
 // the payment block is the month before (Oct-26). The figures are filled one by one as he says where each comes from (MIS_VAL).
 const MIS_VAL = {};   // key → (ctx) => number | null
 function viewMisRep(){
-  const asOn = F.misOn || (() => { const [y0, m0] = TODAY.split('-').map(Number), py = m0 === 1 ? y0 - 1 : y0, pmm = m0 === 1 ? 12 : m0 - 1; return monLast(`${py}-${String(pmm).padStart(2, '0')}`); })();   // default: last day of last month
+  const asOn = F.misOn || TODAY;   // today by default (Santhosh 25-12-2026); change it for another date   // default: last day of last month
   const ym = asOn.slice(0, 7), [y, m] = ym.split('-').map(Number), pm = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
   const ml = k => { const [a, b] = k.split('-'); return MON[+b - 1] + '-' + a.slice(2); }, M = ml(ym), PM = ml(pm), ctx = {asOn, ym, pm};
   const v = k => { const f = MIS_VAL[k]; let x = null; try { x = f ? f(ctx) : null; } catch(e){ x = null; } return x == null ? '<span class="mut">—</span>' : (x < 0 ? '-' : '') + inr(Math.abs(r2(x))); };
   const th = t => `<th style="text-align:center">${t}</th>`;
-  const blk = (title, cols, rows, opt = {}) => `<table class="misT"><thead>${title ? `<tr><th colspan="${cols.length || 2}" style="text-align:center">${title}</th></tr>` : ''}${cols.length ? `<tr>${cols.map(th).join('')}</tr>` : ''}</thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => i === 0 ? `<td class="misL">${c}</td>` : `<td class="r num">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  const blk = (title, cols, rows, opt = {}) => `<table class="misT">${cols.length ? '<colgroup><col style="width:38%"><col><col></colgroup>' : '<colgroup><col style="width:50%"><col></colgroup>'}<thead>${title ? `<tr><th colspan="${cols.length || 2}" style="text-align:center">${title}</th></tr>` : ''}${cols.length ? `<tr>${cols.map(th).join('')}</tr>` : ''}</thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => i === 0 ? `<td class="misL">${c}</td>` : `<td class="r num">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   const sales = c => blk(COS[c].name, ['', M, 'Overall'], [['Sales Basic', v(c + '.sales.m'), v(c + '.sales.all')], ['Margin', v(c + '.margin.m'), '']]);
   const os = c => blk(COS[c].name, [], [['Customer OS', v(c + '.cusOS')], ['Customer Advance', v(c + '.cusAdv')], ['Supplier OS', v(c + '.supOS')], ['Supplier Advance', v(c + '.supAdv')]]);
   const exp = c => blk(COS[c].name, ['', M, 'Overall'], [['Expenses', v(c + '.exp.m'), v(c + '.exp.all')]]);
   const pay = c => blk(COS[c].name + ' ' + PM, [], [['Payment In', v(c + '.payIn')], ['Payment Out', v(c + '.payOut')]]);
   const samraj = blk('Samraj Marketing', ['', M, 'Overall'], [['Samraj to Expert', v('sm.toE.m'), v('sm.toE.all')], ['BCPL to Samraj', v('sm.fromB.m'), v('sm.fromB.all')], ['Samraj Margin', v('sm.margin.m'), '']]);
-  const stock = `<table class="misT"><thead><tr><th colspan="3" style="text-align:center">Cls Stock (Aprox)</th></tr></thead><tbody>
+  const stock = `<table class="misT"><colgroup><col style="width:30%"><col style="width:33%"><col></colgroup><thead><tr><th colspan="3" style="text-align:center">Cls Stock (Aprox)</th></tr></thead><tbody>
     <tr><td class="misL">ECS &amp; BCPL</td><td class="r num">${v('stk.ecs')}</td><td rowspan="2" style="text-align:center;font-weight:600">Salable, Sample, Office Stock</td></tr>
     <tr><td class="misL">Order Stock</td><td class="r num">${v('stk.order')}</td></tr>
     <tr><td class="misL"><b>Total</b></td><td class="r num"><b>${v('stk.total')}</b></td><td class="r num" style="background:#e3f1df"><b>${v('stk.other')}</b></td></tr></tbody></table>`;
   const bank = `<table class="misT"><tbody><tr><td class="misL" style="background:#fff36b"><b>Bank Balance</b></td><td class="r num" style="background:#fff36b"><b>${v('bank')}</b></td></tr></tbody></table>`;
   const smPay = blk('Samraj Marketing Payment', ['', M, 'Overall'], [['Samraj to BCPL', v('sp.toB.m'), v('sp.toB.all')], ['Samraj to Expert Loan', v('sp.loanE.m'), v('sp.loanE.all')], ['ECS to Samraj', v('sp.ecs.m'), v('sp.ecs.all')], ['ECS to Samraj Loan', v('sp.ecsLoan.m'), v('sp.ecsLoan.all')]]);
-  return `<style>.misG{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 18px;align-items:start}.misT{width:100%;border-collapse:collapse;background:#fff;margin:0}.misT th,.misT td{border:1px solid #1d2939;padding:6px 8px;font-size:13.5px}.misT thead th{background:#f8f9fb;font-weight:700}.misL{font-weight:600;text-align:center}.misT td.r{white-space:nowrap;min-width:120px}
+  return `<style>.misG{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 18px;align-items:start}.misT{width:100%;border-collapse:collapse;background:#fff;margin:0;table-layout:fixed}.misT td,.misT th{white-space:normal}.misT th,.misT td{border:1px solid #1d2939;padding:6px 8px;font-size:13.5px}.misT thead th{background:#f8f9fb;font-weight:700}.misL{font-weight:600;text-align:center}.misT td.r{white-space:nowrap}
   @media (max-width:900px){.misG{grid-template-columns:1fr}.misT th,.misT td{font-size:12.5px;padding:5px 6px}.misT td.r{min-width:0}}</style>
   <div class="head"><div><h1>MIS Report</h1><p class="sub">Expert and Branditude together · as on ${fmtD(asOn)} · month ${M}, payments ${PM}. Figures show — until their source is set.</p></div>
-  <div class="bar sfb" style="margin:0"><label class="sf"><span>As on</span><input type="date" data-f="misOn" value="${esc(asOn)}"></label></div></div>
-  <div style="text-align:center;margin:4px 0 12px"><span style="background:#fff36b;font-weight:700;padding:3px 40px">${fmtD(asOn)}</span></div>
+  <div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end"><div class="bar sfb" style="margin:0"><label class="sf"><span>As on</span><input type="date" data-f="misOn" value="${esc(asOn)}"></label></div><button class="btn pri" data-act="misCopy">📋 Copy as image</button></div></div>
+  <div id="misBox" style="border:3px solid #000;padding:18px 18px 22px;background:#fff">
+  <div style="text-align:center;margin:0 0 14px"><span style="background:#fff36b;font-weight:700;padding:3px 40px">${fmtD(asOn)}</span></div>
   <div class="misG">
     <div>${sales('E')}</div><div>${sales('B')}</div><div>${samraj}</div>
     <div>${os('E')}</div><div>${os('B')}</div><div>${stock}</div>
     <div>${exp('E')}</div><div>${exp('B')}</div><div style="grid-row:span 2">${bank}<div style="height:8px"></div>${smPay}</div>
     <div>${pay('E')}</div><div>${pay('B')}</div>
-  </div>`;
+  </div></div>`;
 }
 function viewExpGroups(){
   if (F.egMon) return viewExpMonthly();
@@ -4722,6 +4723,17 @@ const EGACT = {
   egAllOpen:() => { const o = F.egOpen = {}; const T = egTree(curCo(), (F.egFrom || egM0()), (F.egTo || egM1())); const w = (nd, key) => { const k = key + '>' + lgKey(nd.name); o[k] = true; nd.kids.forEach(c => w(c, k)); }; T.roots.forEach(nd => w(nd, '')); T.loose.forEach(nd => { o['?>' + lgKey(nd.name)] = true; }); forceRender = true; render(); },
   egAllClose:() => { const o = F.egOpen = {}; EG_TOP.forEach(t => { o['>' + lgKey(t)] = false; }); forceRender = true; render(); },
   egAll:t => { F.egAll = t.checked; forceRender = true; render(); },
+  // MIS Report → picture on the clipboard, to paste in WhatsApp / mail / Excel (Santhosh 25-12-2026); a download when the browser does not allow it
+  misCopy:async t => { const box = document.getElementById('misBox'); if (!box) return; const lab = t.textContent; t.disabled = true; t.textContent = 'Copying…';
+    try {
+      if (!window.html2canvas) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js'; s.onload = ok; s.onerror = () => no(new Error('could not load the picture tool')); document.head.appendChild(s); });
+      // drawn at a fixed desktop width (three columns), also from a phone
+      const W = 1240, cv = await window.html2canvas(box, {scale:2, backgroundColor:'#ffffff', windowWidth:W + 200, width:W, onclone:d => { const b = d.getElementById('misBox'); b.style.width = W + 'px'; b.style.boxSizing = 'border-box'; b.style.margin = '0'; }, height:undefined});
+      const blob = await new Promise(ok => cv.toBlob(ok, 'image/png'));
+      try { await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]); toastOk('MIS Report copied as a picture. Paste it with Ctrl+V.'); }
+      catch(e){ const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'MIS Report ' + fmtD(F.misOn || TODAY) + '.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast('This browser did not allow copying, so the picture was downloaded instead.'); }
+    } catch(e){ toast('Could not copy: ' + (e.message || e)); }
+    t.disabled = false; t.textContent = lab; },
   egMonOn:() => { F.egMon = true; F.egFromMon = false; forceRender = true; render(); window.scrollTo(0, 0); },
   egMonOff:() => { F.egMon = false; F.egFromMon = false; forceRender = true; render(); },
   egMonBack:() => { F.egMon = true; F.egFromMon = false; forceRender = true; render(); window.scrollTo(0, 0); },

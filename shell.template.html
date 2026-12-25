@@ -488,7 +488,7 @@ function buildNav(){
   // 1 Dashboard
   const dash = get('dashboard'); if (dash) h += topBtn('outstanding', dash);
   // 1a MIS Dashboard (25-12-2026, above Expert Internal): Expenses by Group (moved from Accounts) and the MIS Report
-  const mis = [get('exp_grp'), get('mis_rep')].filter(Boolean);
+  const mis = [get('mis_rep'), get('exp_grp')].filter(Boolean);
   if (mis.length) h += groupHTML('mis', 'MIS Dashboard', sub(mis), anyOn(mis));
   // 1b Expert Internal (22-12-2026, right under Dashboard for everyone who has it): copy of expertinternal.in's task list, refreshed every 15 minutes
   if (viewAllowed('ei_tasks') || viewAllowed('ei_sales')) h += groupHTML('eint', 'Expert Internal', (viewAllowed('ei_tasks') ? `<button class="si ${current === 'ei_tasks' ? 'on' : ''}" data-v="ei_tasks">Task List</button>` : '') + (viewAllowed('ei_sales') ? `<button class="si ${current === 'ei_sales' ? 'on' : ''}" data-v="ei_sales">Sales Order</button>` : ''), current === 'ei_tasks' || current === 'ei_sales');
@@ -1198,7 +1198,7 @@ const ACL_ROWS = [
   ['Payment Request', [['pr_pay', 'Supplier Payment Request', ['pay:pay']], ['pr_paid', 'Supplier Paid Request', ['pay:paid']], ['pr_sent', 'Supplier Request Sent', ['pay:sent']], ['pr_exp', 'Expenses Request', ['pay:exp']], ['pr_expaid', 'Expenses Paid Request', ['pay:expaid']], ['pr_esent', 'Expenses Request Sent', ['pay:esent']]]],
   ['Purchase Bills & Customer PO Upload', [['pb_pend', 'Pending Supplier Bills', ['out:pb_pend']], ['pb_up', 'Upload Purchase Bill', ['out:pb_up']], ['pb_book', 'Invoice Booked', ['out:pb_book']], ['cpo_up', 'Upload Customer PO', ['out:cpo_up']]]],
   ['Inventory', [['inv_item', 'Create Stock Item', ['out:inv_item']], ['inv_stock', 'Stock List', ['out:inv_stock']], ['cls', 'Closing Stock Details', ['out:cls_stock']], ['ps', 'Physical Stock', ['out:mat_ps', 'out:ps_new']], ['sj', 'Stock Journal', ['out:mat_sj', 'out:sj_new']], ['inv_brand', 'Brand', ['out:inv_brand']], ['inv_cat', 'Category', ['out:inv_cat']], ['inv_sub', 'Sub Category', ['out:inv_sub']], ['inv_unit', 'Units', ['out:inv_unit']], ['inv_gst', 'GST Percentage', ['out:inv_gst']]]],
-  ['MIS Dashboard', [['exp_grp', 'Expenses by Group', ['out:exp_grp']], ['mis_rep', 'MIS Report', ['out:mis_rep']]]],
+  ['MIS Dashboard', [['mis_rep', 'MIS Report', ['out:mis_rep']], ['exp_grp', 'Expenses by Group', ['out:exp_grp']]]],
   ['Accounts', [['daybook', 'Day Book', ['out:daybook']], ['ledgers', 'Ledgers', ['out:ledgers']], ['led_grp', 'Groups', ['out:led_grp']], ['outst', 'Outstanding', ['out:outstanding']], ['cus_out', 'CUS Outstanding', ['out:cus_out']], ['billing', 'Billing', ['out:billing']], ['coll', 'Collection', ['out:collection']], ['rcpt', 'Receipt', ['out:mat_rcpt', 'out:rcpt_new']], ['payv', 'Payment (voucher)', ['out:mat_pay', 'out:pay_new']], ['jv', 'Journal', ['out:mat_jv', 'out:jv_new']], ['ct', 'Contra', ['out:mat_ct', 'out:ct_new']]]]
 ];
 // rows added after the matrix was first saved start ticked the way the pages opened before (Santhosh 07-12-2026):
