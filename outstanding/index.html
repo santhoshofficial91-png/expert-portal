@@ -3606,6 +3606,13 @@ function tallyXml(text, kind){
       let name = one(e, 'STOCKITEMNAME'); if (desc && !enqOf(name) && enqOf(desc)) name += ' - ' + enqOf(desc);
       return {name, qty:num(qv), unit:unitOfQ(qv) || unitOfQ(one(e, 'RATE')), rate:num(String(one(e, 'RATE')).split('/')[0]), amount:num(one(e, 'AMOUNT')), gst, hsn:one(e, 'GSTHSNNAME', 'HSNCODE', 'GSTHSNSACCODE').replace(/\D/g, '')};
     }).filter(l => l.name);
+    // the GST rate of the stock item master can differ from the tax actually charged on the voucher (PO/1112/26-27: item 28%, voucher
+    // CGST 9% + SGST 9%; the PO Master showed ₹13,668 instead of ₹12,600 – Santhosh 25-12-2026). When the tax ledgers of the voucher
+    // do not add up to the items' rates and all items have one rate, the rate is taken from the tax ledgers.
+    { const base = lines.reduce((a, l) => a + Math.abs(l.amount || 0), 0), tx = Math.abs(tax), exp = lines.reduce((a, l) => a + Math.abs(l.amount || 0) * (+l.gst || 0) / 100, 0);
+      if (base > 0 && tx > 0 && Math.abs(exp - tx) > Math.max(1, tx * 0.01) && new Set(lines.map(l => +l.gst || 0)).size <= 1){
+        const pct = tx / base * 100, slab = [0, 0.1, 0.25, 1.5, 3, 5, 6, 12, 18, 28, 40].reduce((b, r) => Math.abs(r - pct) < Math.abs(b - pct) ? r : b, 18);
+        if (Math.abs(slab - pct) < 0.6) lines.forEach(l => { l.gst = slab; }); } }
     const ref = one(v, 'BASICORDERREF', 'OTHERREFERENCES', 'REFERENCE');
     // every other ledger on the voucher as in Tally: Round Off, Transportation / Freight / Packing charges… (Santhosh 20-12-2026)
     // signed like the items: a charge adds to the total, Round Off (-)10.00 takes it off
