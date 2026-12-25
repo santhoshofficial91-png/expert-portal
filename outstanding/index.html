@@ -6659,6 +6659,28 @@ window.aclSeed = ids => { const out = {}, me0 = S.me; try { ids.forEach(id => { 
 window.aclReady = () => !!loaded.users;
 
 /* ---------- shell ---------- */
+// Typing in a filter / search box redraws the page. Replacing the whole page removed the box being typed in, so on touch screens
+// (SK's touch laptop, 25-12-2026) the on-screen keyboard closed after every key. Now the new page is laid in around that box: the
+// elements on the way to it are kept and updated, everything else is replaced, so the box itself stays and keeps focus.
+function setApp(app, html, ae){
+  const live = ae && ae !== document.body && app.contains(ae) && ae.matches && ae.matches('input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=date]), textarea');
+  if (live){ try { const T = document.createElement('div'); T.innerHTML = html;
+    const path = []; for (let n = ae; n && n !== app; n = n.parentElement) path.unshift([...n.parentElement.children].indexOf(n));
+    let o = app, nw = T, ok = true;
+    for (const ix of path){ const oc = o.children[ix], nc = nw.children[ix]; if (!oc || !nc || oc.tagName !== nc.tagName || (oc.id || '') !== (nc.id || '')){ ok = false; break; } o = oc; nw = nc; }
+    if (ok && o === ae && (!ae.dataset.f || nw.dataset.f === ae.dataset.f)){
+      const adopt2 = (oe, ne, depth) => {
+        if (depth) [...oe.attributes].forEach(a => { if (!ne.hasAttribute(a.name)) oe.removeAttribute(a.name); });
+        if (depth) [...ne.attributes].forEach(a => { if (oe === ae && a.name === 'value') return; if (oe.getAttribute(a.name) !== a.value) oe.setAttribute(a.name, a.value); });
+        if (oe === ae) return;
+        const keep = oe.children[path[depth]], kept = ne.children[path[depth]];
+        [...oe.childNodes].forEach(c => { if (c !== keep) oe.removeChild(c); });
+        let before = true; [...ne.childNodes].forEach(c => { if (c === kept){ before = false; return; } if (before) oe.insertBefore(c, keep); else oe.appendChild(c); });
+        adopt2(keep, kept, depth + 1); };
+      adopt2(app, T, 0); return; }
+  } catch(e){ console.warn('setApp', e); } }
+  app.innerHTML = html;
+}
 function render(){
   const app = $('#app'); if (!app) return;
   const ae = document.activeElement, aid = ae && ae.id && ae.closest('#app') ? ae.id : null;
@@ -6690,11 +6712,11 @@ function render(){
   if (BRM !== brWas) ['dc', 'rn', 'ps', 'mi', 'stkI', 'csI', 'stkM', 'stkRet', 'cled', 'clform', 'invEdit', 'invCat', 'justSaved', 'dcty', 'climp'].forEach(x => { F[x] = x === 'dcty' ? (SV() === 'mat_rdc' ? 'rdc' : 'dc') : null; });
   const cur = nav.find(n => n[0] === S.view);
   const missedN = isTop() ? scoped().filter(missed).length : 0;
-  app.innerHTML = `<div class="shell ${S.sideHidden ? 'nosd' : ''}"><aside class="side"><div class="brand"><div class="lgo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12M6 9h12M9 4c5 0 7 2 7 5s-2 5-7 5l7 6"/></svg></div><div><b>Customer Outstanding</b><small>Follow-up tracker</small></div></div>
+  setApp(app, `<div class="shell ${S.sideHidden ? 'nosd' : ''}"><aside class="side"><div class="brand"><div class="lgo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12M6 9h12M9 4c5 0 7 2 7 5s-2 5-7 5l7 6"/></svg></div><div><b>Customer Outstanding</b><small>Follow-up tracker</small></div></div>
     ${nav.map(n => n[0] === 'create' ? `<button class="nav ${S.view === 'create' ? 'on' : ''}" data-act="toggleCreate" aria-expanded="${S.createOpen}">${ico('create')}Create<span class="chev">${S.createOpen ? '▲' : '▼'}</span></button>${!S.createOpen ? '' : (isAdm() ? ['Area','Sub Admin','Manager','Executive'] : ['Area','Manager','Executive']).map(r => `<button class="nav navc ${S.view === 'create' && F.cr === r ? 'on' : ''}" data-act="nav" data-k="create" data-role="${r}">${r}</button>`).join('')}` : `<button class="nav ${S.view === n[0] ? 'on' : ''}" data-act="nav" data-k="${n[0]}">${ico(n[0])}${n[1]}${n[0] === 'chat' && chatUnread() ? `<span class="cnt chc2" style="background:#12a594;margin-left:auto" title="Unread messages">${chatUnread()}</span>` : ''}${n[0] === 'outstanding' && isTop() && missedN ? `<span class="cnt" title="Expected date missed">${missedN}</span>` : ''}</button>`).join('')}
     </aside>
     <main class="main" id="main"><div class="mtop"><button class="tg" data-act="toggleSide" aria-label="${S.sideHidden ? 'Show menu' : 'Hide menu'}" aria-expanded="${!S.sideHidden}" title="${S.sideHidden ? 'Show menu' : 'Hide menu'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><button class="tgh" data-act="toggleSide" aria-label="${S.sideHidden ? 'Show menu' : 'Hide menu'}"><span class="tga" aria-hidden="true">◀</span><span class="tgt">Hide / Unhide</span></button>
-  <div class="prof"><button class="av" data-act="myProfile" aria-label="Open my profile" title="My profile">${esc(me().name.trim().slice(0,1).toUpperCase())}</button><div class="pn"><b>${esc(me().name)}</b><small>${esc(me().role)}</small></div><button class="btn sm lo" data-act="logout">Log out</button></div></div>${me().mustChange && isAdm() ? '<div class="note bad" style="margin-bottom:14px">You are using a default password. <button class="btn sm" data-act="profile">Change password now</button></div>' : ''}${Store.mode === 'local' ? '<div class="note info" style="margin-bottom:14px">Local mode: data is saved only in this browser. Open the published link to share data with your team.</div>' : ''}${F.stkRet && /_new$/.test(S.view) ? `<div style="margin-bottom:10px"><button class="btn sm" data-act="stkRet">← Back to stock ${esc(D.inv_items.get(F.stkRet.i)?.name || '')}</button></div>` : ''}${coWrap(S.view, cur[2]())}</main></div>`;
+  <div class="prof"><button class="av" data-act="myProfile" aria-label="Open my profile" title="My profile">${esc(me().name.trim().slice(0,1).toUpperCase())}</button><div class="pn"><b>${esc(me().name)}</b><small>${esc(me().role)}</small></div><button class="btn sm lo" data-act="logout">Log out</button></div></div>${me().mustChange && isAdm() ? '<div class="note bad" style="margin-bottom:14px">You are using a default password. <button class="btn sm" data-act="profile">Change password now</button></div>' : ''}${Store.mode === 'local' ? '<div class="note info" style="margin-bottom:14px">Local mode: data is saved only in this browser. Open the published link to share data with your team.</div>' : ''}${F.stkRet && /_new$/.test(S.view) ? `<div style="margin-bottom:10px"><button class="btn sm" data-act="stkRet">← Back to stock ${esc(D.inv_items.get(F.stkRet.i)?.name || '')}</button></div>` : ''}${coWrap(S.view, cur[2]())}</main></div>`, ae);
   // "+ Create …" buttons that lead to a page this person cannot open are not shown (e.g. Anbu looks at the Sales registers only)
   { const ok = new Set(nav.map(n => n[0])); document.querySelectorAll('#main [data-act=go][data-k$="_new"], #main [data-act=nav][data-k$="_new"]').forEach(b => { const k = b.dataset.k, kk = BRM && ok.has('cb_' + k) ? 'cb_' + k : k; if ((BRM && !ok.has('cb_' + k)) || (!ok.has(kk) && NAV.some(n => n[0] === kk))) b.remove(); }); }
   const m2 = $('#main'); if (m2) m2.scrollTop = st;
