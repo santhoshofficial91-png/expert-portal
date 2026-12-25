@@ -3807,7 +3807,8 @@ async function avXmlFile(t){
     try { await avStore(m, sd); n++; if (was) nUp++; } catch(e){ bad.push(x.po_no + ': ' + (e.message || e)); }
   }
   impProg(`Importing ${K.one}s`, L.length, L.length);
-  F['avRes_' + m] = {bad:bad.length, msg:`Saved ${n} of ${L.length} ${K.one.toLowerCase()}${L.length === 1 ? '' : 's'} from ${file.name} in ${COS[curCo()].name}${nUp ? ` · ${nUp} changed in Tally (party / date / ENQ / items): updated, not added again` : ''}${skip ? ` · ${skip} already in the register (skipped)` : ''}${nXi ? ` · ${nXi} already in the register: updated from Tally${nBl ? ` (bill-wise details of ${nBl})` : ''}` : ''}${m === 'pi' ? ` · new suppliers created: ${nSup}` : ''}${bad.length ? ' · Problems: ' + bad.join(' · ') : ''}.`};
+  let mkL = []; try { mkL = await ledAuto(curCo()); } catch(e){ console.warn('ledAuto', e); }
+  F['avRes_' + m] = {bad:bad.length, msg:(mkL.length ? `New ledger${mkL.length === 1 ? '' : 's'} made from the vouchers: ${mkL.slice(0, 15).join(', ')}${mkL.length > 15 ? ' …' : ''}. ` : '') + `Saved ${n} of ${L.length} ${K.one.toLowerCase()}${L.length === 1 ? '' : 's'} from ${file.name} in ${COS[curCo()].name}${nUp ? ` · ${nUp} changed in Tally (party / date / ENQ / items): updated, not added again` : ''}${skip ? ` · ${skip} already in the register (skipped)` : ''}${nXi ? ` · ${nXi} already in the register: updated from Tally${nBl ? ` (bill-wise details of ${nBl})` : ''}` : ''}${m === 'pi' ? ` · new suppliers created: ${nSup}` : ''}${bad.length ? ' · Problems: ' + bad.join(' · ') : ''}.`};
   if (m === 'pi' && nSup) await logAct('Inventory', `Purchase Invoice XML import: ${n} saved, ${nSup} suppliers created`);
   F.avView = {}; ACT.nav({dataset:{k:K.regK, keep:1}}); forceRender = true; render();
 }
@@ -3921,6 +3922,30 @@ const BILLT = {agst:'Agst Ref', new:'New Ref', adv:'Advance'};
 function billType(t){ t = String(t || '').toLowerCase(); return /agst|against/.test(t) ? 'agst' : /adv/.test(t) ? 'adv' : /new/.test(t) ? 'new' : /account/.test(t) ? 'acc' : 'new'; }
 const canAcc = () => isTop() || canStock() || role() === 'Manager';
 const canAccEdit = t => isTop() || (t === 'pay' && isPurAdm());
+// A ledger that a Tally voucher uses but the Ledgers list does not have yet (new in Tally, or renamed there, e.g. "RK CONSTRUCTION"
+// → "R.K CONTRACTOR") is made here from the vouchers (Santhosh 25-12-2026): name, and from the invoice the GSTIN / address / state;
+// customer or supplier from the voucher type (or the Customer / Supplier List). The next Tally ledger import fills in the rest
+// (group, opening, contact) over it, as the id is the same.
+async function ledAuto(co){
+  const have = new Set([...D.ledgers.values()].filter(L => L.co === co).map(L => pkc(L.name))), add = new Map(), now = nowISO();
+  const put = (name, o) => { name = String(name || '').trim(); const k = pkc(name); if (!name || !k || have.has(k)) return; const cur = add.get(k);
+    if (!cur) add.set(k, {name, ...o}); else Object.keys(o).forEach(f => { if (o[f] && !cur[f]) cur[f] = o[f]; }); };
+  const inv = {si:['cust', 'Sundry Debtors'], cn:['cust', 'Sundry Debtors'], pi:['sup', 'Sundry Creditors'], dn:['sup', 'Sundry Creditors']};
+  Object.entries(inv).forEach(([m, [kind, group]]) => [...D[AVK[m].col].values()].filter(x => coOf(x, AVK[m].col) === co).forEach(x => {
+    const g = String(x.gstin || '').toUpperCase();
+    put(x.party, {kind, group, gstin:/^\d{2}[A-Z0-9]{13}$/.test(g) ? g : '', addr1:x.addr1 || '', addr2:x.addr2 || '', addr3:x.addr3 || '', state:x.state || STCODE[g.slice(0, 2)] || '', pincode:x.pincode || ''});
+    (x.xl || []).forEach(l => put(l.name, {kind:'oth', group:''})); }));
+  Object.values(ACK).forEach(K => [...D[K.col].values()].filter(x => x.co === co).forEach(x => accLines(x).forEach(l => {
+    const nm = l.ledger, c = D.cust_addr && D.cust_addr.get(mapKey(nm)), sp = (l.bills || []).length && Array.isArray(SUPL) ? supFind({supName:nm}) : null;
+    if (c) put(nm, {kind:'cust', group:'Sundry Debtors', gstin:c.gstin || '', addr1:c.addr1 || '', addr2:c.addr2 || '', addr3:c.addr3 || '', email:c.email || '', mobile:c.mobile || ''});
+    else if (sp) put(nm, {kind:'sup', group:'Sundry Creditors', gstin:sp.gstin || '', addr1:sp.addr1 || '', addr2:sp.addr2 || '', addr3:sp.addr3 || '', state:sp.state || '', pincode:sp.pincode || '', mobile:sp.mobile || '', email:sp.email || ''});
+    else put(nm, {kind:'oth', group:''}); })));
+  if (!add.size) return [];
+  const docs = [...add.values()].map(o => ({...o, id:ledId(co, o.name), co, opening:0, openDate:FY_START, auto:'voucher', by:me()?.id || '', at:now}));
+  await Store.setMany('ledgers', docs);
+  await logAct('Accounts', `Ledgers made from Tally vouchers (${COS[co].name}): ${docs.map(d => d.name).slice(0, 30).join(', ')}${docs.length > 30 ? ' …' : ''}`);
+  return docs.map(d => d.name);
+}
 const ledOf = (co, name) => D.ledgers.get(ledId(co, name)) || [...D.ledgers.values()].find(x => x.co === co && pkc(x.name) === pkc(name)) || null;
 const isPartyLed = (co, name) => { const L = ledOf(co, name); return !!L && (L.kind === 'sup' || L.kind === 'cust'); };
 const bankLeds = co => [...D.ledgers.values()].filter(x => x.co === co && x.kind === 'oth' && /bank\s*(accounts?|o\/?d|occ|cc)|cash[-\s]*in[-\s]*hand|^cash$|^bank$/i.test(x.group || '')).sort((a, b) => a.name.localeCompare(b.name));
@@ -4206,7 +4231,9 @@ async function acXmlFile(inp){
     seen.add(nk(x));
   }
   try { impProg(`Importing ${K.one}s`, 0, docs.length || 1); if (docs.length) await Store.setMany(K.col, docs, (d, n) => impProg(`Importing ${K.one}s`, d, n)); else impProg(`Importing ${K.one}s`, 1, 1); } catch(e){ F['acRes_' + t] = {bad:1, msg:'Could not save: ' + e.message}; forceRender = true; render(); return; }
-  F['acRes_' + t] = {bad:unk.size ? 1 : 0, msg:`${file.name} (${COS[co].name}): ${docs.length - upd} new · ${upd} updated (changed in Tally) · ${skip} unchanged.${unk.size ? ` ${unk.size} ledger${unk.size === 1 ? ' is' : 's are'} not in the Ledgers list yet (import the Tally ledgers again): ${[...unk].slice(0, 15).join(', ')}${unk.size > 15 ? ' …' : ''}` : ''}`};
+  let made = []; if (unk.size){ try { made = await ledAuto(co); } catch(e){ console.warn('ledAuto', e); } }
+  const left = [...unk].filter(n => !ledOf(co, n));
+  F['acRes_' + t] = {bad:left.length ? 1 : 0, msg:`${file.name} (${COS[co].name}): ${docs.length - upd} new · ${upd} updated (changed in Tally) · ${skip} unchanged.${made.length ? ` ${made.length} new ledger${made.length === 1 ? '' : 's'} made from the vouchers: ${made.slice(0, 15).join(', ')}${made.length > 15 ? ' …' : ''} (the next Tally ledger import fills in the group and details).` : ''}${left.length ? ` ${left.length} ledger${left.length === 1 ? ' is' : 's are'} not in the Ledgers list yet (import the Tally ledgers again): ${left.slice(0, 15).join(', ')}${left.length > 15 ? ' …' : ''}` : ''}`};
   await logAct('Accounts', `Tally XML import (${K.one}): ${docs.length - upd} new, ${upd} updated in ${COS[co].name}`);
   if (t === 'rcpt'){ try { const m = await rcptMatch(); F['acRes_' + t].msg += ` Outstanding: ${m.paid} invoice${m.paid === 1 ? '' : 's'} moved to Collection${m.short ? ` · ${m.short} part paid: received amount moved to Collection, balance stays pending (highlighted)` : ''}.`; if (m.paid || m.short) await logAct('Outstanding', `Receipts matched: ${m.paid} moved to Collection, ${m.short} short by more than 2%`); } catch(e){ F['acRes_' + t].msg += ' Could not match with Outstanding: ' + (e.message || e); } }
   forceRender = true; render();
