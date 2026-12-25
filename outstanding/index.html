@@ -3935,7 +3935,7 @@ const canAccEdit = t => isTop() || (t === 'pay' && isPurAdm());
 // (group, opening, contact) over it, as the id is the same.
 async function ledAuto(co){
   const have = new Set([...D.ledgers.values()].filter(L => L.co === co).map(L => pkc(L.name))), add = new Map(), now = nowISO();
-  const put = (name, o) => { name = String(name || '').trim(); const k = pkc(name); if (!name || !k || have.has(k)) return; const cur = add.get(k);
+  const put = (name, o) => { name = String(name || '').trim(); const k = pkc(name); if (!name || !k || have.has(k) || have.has(pkc(ledBase(name)))) return; const cur = add.get(k);
     if (!cur) add.set(k, {name, ...o}); else Object.keys(o).forEach(f => { if (o[f] && !cur[f]) cur[f] = o[f]; }); };
   const inv = {si:['cust', 'Sundry Debtors'], cn:['cust', 'Sundry Debtors'], pi:['sup', 'Sundry Creditors'], dn:['sup', 'Sundry Creditors']};
   Object.entries(inv).forEach(([m, [kind, group]]) => [...D[AVK[m].col].values()].filter(x => coOf(x, AVK[m].col) === co).forEach(x => {
@@ -3993,13 +3993,17 @@ function vchEntries(co){
 // a voucher belongs to the ledger of its own name; the GSTIN is only a fallback for a voucher whose party name is not a ledger.
 // (Several ledgers can share one GSTIN, e.g. "Asian Paints Limited - Coimbatore" / "- Sriperumbudur": matching on GSTIN alone
 // counted every Asian Paints voucher in each of them – Santhosh, 03-12-2026)
+// "MG INTERNATIONAL (33AALHD0599Q1ZO)": the app adds the GSTIN to a supplier's name when another supplier has the same name; Tally's
+// ledger is just "MG INTERNATIONAL". Such a voucher belongs to the ledger without the bracket when no ledger has the full name (25-12-2026).
+const ledBase = n => String(n || '').replace(/\s*\(\s*\d{2}[A-Z0-9]{13}\s*\)\s*$/i, '');
 const ledNameSet = co => { const sig = co + '|' + D.ledgers.size; if (!ledNameSet.m || ledNameSet.m.sig !== sig) ledNameSet.m = {sig, set:new Set([...D.ledgers.values()].filter(L => L.co === co).map(L => pkc(L.name)))}; return ledNameSet.m.set; };
 // entries of one ledger: looked up in an index built once per list of entries (was a full scan of every voucher for every
 // ledger – thousands of ledgers × thousands of entries on the Ledgers page, Santhosh 04-12-2026)
 const ENT_IX = new WeakMap();
 const entOf = (L, E) => { const k = pkc(L.name), g = L.gstin, known = ledNameSet(L.co);
-  let ix = ENT_IX.get(E); if (!ix){ ix = {byK:new Map(), byG:new Map(), pos:new Map()}; E.forEach((e, i) => { ix.pos.set(e, i); const ek = pkc(e.led); (ix.byK.get(ek) || ix.byK.set(ek, []).get(ek)).push(e); if (e.gst) (ix.byG.get(e.gst) || ix.byG.set(e.gst, []).get(e.gst)).push(e); }); ENT_IX.set(E, ix); }
-  const out = [...(ix.byK.get(k) || [])]; let more = false; if (g) (ix.byG.get(g) || []).forEach(e => { const ek = pkc(e.led); if (ek !== k && !known.has(ek)){ out.push(e); more = true; } });
+  let ix = ENT_IX.get(E); if (!ix){ ix = {byK:new Map(), byB:new Map(), byG:new Map(), pos:new Map()}; E.forEach((e, i) => { ix.pos.set(e, i); const ek = pkc(e.led); (ix.byK.get(ek) || ix.byK.set(ek, []).get(ek)).push(e); const bk = pkc(ledBase(e.led)); if (bk !== ek) (ix.byB.get(bk) || ix.byB.set(bk, []).get(bk)).push(e); if (e.gst) (ix.byG.get(e.gst) || ix.byG.set(e.gst, []).get(e.gst)).push(e); }); ENT_IX.set(E, ix); }
+  const out = [...(ix.byK.get(k) || [])]; let more = false;
+  (ix.byB.get(k) || []).forEach(e => { if (!known.has(pkc(e.led))){ out.push(e); more = true; } }); if (g) (ix.byG.get(g) || []).forEach(e => { const ek = pkc(e.led); if (ek !== k && !known.has(ek)){ out.push(e); more = true; } });
   if (more) out.sort((a, b) => ix.pos.get(a) - ix.pos.get(b));   // same order as the vouchers
   return out; };
 // pending bills of a party ledger: New Ref / Advance / invoices less Agst Ref; signed Dr + / Cr −
