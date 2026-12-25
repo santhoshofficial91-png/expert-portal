@@ -1201,7 +1201,7 @@ const FIXED_CO = {mat_in:'B', mat_dc:'E', mat_ps:'E'};
 const coOf = (d, col) => FIXED_CO[col] || (d && (d.co === 'B' || d.co === 'E') ? d.co : (CO_DEF[col] || 'E'));
 const curCo = () => { if (F.co !== 'B' && F.co !== 'E'){ try { F.co = localStorage.getItem('eo_co') === 'E' ? 'E' : 'B'; } catch(e){ F.co = 'B'; } } return F.co; };
 const inCo = (col, co) => d => coOf(d, col) === (co || curCo());
-const CO_VIEWS = {enq_gm:1, po_new:'po', pi_new:'pi', so_new:'so', si_new:'si', mat_po:1, mat_pi:1, mat_so:1, mat_si:1, po_rep:1, gm:1, ledgers:1, led_grp:1, exp_grp:1, mis_rep:1, cn_new:'cn', dn_new:'dn', mat_cn:1, mat_dn:1, pay_new:1, rcpt_new:1, jv_new:1, mat_pay:1, mat_rcpt:1, mat_jv:1, ct_new:1, mat_ct:1, daybook:1, enq_exp:1, mat_sj:1, sj_new:'sj', mat_rn:1, rn_new:'rn'};
+const CO_VIEWS = {enq_gm:1, po_new:'po', pi_new:'pi', so_new:'so', si_new:'si', mat_po:1, mat_pi:1, mat_so:1, mat_si:1, po_rep:1, gm:1, ledgers:1, led_grp:1, exp_grp:1, cn_new:'cn', dn_new:'dn', mat_cn:1, mat_dn:1, pay_new:1, rcpt_new:1, jv_new:1, mat_pay:1, mat_rcpt:1, mat_jv:1, ct_new:1, mat_ct:1, daybook:1, enq_exp:1, mat_sj:1, sj_new:'sj', mat_rn:1, rn_new:'rn'};
 function coBar(){ const c = curCo(), sam = S.view === 'gm' && F.gmSam, oth = S.view === 'gm' && (F.gmSam || F.gmOv); return `<div class="cobar" role="tablist" aria-label="Company">${['B', 'E'].map(k => `<button class="cotab${c === k && !oth ? ' on' : ''}" role="tab" aria-selected="${c === k && !oth}" data-act="coSet" data-co="${k}">${COS[k].name}</button>`).join('')}${S.view === 'gm' ? `<button class="cotab${sam ? ' on' : ''}" role="tab" aria-selected="${!!sam}" data-act="gmSamOn">Samraj Marketing</button><button class="cotab${F.gmOv ? ' on' : ''}" role="tab" aria-selected="${!!F.gmOv}" data-act="gmOvOn">Overall</button>` : ''}</div>`; }
 const coWrap = (v, html) => { const m = typeof CO_VIEWS[v] === 'string' ? CO_VIEWS[v] : ''; if (m && F[m] && !F[m].id && F[m].co !== curCo()) F[m].co = curCo(); return (CO_VIEWS[v] ? coBar() : '') + tsSlot() + html; };
 const isInter = g => /^\d{2}[A-Z]/.test(String(g || '').toUpperCase()) && String(g).slice(0, 2) !== '33';
@@ -3403,7 +3403,7 @@ async function qrPrint(){
 }
 
 /* Phone: label each cell from its column heading so wide tables can show as cards (CSS above, ≤640px) */
-const RC_SKIP = 'table.stkt, .modal table, .mdl table, #qrgrid table';
+const RC_SKIP = 'table.stkt, table.misT, .modal table, .mdl table, #qrgrid table';
 function rcLabel(){
   document.querySelectorAll('#main table').forEach(t => {
     if (t.matches(RC_SKIP) || t.dataset.rc === '1' && t.rcRows === t.rows.length) return;
@@ -4605,10 +4605,38 @@ function viewExpMonthly(){
   <tr><td><i>Opening Balance</i></td><td></td><td></td><td class="r num">${cl(open)}</td></tr>${body || '<tr><td colspan="4" class="empty">No months in this range.</td></tr>'}</tbody>
   <tfoot><tr><td class="r">Grand Total (${fmtD(from)} – ${fmtD(to)})</td><td class="r num"><b>${inr(r2(tD))}</b></td><td class="r num"><b>${inr(r2(tC))}</b></td><td class="r num"><b>${cl(r2(open + tD - tC))}</b></td></tr></tfoot></table></div>`;
 }
-// MIS Report (Santhosh 25-12-2026): the table is laid out from his sample copy; what goes into each column comes next
+// MIS Report (Santhosh 25-12-2026): both companies together, laid out like his MIS sheet. "As on" date picks the month (Nov-26);
+// the payment block is the month before (Oct-26). The figures are filled one by one as he says where each comes from (MIS_VAL).
+const MIS_VAL = {};   // key → (ctx) => number | null
 function viewMisRep(){
-  return `<div class="head"><div><h1>MIS Report</h1><p class="sub">${COS[curCo()].name} · The table columns will be set up from the sample MIS copy, and then filled with the details for each column.</p></div></div>
-  <div class="card"><p style="margin:0">Waiting for the sample MIS report. Once it is shared, this page shows the same table with its columns, and each column is filled as described.</p></div>`;
+  const asOn = F.misOn || (() => { const [y0, m0] = TODAY.split('-').map(Number), py = m0 === 1 ? y0 - 1 : y0, pmm = m0 === 1 ? 12 : m0 - 1; return monLast(`${py}-${String(pmm).padStart(2, '0')}`); })();   // default: last day of last month
+  const ym = asOn.slice(0, 7), [y, m] = ym.split('-').map(Number), pm = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+  const ml = k => { const [a, b] = k.split('-'); return MON[+b - 1] + '-' + a.slice(2); }, M = ml(ym), PM = ml(pm), ctx = {asOn, ym, pm};
+  const v = k => { const f = MIS_VAL[k]; let x = null; try { x = f ? f(ctx) : null; } catch(e){ x = null; } return x == null ? '<span class="mut">—</span>' : (x < 0 ? '-' : '') + inr(Math.abs(r2(x))); };
+  const th = t => `<th style="text-align:center">${t}</th>`;
+  const blk = (title, cols, rows, opt = {}) => `<table class="misT"><thead>${title ? `<tr><th colspan="${cols.length || 2}" style="text-align:center">${title}</th></tr>` : ''}${cols.length ? `<tr>${cols.map(th).join('')}</tr>` : ''}</thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => i === 0 ? `<td class="misL">${c}</td>` : `<td class="r num">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  const sales = c => blk(COS[c].name, ['', M, 'Overall'], [['Sales Basic', v(c + '.sales.m'), v(c + '.sales.all')], ['Margin', v(c + '.margin.m'), '']]);
+  const os = c => blk(COS[c].name, [], [['Customer OS', v(c + '.cusOS')], ['Customer Advance', v(c + '.cusAdv')], ['Supplier OS', v(c + '.supOS')], ['Supplier Advance', v(c + '.supAdv')]]);
+  const exp = c => blk(COS[c].name, ['', M, 'Overall'], [['Expenses', v(c + '.exp.m'), v(c + '.exp.all')]]);
+  const pay = c => blk(COS[c].name + ' ' + PM, [], [['Payment In', v(c + '.payIn')], ['Payment Out', v(c + '.payOut')]]);
+  const samraj = blk('Samraj Marketing', ['', M, 'Overall'], [['Samraj to Expert', v('sm.toE.m'), v('sm.toE.all')], ['BCPL to Samraj', v('sm.fromB.m'), v('sm.fromB.all')], ['Samraj Margin', v('sm.margin.m'), '']]);
+  const stock = `<table class="misT"><thead><tr><th colspan="3" style="text-align:center">Cls Stock (Aprox)</th></tr></thead><tbody>
+    <tr><td class="misL">ECS &amp; BCPL</td><td class="r num">${v('stk.ecs')}</td><td rowspan="2" style="text-align:center;font-weight:600">Salable, Sample, Office Stock</td></tr>
+    <tr><td class="misL">Order Stock</td><td class="r num">${v('stk.order')}</td></tr>
+    <tr><td class="misL"><b>Total</b></td><td class="r num"><b>${v('stk.total')}</b></td><td class="r num" style="background:#e3f1df"><b>${v('stk.other')}</b></td></tr></tbody></table>`;
+  const bank = `<table class="misT"><tbody><tr><td class="misL" style="background:#fff36b"><b>Bank Balance</b></td><td class="r num" style="background:#fff36b"><b>${v('bank')}</b></td></tr></tbody></table>`;
+  const smPay = blk('Samraj Marketing Payment', ['', M, 'Overall'], [['Samraj to BCPL', v('sp.toB.m'), v('sp.toB.all')], ['Samraj to Expert Loan', v('sp.loanE.m'), v('sp.loanE.all')], ['ECS to Samraj', v('sp.ecs.m'), v('sp.ecs.all')], ['ECS to Samraj Loan', v('sp.ecsLoan.m'), v('sp.ecsLoan.all')]]);
+  return `<style>.misG{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 18px;align-items:start}.misT{width:100%;border-collapse:collapse;background:#fff;margin:0}.misT th,.misT td{border:1px solid #1d2939;padding:6px 8px;font-size:13.5px}.misT thead th{background:#f8f9fb;font-weight:700}.misL{font-weight:600;text-align:center}.misT td.r{white-space:nowrap;min-width:120px}
+  @media (max-width:900px){.misG{grid-template-columns:1fr}.misT th,.misT td{font-size:12.5px;padding:5px 6px}.misT td.r{min-width:0}}</style>
+  <div class="head"><div><h1>MIS Report</h1><p class="sub">Expert and Branditude together · as on ${fmtD(asOn)} · month ${M}, payments ${PM}. Figures show — until their source is set.</p></div>
+  <div class="bar sfb" style="margin:0"><label class="sf"><span>As on</span><input type="date" data-f="misOn" value="${esc(asOn)}"></label></div></div>
+  <div style="text-align:center;margin:4px 0 12px"><span style="background:#fff36b;font-weight:700;padding:3px 40px">${fmtD(asOn)}</span></div>
+  <div class="misG">
+    <div>${sales('E')}</div><div>${sales('B')}</div><div>${samraj}</div>
+    <div>${os('E')}</div><div>${os('B')}</div><div>${stock}</div>
+    <div>${exp('E')}</div><div>${exp('B')}</div><div style="grid-row:span 2">${bank}<div style="height:8px"></div>${smPay}</div>
+    <div>${pay('E')}</div><div>${pay('B')}</div>
+  </div>`;
 }
 function viewExpGroups(){
   if (F.egMon) return viewExpMonthly();
