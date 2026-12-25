@@ -4445,7 +4445,7 @@ async function ledXmlFile(t){
     // an opening set from Tally's 31-March Trial Balance / Bills (openSrc) stays: the ledger master's opening is as of the books' start
     const keep = old.openSrc ? {opening:old.opening, opBills:old.opBills || [], openDate:old.openDate || FY_START} : {openDate:FY_START};
     return {...old, ...x, id, co, ...keep, by:me()?.id || '', at:now}; }).filter(Boolean);
-  let nSup = 0, nCust = 0; const bad = [];
+  let nSup = 0, nCust = 0, nFill = 0; const bad = [];
   const supL = docs.filter(d => d.kind === 'sup'), TOT = docs.length + supL.length + 1, lp = d => impProg(`Importing ledgers (${cname})`, d, TOT); lp(0);
   try { await Store.setMany('ledgers', docs, d => lp(d)); } catch(e){ F.ledRes = {msg:'Could not save the ledgers: ' + e.message, bad:1}; forceRender = true; render(); return; }
   if (R.groups && R.groups.length){ try { await ledGroupsSave(co, R.groups); } catch(e){ toast('Ledgers saved, but the groups could not be saved: ' + (e.message || e)); } }
@@ -4454,7 +4454,10 @@ async function ledXmlFile(t){
   let si = 0;
   for (const x of supL){ lp(docs.length + (++si));
     const sd = {supName:x.name, supGst:x.gstin, supAddr:{addr1:x.addr1, addr2:x.addr2, addr3:x.addr3}};
-    if (!Array.isArray(SUPL) || supFind(sd)) continue;
+    if (!Array.isArray(SUPL)) continue;
+    // already in the Supplier List: the details still empty there (address, GST, state, PIN, mobile, mail) are filled from Tally (25-12-2026)
+    const have = supFind(sd); if (have){ if (!have.id) continue; const up = {}; [['addr1'], ['addr2'], ['addr3'], ['gstin'], ['state'], ['pincode'], ['mobile'], ['email'], ['pan']].forEach(([k]) => { const v = String(x[k] || (k === 'pan' && x.gstin ? String(x.gstin).slice(2, 12) : '') || '').trim(); if (v && !String(have[k] || '').trim()) up[k] = k === 'gstin' || k === 'pan' ? v.toUpperCase() : v; });
+      if (Object.keys(up).length){ try { const q = await Store.sb.from('pr_suppliers').update({...up, updated_at:nowISO()}).eq('id', have.id); if (!q.error){ Object.assign(have, up); nFill++; } } catch(e){} } continue; }
     try { await poSupplier(sd, 'Tally ledgers'); nSup++; } catch(e){ if (!/already in the (supplier )?list/i.test(e.message || '')) bad.push(x.name + ': ' + (e.message || e)); }
   }
   // customers: add the missing Sundry Debtors to the Customer List
@@ -4462,7 +4465,7 @@ async function ledXmlFile(t){
   if (newC.length){ try { await Store.setMany('cust_addr', newC); nCust = newC.length; } catch(e){ bad.push('customers: ' + e.message); } }
   lp(TOT);
   const k = n => docs.filter(d => d.kind === n).length;
-  F.ledRes = {bad:bad.length, msg:`Imported ${docs.length} ledgers into ${cname}: ${k('sup')} suppliers, ${k('cust')} customers, ${k('oth')} others. New in Supplier List: ${nSup} · new in Customer List: ${nCust}.${bad.length ? ' Problems: ' + bad.slice(0, 20).join(' · ') : ''}`};
+  F.ledRes = {bad:bad.length, msg:`Imported ${docs.length} ledgers into ${cname}: ${k('sup')} suppliers, ${k('cust')} customers, ${k('oth')} others. New in Supplier List: ${nSup}${nFill ? ` · details filled for ${nFill} suppliers already there` : ''} · new in Customer List: ${nCust}.${bad.length ? ' Problems: ' + bad.slice(0, 20).join(' · ') : ''}`};
   await logAct('Accounts', `Tally ledgers imported (${cname}): ${docs.length} ledgers, ${nSup} suppliers and ${nCust} customers added`);
   forceRender = true; render();
 }
