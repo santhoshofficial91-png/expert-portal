@@ -435,6 +435,7 @@ const GICON = {
   smp_io:'<svg class="gi" viewBox="0 0 24 24"><path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3"/></svg>',
   mat_dc:'<svg class="gi" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M12 15V8m-3 3 3-3 3 3"/></svg>',
   activity:'<svg class="gi" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>',
+  mis:'<svg class="gi" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
   eint:'<svg class="gi" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8l1.5 1.5L12 7M8 13l1.5 1.5L12 12M14 8h2M14 13h2M8 18h8"/></svg>',
   other:'<svg class="gi" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/></svg>'
 };
@@ -470,7 +471,7 @@ function itemHTML(m, it){
 }
 function groupHTML(id, title, inner, active){
   const op = openG[id] === undefined ? active : openG[id];
-  return `<button class="gh ${op ? 'open' : ''} ${active ? 'cur' : ''}" data-g="${id}" data-op="${op ? 1 : 0}">${GICON[id]}<span>${esc(title)}</span>${CHEV}</button><div class="sub-l">${inner}</div>`;
+  return `<button class="gh ${op ? 'open' : ''} ${active ? 'cur' : ''}" data-g="${id}" data-op="${op ? 1 : 0}">${GICON[id] || ''}<span>${esc(title)}</span>${CHEV}</button><div class="sub-l">${inner}</div>`;
 }
 // panel order (Santhosh, 02-12-2026): Dashboard, Sales, Purchase, Delivery Request, Payment Request, Inventory, Accounts, Admin.
 // Only one group is open at a time. Chat sits next to the bell at the top of every page, not in the panel.
