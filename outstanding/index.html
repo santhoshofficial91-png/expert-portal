@@ -4648,9 +4648,9 @@ function viewExpMonthly(){
 }
 // Manual Closing Stock (Santhosh 28-12-2026): every evening the store in-charge types the day's closing stock value before leaving:
 // ECS & BCPL (other stock, samples, office stock) and Order Stock. One entry a day, for today or an earlier day (a missed day can be
-// filled in); an entry can be changed for 24 hours after it was first saved, then it is locked (Admin can still correct it). The MIS Report takes the entry of its "As on" date (or the last one before it).
+// filled in); an entry can be changed for 24 hours after it was first saved, then it is locked (Admin can still correct it). The MIS Report takes the entry of its "As on" date only.
 const cmOpen = x => !!x && (isAdm() || (Date.now() - new Date(x.at).getTime() < 24 * 3600e3));   // 24-hour window (28-12-2026)
-const clsManOf = d => [...D.cls_man.values()].filter(x => x.date && x.date <= d).sort((a, b) => b.date.localeCompare(a.date))[0] || null;
+const clsManOf = d => D.cls_man.get('cm_' + d) || null;   // only that day's entry: no carrying an earlier day forward (28-12-2026)
 function viewClsMan(){
   const adm = isAdm(), day = /^\d{4}-\d{2}-\d{2}$/.test(F.cmDay || '') && F.cmDay <= TODAY ? F.cmDay : TODAY, cur = D.cls_man.get('cm_' + day), locked = cur && !cmOpen(cur);
   const from = F.cmFrom || TODAY.slice(0, 8) + '01', to = F.cmTo || TODAY, days = [];
