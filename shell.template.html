@@ -489,11 +489,11 @@ function buildNav(){
   let h = '';
   // 1 Dashboard
   const dash = get('dashboard'); if (dash) h += topBtn('outstanding', dash);
-  // CRM (Prabu's Expert Sales CRM): opens in a new tab, signed in; nothing else in ExpertOne changes (28-12-2026)
-  if (P && P.crm) h += `<button class="gh tl" data-crm="1" title="Opens the Expert Sales CRM in a new tab">${GICON.other}<span>CRM ↗</span></button>`;
   // 1a MIS Dashboard (25-12-2026, above Expert Internal): Expenses by Group (moved from Accounts) and the MIS Report
   const mis = [get('mis_rep'), get('exp_grp'), get('cls_man')].filter(Boolean);   // Abinaya (GRN) sees Manual Closing Stock only
   if (mis.length) h += groupHTML('mis', 'MIS Dashboard', sub(mis), anyOn(mis));
+  // CRM (Prabu's Expert Sales CRM): opens in a new tab, signed in; nothing else in ExpertOne changes (28-12-2026)
+  if (P && P.crm) h += `<button class="gh tl" data-crm="1" title="Opens the Expert Sales CRM in a new tab">${GICON.other}<span>CRM ↗</span></button>`;
   // 1b Expert Internal (22-12-2026, right under Dashboard for everyone who has it): copy of expertinternal.in's task list, refreshed every 15 minutes
   if (viewAllowed('ei_tasks') || viewAllowed('ei_sales')) h += groupHTML('eint', 'Expert Internal', (viewAllowed('ei_tasks') ? `<button class="si ${current === 'ei_tasks' ? 'on' : ''}" data-v="ei_tasks">Task List</button>` : '') + (viewAllowed('ei_sales') ? `<button class="si ${current === 'ei_sales' ? 'on' : ''}" data-v="ei_sales">Sales Order</button>` : ''), current === 'ei_tasks' || current === 'ei_sales');
   // 2 Sales: sales order, sales invoice, credit note, delivery challan, returnable DC, pending samples, contacts, customers

@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261228075936';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261228093750';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -489,11 +489,11 @@ function buildNav(){
   let h = '';
   // 1 Dashboard
   const dash = get('dashboard'); if (dash) h += topBtn('outstanding', dash);
-  // CRM (Prabu's Expert Sales CRM): opens in a new tab, signed in; nothing else in ExpertOne changes (28-12-2026)
-  if (P && P.crm) h += `<button class="gh tl" data-crm="1" title="Opens the Expert Sales CRM in a new tab">${GICON.other}<span>CRM ↗</span></button>`;
   // 1a MIS Dashboard (25-12-2026, above Expert Internal): Expenses by Group (moved from Accounts) and the MIS Report
   const mis = [get('mis_rep'), get('exp_grp'), get('cls_man')].filter(Boolean);   // Abinaya (GRN) sees Manual Closing Stock only
   if (mis.length) h += groupHTML('mis', 'MIS Dashboard', sub(mis), anyOn(mis));
+  // CRM (Prabu's Expert Sales CRM): opens in a new tab, signed in; nothing else in ExpertOne changes (28-12-2026)
+  if (P && P.crm) h += `<button class="gh tl" data-crm="1" title="Opens the Expert Sales CRM in a new tab">${GICON.other}<span>CRM ↗</span></button>`;
   // 1b Expert Internal (22-12-2026, right under Dashboard for everyone who has it): copy of expertinternal.in's task list, refreshed every 15 minutes
   if (viewAllowed('ei_tasks') || viewAllowed('ei_sales')) h += groupHTML('eint', 'Expert Internal', (viewAllowed('ei_tasks') ? `<button class="si ${current === 'ei_tasks' ? 'on' : ''}" data-v="ei_tasks">Task List</button>` : '') + (viewAllowed('ei_sales') ? `<button class="si ${current === 'ei_sales' ? 'on' : ''}" data-v="ei_sales">Sales Order</button>` : ''), current === 'ei_tasks' || current === 'ei_sales');
   // 2 Sales: sales order, sales invoice, credit note, delivery challan, returnable DC, pending samples, contacts, customers
