@@ -4784,7 +4784,7 @@ function viewExpGroups(){
   const show = x => all || Math.abs(x.amt) > 0.004 || x.n > 0;
   const rows = [];
   const walk = (nd, depth, key) => {
-    const k = key + '>' + lgKey(nd.name), isOpen = depth === 0 ? open[k] !== false : !!open[k], kids = [...nd.kids.values()].filter(show).sort(EG_AZ), leds = nd.leds.filter(show).sort(EG_AZ);   // A to Z (Santhosh 24-12-2026)
+    const k = key + '>' + lgKey(nd.name), isOpen = !!open[k] /* everything starts grouped, + opens it (Santhosh 28-12-2026) */, kids = [...nd.kids.values()].filter(show).sort(EG_AZ), leds = nd.leds.filter(show).sort(EG_AZ);   // A to Z (Santhosh 24-12-2026)
     const has = kids.length + leds.length;
     rows.push(`<tr class="${depth === 0 ? 'ttop' : ''}"><td style="padding-left:${10 + depth * 20}px">${has ? `<button class="btn sm sec" data-act="egTog" data-k="${esc(k)}" aria-expanded="${isOpen}" style="min-width:28px;padding:2px 6px;margin-right:6px">${isOpen ? '−' : '+'}</button>` : '<span style="display:inline-block;width:34px"></span>'}<b>${esc(nd.name)}</b> ${has ? '' : '<span class="mut" style="font-size:12px">(no vouchers in this period)</span>'}<span class="mut" style="font-size:12px">${has ? '(' : ''}${kids.length ? kids.length + ' group' + (kids.length === 1 ? '' : 's') + (leds.length ? ', ' : '') : ''}${leds.length ? leds.length + ' ledger' + (leds.length === 1 ? '' : 's') : ''}${has ? ')' : ''}</span></td>${dc(nd.amt, 1)}</tr>`);
     if (!isOpen) return;
@@ -4856,7 +4856,7 @@ const GPACT = {
 };
 const EGACT = {
   misExp:t => { const co = t.dataset.co; F.co = co; try { localStorage.setItem('eo_co', co); } catch(e){} F.egFrom = t.dataset.from; F.egTo = t.dataset.to; F.egMon = false; F.egFromMon = false; F.egOpen = {}; ACT.nav({dataset:{k:'exp_grp'}}); window.scrollTo(0, 0); },
-  egTog:t => { const k = t.dataset.k, o = F.egOpen || (F.egOpen = {}); o[k] = !(k.split('>').length === 2 && !k.startsWith('?') ? o[k] !== false : !!o[k]); forceRender = true; render(); },
+  egTog:t => { const k = t.dataset.k, o = F.egOpen || (F.egOpen = {}); o[k] = !o[k]; forceRender = true; render(); },
   egAllOpen:() => { const o = F.egOpen = {}; const T = egTree(curCo(), (F.egFrom || egM0()), (F.egTo || egM1())); const w = (nd, key) => { const k = key + '>' + lgKey(nd.name); o[k] = true; nd.kids.forEach(c => w(c, k)); }; T.roots.forEach(nd => w(nd, '')); T.loose.forEach(nd => { o['?>' + lgKey(nd.name)] = true; }); forceRender = true; render(); },
   egAllClose:() => { const o = F.egOpen = {}; EG_TOP.forEach(t => { o['>' + lgKey(t)] = false; }); forceRender = true; render(); },
   egAll:t => { F.egAll = t.checked; forceRender = true; render(); },
