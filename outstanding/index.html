@@ -4647,42 +4647,43 @@ function viewExpMonthly(){
   <tfoot><tr><td class="r">Grand Total (${fmtD(from)} – ${fmtD(to)})</td><td class="r num"><b>${inr(r2(tD))}</b></td><td class="r num"><b>${inr(r2(tC))}</b></td><td class="r num"><b>${cl(r2(open + tD - tC))}</b></td></tr></tfoot></table></div>`;
 }
 // Manual Closing Stock (Santhosh 28-12-2026): every evening the store in-charge types the day's closing stock value before leaving:
-// ECS & BCPL (other stock, samples, office stock) and Order Stock. One entry a day; today's entry can be changed the same day,
-// an older day only by Admin. The MIS Report takes the entry of its "As on" date (or the last one before it).
+// ECS & BCPL (other stock, samples, office stock) and Order Stock. One entry a day; an entry can be changed for 24 hours after it
+// was first saved, then it is locked (Admin can still correct it). The MIS Report takes the entry of its "As on" date (or the last one before it).
+const cmOpen = x => !!x && (isAdm() || (Date.now() - new Date(x.at).getTime() < 24 * 3600e3));   // 24-hour window (28-12-2026)
 const clsManOf = d => [...D.cls_man.values()].filter(x => x.date && x.date <= d).sort((a, b) => b.date.localeCompare(a.date))[0] || null;
 function viewClsMan(){
-  const adm = isAdm(), day = adm && /^\d{4}-\d{2}-\d{2}$/.test(F.cmDay || '') ? F.cmDay : TODAY, cur = D.cls_man.get('cm_' + day);
+  const adm = isAdm(), pick = /^\d{4}-\d{2}-\d{2}$/.test(F.cmDay || '') && (adm || cmOpen(D.cls_man.get('cm_' + F.cmDay))) ? F.cmDay : TODAY, day = pick, cur = D.cls_man.get('cm_' + day), locked = cur && !cmOpen(cur);
   const from = F.cmFrom || TODAY.slice(0, 8) + '01', to = F.cmTo || TODAY, days = [];
   for (let d = new Date(to + 'T00:00:00'), i = 0; i < 400; i++){ const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; if (k < from) break; days.push(k); d.setDate(d.getDate() - 1); }
   const today = D.cls_man.get('cm_' + TODAY), am = v => v == null || v === '' ? '' : inr(+v);
   const rows = days.map(d => { const x = D.cls_man.get('cm_' + d), dw = new Date(d + 'T00:00:00').getDay();
-    return x ? `<tr><td><b>${fmtD(d)}</b></td><td class="r num">${am(x.ecs)}</td><td class="r num">${am(x.order)}</td><td class="r num"><b>${inr(r2((+x.ecs || 0) + (+x.order || 0)))}</b></td><td>${esc(x.note || '')}</td><td class="mut">${esc(x.byName || '')} · ${fmtTS(x.editedAt || x.at)}${x.editedAt ? ' (changed)' : ''}</td><td>${adm ? `<button class="btn sm" data-act="cmEdit" data-d="${d}">Edit</button> <button class="btn sm danger" data-act="cmDel" data-d="${d}">Delete</button>` : ''}</td></tr>`
+    return x ? `<tr><td><b>${fmtD(d)}</b></td><td class="r num">${am(x.ecs)}</td><td class="r num">${am(x.order)}</td><td class="r num"><b>${inr(r2((+x.ecs || 0) + (+x.order || 0)))}</b></td><td>${esc(x.note || '')}</td><td class="mut">${esc(x.byName || '')} · ${fmtTS(x.editedAt || x.at)}${x.editedAt ? ' (changed)' : ''}</td><td>${cmOpen(x) ? `<button class="btn sm" data-act="cmEdit" data-d="${d}">Edit</button>` : '<span class="mut">Locked</span>'}${adm ? ` <button class="btn sm danger" data-act="cmDel" data-d="${d}">Delete</button>` : ''}</td></tr>`
       : `<tr><td><b>${fmtD(d)}</b></td><td colspan="5" class="mut">${dw === 0 ? 'Sunday · ' : ''}Not entered</td><td>${adm ? `<button class="btn sm" data-act="cmEdit" data-d="${d}">Enter</button>` : ''}</td></tr>`; }).join('');
   return `<div class="head"><div><h1>Manual Closing Stock</h1><p class="sub">The day's closing stock value, typed every evening by the store in-charge before leaving. The MIS Report's Cls Stock (Aprox) is taken from here.</p></div></div>
   ${!today ? `<div class="card" style="border-left:4px solid #f79009;margin-bottom:12px"><b>Today's closing stock (${fmtD(TODAY)}) is not entered yet.</b></div>` : ''}
-  <div class="card" style="margin-bottom:14px"><h3 style="margin:0 0 10px">${cur ? 'Change' : 'Enter'} closing stock for ${fmtD(day)}</h3>
+  <div class="card" style="margin-bottom:14px"><h3 style="margin:0 0 10px">${locked ? 'Closing stock for' : cur ? 'Change closing stock for' : 'Enter closing stock for'} ${fmtD(day)}</h3>${cur && !adm ? `<p class="sub" style="margin:-4px 0 10px">${locked ? 'Saved more than 24 hours ago: it cannot be changed now.' : `Can be changed until ${fmtTS(new Date(new Date(cur.at).getTime() + 24 * 3600e3).toISOString())}.`}</p>` : ''}
     <div class="bar sfb" style="flex-wrap:wrap;gap:10px;align-items:flex-end">
       ${adm ? `<label class="sf"><span>Date</span><input type="date" id="cmDay" data-f="cmDay" value="${day}" max="${TODAY}"></label>` : `<label class="sf"><span>Date</span><input value="${fmtD(day)}" disabled></label>`}
       <label class="sf"><span>ECS &amp; BCPL (₹)</span><input id="cmEcs" type="number" step="0.01" min="0" inputmode="decimal" placeholder="other, samples, office" value="${cur ? esc(cur.ecs ?? '') : ''}"></label>
       <label class="sf"><span>Order Stock (₹)</span><input id="cmOrd" type="number" step="0.01" min="0" inputmode="decimal" value="${cur ? esc(cur.order ?? '') : ''}"></label>
       <label class="sf" style="flex:1;min-width:200px"><span>Remarks</span><input id="cmNote" value="${cur ? esc(cur.note || '') : ''}" placeholder="optional"></label>
-      <button class="btn pri" data-act="cmSave">${cur ? 'Update' : 'Save'}</button></div></div>
+      ${locked ? '<span class="mut">Locked</span>' : `<button class="btn pri" data-act="cmSave">${cur ? 'Update' : 'Save'}</button>`}</div></div>
   <div class="bar sfb"><label class="sf"><span>From</span><input type="date" data-f="cmFrom" value="${from}"></label><label class="sf"><span>To</span><input type="date" data-f="cmTo" value="${to}"></label></div>
   <div class="tw"><table><thead><tr><th>Date</th><th class="r">ECS &amp; BCPL</th><th class="r">Order Stock</th><th class="r">Total</th><th>Remarks</th><th>Entered by</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="7" class="empty">No days in this range.</td></tr>'}</tbody></table></div>`;
 }
 const CMACT = {
-  cmSave:async t => { if (!canStock()) return; const day = isAdm() && /^\d{4}-\d{2}-\d{2}$/.test(F.cmDay || '') ? F.cmDay : TODAY;
+  cmSave:async t => { if (!canStock()) return; const day = /^\d{4}-\d{2}-\d{2}$/.test(F.cmDay || '') && (isAdm() || cmOpen(D.cls_man.get('cm_' + F.cmDay))) ? F.cmDay : TODAY;
     if (day > TODAY){ toast('A future date cannot be entered.'); return; }
     const num = id => { const v = String($('#' + id)?.value || '').trim(); return v === '' ? null : +v; }, ecs = num('cmEcs'), order = num('cmOrd'), note = String($('#cmNote')?.value || '').trim();
     if (ecs == null && order == null){ toast('Type the ECS & BCPL value and the Order Stock value.'); return; }
     if ([ecs, order].some(v => v != null && (!isFinite(v) || v < 0))){ toast('Values must be 0 or more.'); return; }
     const id = 'cm_' + day, old = D.cls_man.get(id), u = me() || {};
-    if (old && day !== TODAY && !isAdm()){ toast('Only Admin can change an earlier day.'); return; }
+    if (old && !cmOpen(old)){ toast('This entry was saved more than 24 hours ago and cannot be changed.'); return; }
     const doc = old ? {...old, ecs, order, note, editedAt:nowISO(), editedBy:u.id || '', hist:[...(old.hist || []), {ecs:old.ecs, order:old.order, note:old.note || '', at:old.editedAt || old.at, by:old.editedBy || old.by}].slice(-20)}
       : {id, date:day, ecs, order, note, by:u.id || '', byName:u.name || '', at:nowISO()};
     t.disabled = true; try { await Store.set('cls_man', id, doc); await logAct('Inventory', `Manual closing stock ${fmtD(day)}: ECS & BCPL ${inr(ecs || 0)} · Order Stock ${inr(order || 0)}${old ? ' (changed)' : ''}`); toastOk('Closing stock saved for ' + fmtD(day) + '.'); F.cmDay = ''; }
     catch(e){ toast('Could not save: ' + (e.message || e)); } t.disabled = false; forceRender = true; render(); },
-  cmEdit:t => { if (!isAdm()) return; F.cmDay = t.dataset.d; forceRender = true; render(); window.scrollTo(0, 0); },
+  cmEdit:t => { if (!isAdm() && !cmOpen(D.cls_man.get('cm_' + t.dataset.d))) return; F.cmDay = t.dataset.d; forceRender = true; render(); window.scrollTo(0, 0); },
   cmDel:async t => { if (!isAdm()) return; const d = t.dataset.d; if (!confirm(`Delete the closing stock entered for ${fmtD(d)}?`)) return;
     try { await Store.del('cls_man', 'cm_' + d); await logAct('Inventory', `Manual closing stock ${fmtD(d)} deleted`); } catch(e){ toast('Could not delete: ' + (e.message || e)); } forceRender = true; render(); },
 };
