@@ -4690,13 +4690,13 @@ const CMACT = {
 // MIS Report (Santhosh 25-12-2026): both companies together, laid out like his MIS sheet. "As on" date picks the month (Nov-26);
 // the payment block is the month before (Oct-26). The figures are filled one by one as he says where each comes from (MIS_VAL).
 // Santhosh 28-12-2026: month = 1st of the As-on month to the As-on date; Overall = 1 April of that financial year to the As-on date.
-// Sales Basic = taxable value of the sales invoices; Margin = the Gross Margin panel's margin of those invoices;
+// Sales Basic = taxable value of the sales invoices minus credit notes; Margin = the Gross Margin panel's margin of those invoices;
 // Samraj to Expert = Expert's purchase invoices from Samraj Marketing; BCPL to Samraj = Branditude's sales invoices to Samraj;
 // Samraj Margin = the two minus each other; Customer OS = Expert: Outstanding (open invoices), Branditude: CUS Outstanding (pending bills);
 // Expenses = Direct + Indirect Expenses of Expenses by Group (net Dr − Cr).
 const misFy = d => { const [y, m] = d.split('-').map(Number); return (m >= 4 ? y : y - 1) + '-04-01'; };
 function misCalc(ctx){
-  const key = ctx.asOn + '|' + ['mat_si', 'mat_pi', 'mat_cn', 'mat_rcpt', 'mat_jv', 'mat_pay', 'mat_ct', 'ledgers', 'entries', 'cust_addr'].map(c => D[c] ? D[c].size : 0).join(',');
+  const key = ctx.asOn + '|' + ['mat_si', 'mat_pi', 'mat_cn', 'mat_dn', 'mat_rcpt', 'mat_jv', 'mat_pay', 'mat_ct', 'ledgers', 'entries', 'cust_addr'].map(c => D[c] ? D[c].size : 0).join(',');
   if (S.misC && S.misC.key === key) return S.misC.v;
   const to = ctx.asOn, mf = ctx.ym + '-01', yf = misFy(to), inM = d => d >= mf && d <= to, inY = d => d >= yf && d <= to, dt = x => String(x.date || '').slice(0, 10);
   const v = {}, add = (k, x, amt) => { const d = dt(x); if (inY(d)){ v[k + '.all'] = (v[k + '.all'] || 0) + amt; if (inM(d)) v[k + '.m'] = (v[k + '.m'] || 0) + amt; } };
@@ -4704,7 +4704,10 @@ function misCalc(ctx){
     add(co + '.sales', x, tx);
     if (co === 'B' && isSam(x.party)) add('sm.fromB', x, tx);
     if (inM(d)){ let m = 0; try { m = +gmInv(x).m || 0; } catch(e){} v[co + '.margin.m'] = (v[co + '.margin.m'] || 0) + m; } });
+  // credit notes minus (Santhosh 28-12-2026: Sales Basic = sales invoices − credit notes, like the Sales Register)
+  [...D.mat_cn.values()].forEach(x => { const co = coOf(x, 'mat_cn'), tx = avTot(x).tx; add(co + '.sales', x, -tx); if (co === 'B' && isSam(x.party)) add('sm.fromB', x, -tx); });
   [...D.mat_pi.values()].forEach(x => { if (coOf(x, 'mat_pi') === 'E' && isSam(x.party || x.supName)) add('sm.toE', x, avTot(x).tx); });
+  [...D.mat_dn.values()].forEach(x => { if (coOf(x, 'mat_dn') === 'E' && isSam(x.party || x.supName)) add('sm.toE', x, -avTot(x).tx); });   // debit notes to Samraj minus
   ['m', 'all'].forEach(p => { if (v['sm.toE.' + p] != null || v['sm.fromB.' + p] != null) v['sm.margin.' + p] = (v['sm.toE.' + p] || 0) - (v['sm.fromB.' + p] || 0); });
   ['E', 'B'].forEach(co => { ['m', 'all'].forEach(p => { if (v[co + '.sales.' + p] == null) v[co + '.sales.' + p] = 0; });
     try { v[co + '.exp.m'] = egTree(co, mf, to).roots.reduce((a, r) => a + r.amt, 0); v[co + '.exp.all'] = egTree(co, yf, to).roots.reduce((a, r) => a + r.amt, 0); } catch(e){} });
