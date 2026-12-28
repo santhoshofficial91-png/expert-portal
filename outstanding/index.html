@@ -4865,7 +4865,9 @@ const EGACT = {
     try {
       if (!window.html2canvas) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js'; s.onload = ok; s.onerror = () => no(new Error('could not load the picture tool')); document.head.appendChild(s); });
       // drawn at a fixed desktop width (three columns), also from a phone
-      const W = 1240, cv = await window.html2canvas(box, {scale:2, backgroundColor:'#ffffff', windowWidth:W + 200, width:W, onclone:d => { const b = d.getElementById('misBox'); b.style.width = W + 'px'; b.style.boxSizing = 'border-box'; b.style.margin = '0'; }, height:undefined});
+      // wider and sharper (Santhosh 28-12-2026: scale 3, 1500 px so the big figures fit their cells); the Expenses links print plain black
+      const W = 1500, cv = await window.html2canvas(box, {scale:3, backgroundColor:'#ffffff', windowWidth:W + 200, width:W, onclone:d => { const b = d.getElementById('misBox'); b.style.width = W + 'px'; b.style.boxSizing = 'border-box'; b.style.margin = '0';
+        b.querySelectorAll('[data-act=misExp]').forEach(x => { x.style.color = '#000'; x.style.textDecoration = 'none'; x.style.cursor = 'default'; }); }, height:undefined});
       const blob = await new Promise(ok => cv.toBlob(ok, 'image/png'));
       try { await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]); toastOk('MIS Report copied as a picture. Paste it with Ctrl+V.'); }
       catch(e){ const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'MIS Report ' + fmtD(F.misOn || TODAY) + '.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast('This browser did not allow copying, so the picture was downloaded instead.'); }
