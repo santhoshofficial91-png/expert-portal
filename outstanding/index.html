@@ -4710,6 +4710,16 @@ function misCalc(ctx){
   uq('mat_cn').forEach(x => { const co = coOf(x, 'mat_cn'), tx = avTot(x).tx; add(co + '.sales', x, -tx); if (co === 'B' && isSam(x.party)) add('sm.fromB', x, -tx); });
   uq('mat_pi').forEach(x => { if (coOf(x, 'mat_pi') === 'E' && isSam(x.party || x.supName)) add('sm.toE', x, avTot(x).tx); });
   uq('mat_dn').forEach(x => { if (coOf(x, 'mat_dn') === 'E' && isSam(x.party || x.supName)) add('sm.toE', x, -avTot(x).tx); });   // debit notes to Samraj minus
+  // Payment In / Out (Santhosh 28-12-2026): this month's total of the Receipt list and the Payment list of each company.
+  // Samraj Marketing Payment, from one ledger each (receipts = money in, payments = money out):
+  //  Samraj to BCPL = Branditude, ledger Samraj Marketing, receipts · Samraj to Expert Loan = Expert, ledger SAMRAJ MARKETING AND SERVICE PVT LTD, receipts
+  //  ECS to Samraj Loan = the same Expert ledger, payments · ECS to Samraj = Expert, ledger Samraj Marketing - Purchase, payments
+  const SML = [['sp.toB', 'B', 'mat_rcpt', 'Samraj Marketing', 'cr'], ['sp.loanE', 'E', 'mat_rcpt', 'SAMRAJ MARKETING AND SERVICE PVT LTD', 'cr'], ['sp.ecsLoan', 'E', 'mat_pay', 'SAMRAJ MARKETING AND SERVICE PVT LTD', 'dr'], ['sp.ecs', 'E', 'mat_pay', 'Samraj Marketing - Purchase', 'dr']];
+  [['mat_rcpt', 'payIn'], ['mat_pay', 'payOut']].forEach(([col, k]) => uq(col).forEach(x => { const co = coOf(x, col), d = dt(x); if (!inY(d)) return;
+    if (inM(d)) v[co + '.' + k] = (v[co + '.' + k] || 0) + (+x.total || 0);
+    SML.forEach(([key, c, cl, led, side]) => { if (c !== co || cl !== col) return; const a = (x.lines || []).filter(l => pkc(l.ledger) === pkc(led) && (l.side || '') === side).reduce((b, l) => b + (+l.amt || 0), 0); if (a) add(key, x, a); }); }));
+  ['E', 'B'].forEach(co => ['payIn', 'payOut'].forEach(k => { if (v[co + '.' + k] == null) v[co + '.' + k] = 0; }));
+  SML.forEach(([key]) => ['m', 'all'].forEach(p => { if (v[key + '.' + p] == null) v[key + '.' + p] = 0; }));
   ['m', 'all'].forEach(p => { if (v['sm.toE.' + p] != null || v['sm.fromB.' + p] != null) v['sm.margin.' + p] = (v['sm.toE.' + p] || 0) - (v['sm.fromB.' + p] || 0); });
   ['E', 'B'].forEach(co => { ['m', 'all'].forEach(p => { if (v[co + '.sales.' + p] == null) v[co + '.sales.' + p] = 0; });
     try { v[co + '.exp.m'] = egTree(co, mf, to).roots.reduce((a, r) => a + r.amt, 0); v[co + '.exp.all'] = egTree(co, yf, to).roots.reduce((a, r) => a + r.amt, 0); } catch(e){} });
@@ -4717,7 +4727,7 @@ function misCalc(ctx){
   try { v['B.cusOS'] = cusOutRows('B').reduce((a, x) => a + (x.bal > 0 ? x.bal : 0), 0); } catch(e){}
   S.misC = {key, v}; return v;
 }
-const MIS_KEYS = ['E.sales.m', 'E.sales.all', 'B.sales.m', 'B.sales.all', 'E.margin.m', 'B.margin.m', 'sm.toE.m', 'sm.toE.all', 'sm.fromB.m', 'sm.fromB.all', 'sm.margin.m', 'sm.margin.all', 'E.cusOS', 'B.cusOS', 'E.exp.m', 'E.exp.all', 'B.exp.m', 'B.exp.all'];
+const MIS_KEYS = ['E.sales.m', 'E.sales.all', 'B.sales.m', 'B.sales.all', 'E.margin.m', 'B.margin.m', 'sm.toE.m', 'sm.toE.all', 'sm.fromB.m', 'sm.fromB.all', 'sm.margin.m', 'sm.margin.all', 'E.cusOS', 'B.cusOS', 'E.exp.m', 'E.exp.all', 'B.exp.m', 'B.exp.all', 'E.payIn', 'E.payOut', 'B.payIn', 'B.payOut', ...['sp.toB', 'sp.loanE', 'sp.ecs', 'sp.ecsLoan'].flatMap(k => [k + '.m', k + '.all'])];
 const MIS_VAL = {   // key → (ctx) => number | null
   ...Object.fromEntries(MIS_KEYS.map(k => [k, c => { const x = misCalc(c)[k]; return x == null ? null : x; }])),
   'stk.ecs':c => { const x = clsManOf(c.asOn); return x && x.ecs != null ? +x.ecs : null; },
@@ -4734,7 +4744,7 @@ function viewMisRep(){
   const sales = c => blk(COS[c].name, ['', M, 'Overall'], [['Sales Basic', v(c + '.sales.m'), v(c + '.sales.all')], ['Margin', v(c + '.margin.m'), '']]);
   const os = c => blk(COS[c].name, [], [['Customer OS', v(c + '.cusOS')], ['Customer Advance', v(c + '.cusAdv')], ['Supplier OS', v(c + '.supOS')], ['Supplier Advance', v(c + '.supAdv')]]);
   const exp = c => blk(COS[c].name, ['', M, 'Overall'], [['Expenses', v(c + '.exp.m'), v(c + '.exp.all')]]);
-  const pay = c => blk(COS[c].name + ' ' + PM, [], [['Payment In', v(c + '.payIn')], ['Payment Out', v(c + '.payOut')]]);
+  const pay = c => blk(COS[c].name + ' ' + M, [], [['Payment In', v(c + '.payIn')], ['Payment Out', v(c + '.payOut')]]);
   const samraj = blk('Samraj Marketing', ['', M, 'Overall'], [['Samraj to Expert', v('sm.toE.m'), v('sm.toE.all')], ['BCPL to Samraj', v('sm.fromB.m'), v('sm.fromB.all')], ['Samraj Margin', v('sm.margin.m'), v('sm.margin.all')]]);
   const stock = `<table class="misT"><colgroup><col style="width:30%"><col style="width:33%"><col></colgroup><thead><tr><th colspan="3" style="text-align:center">Cls Stock (Aprox)</th></tr></thead><tbody>
     <tr><td class="misL">ECS &amp; BCPL</td><td class="r num">${v('stk.ecs')}</td><td rowspan="2" style="text-align:center;font-weight:600">Salable, Sample, Office Stock</td></tr>
@@ -4744,7 +4754,7 @@ function viewMisRep(){
   const smPay = blk('Samraj Marketing Payment', ['', M, 'Overall'], [['Samraj to BCPL', v('sp.toB.m'), v('sp.toB.all')], ['Samraj to Expert Loan', v('sp.loanE.m'), v('sp.loanE.all')], ['ECS to Samraj', v('sp.ecs.m'), v('sp.ecs.all')], ['ECS to Samraj Loan', v('sp.ecsLoan.m'), v('sp.ecsLoan.all')]]);
   return `<style>.misG{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 18px;align-items:start}.misT{width:100%;border-collapse:collapse;background:#fff;margin:0;table-layout:fixed}.misT td,.misT th{white-space:normal}.misT th,.misT td{border:1px solid #1d2939;padding:6px 8px;font-size:13.5px}.misT thead th{background:#f8f9fb;font-weight:700}.misL{font-weight:600;text-align:center}.misT td.r{white-space:nowrap}
   @media (max-width:900px){.misG{grid-template-columns:1fr}.misT th,.misT td{font-size:12.5px;padding:5px 6px}.misT td.r{min-width:0}}</style>
-  <div class="head"><div><h1>MIS Report</h1><p class="sub">Expert and Branditude together · as on ${fmtD(asOn)} · month ${M}, payments ${PM}. Month = 1st to the As-on date, Overall = 1 April to the As-on date. Figures not set up yet show —.</p></div>
+  <div class="head"><div><h1>MIS Report</h1><p class="sub">Expert and Branditude together · as on ${fmtD(asOn)} · month ${M}. Month = 1st to the As-on date, Overall = 1 April to the As-on date. Figures not set up yet show —.</p></div>
   <div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end"><div class="bar sfb" style="margin:0"><label class="sf"><span>As on</span><input type="date" data-f="misOn" value="${esc(asOn)}"></label></div><button class="btn pri" data-act="misCopy">📋 Copy as image</button></div></div>
   <div id="misBox" style="border:3px solid #000;padding:18px 18px 22px;background:#fff">
   <div style="text-align:center;margin:0 0 14px"><span style="background:#fff36b;font-weight:700;padding:3px 40px">${fmtD(asOn)}</span></div>
