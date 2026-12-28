@@ -4591,6 +4591,7 @@ function ledClosing(L){ return r2((+L.opening || 0) + ledMoves(L).reduce((a, r) 
 const TALLY_PRIMARY = ['Branch / Divisions', 'Capital Account', 'Current Assets', 'Current Liabilities', 'Direct Expenses', 'Direct Incomes', 'Fixed Assets', 'Indirect Expenses', 'Indirect Incomes', 'Investments', 'Loans (Liability)', 'Misc. Expenses (ASSET)', 'Purchase Accounts', 'Sales Accounts', 'Suspense A/c'];
 const TALLY_SUB = {'Bank Accounts':'Current Assets', 'Cash-in-Hand':'Current Assets', 'Deposits (Asset)':'Current Assets', 'Loans & Advances (Asset)':'Current Assets', 'Stock-in-Hand':'Current Assets', 'Sundry Debtors':'Current Assets', 'Duties & Taxes':'Current Liabilities', 'Provisions':'Current Liabilities', 'Sundry Creditors':'Current Liabilities', 'Reserves & Surplus':'Capital Account', 'Bank OD A/c':'Loans (Liability)', 'Secured Loans':'Loans (Liability)', 'Unsecured Loans':'Loans (Liability)'};
 const EG_TOP = ['Direct Expenses', 'Indirect Expenses'];
+const EMI_GROUPS = ['Unsecured Loans'];   // loan ledgers whose payments are the EMIs (Santhosh 28-12-2026)
 // opens on the current month (Santhosh 24-12-2026); the ledger opened from here gets the same dates
 const egM0 = () => TODAY.slice(0, 7) + '-01', egM1 = () => monLast(TODAY.slice(0, 7));
 const lgKey = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -4625,6 +4626,14 @@ function egTree(co, from, to){
     path.forEach(g => { const k = lgKey(g); if (!cur.kids.has(k)) cur.kids.set(k, node(g)); cur = cur.kids.get(k); cur.amt = r2(cur.amt + amt); cur.n += n; });
     cur.leds.push(row);
   });
+  // EMI (Santhosh 28-12-2026): the loan ledgers (Expert, group Unsecured Loans) as a third group: only the payments made to each
+  // loan ledger count, in the month they were paid, so the EMIs come into the expenses and the MIS Report
+  const emi = [...D.ledgers.values()].filter(L => L.co === co && EMI_GROUPS.some(g => lgKey(g) === lgKey(L.group)));
+  if (emi.length){ const R = node('EMI');
+    emi.forEach(L => { let amt = 0, n = 0; const mon = {};
+      entOf(L, E).forEach(e => { if (e.a !== 'pay' || !(+e.dr > 0) || e.date < from || e.date > to) return; amt += +e.dr; n++; const ym = String(e.date).slice(0, 7), M = mon[ym] || (mon[ym] = {dr:0, cr:0}); M.dr += +e.dr; });
+      amt = r2(amt); R.leds.push({L, amt, n}); R.amt = r2(R.amt + amt); R.n += n; Object.entries(mon).forEach(([ym, v]) => { const M = R.mon[ym] || (R.mon[ym] = {dr:0, cr:0}); M.dr += v.dr; }); });
+    roots.set('emi', R); }
   return {roots:[...roots.values()], loose:[...loose.values()].sort(EG_AZ)};
 }
 // Monthly (Santhosh 24-12-2026): one row per month with Direct and Indirect Expenses; a month opens the group tree for that month
@@ -4743,7 +4752,8 @@ function viewMisRep(){
   const blk = (title, cols, rows, opt = {}) => `<table class="misT">${cols.length ? '<colgroup><col style="width:38%"><col><col></colgroup>' : '<colgroup><col style="width:50%"><col></colgroup>'}<thead>${title ? `<tr><th colspan="${cols.length || 2}" style="text-align:center">${title}</th></tr>` : ''}${cols.length ? `<tr>${cols.map(th).join('')}</tr>` : ''}</thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => i === 0 ? `<td class="misL">${c}</td>` : `<td class="r num">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   const sales = c => blk(COS[c].name, ['', M, 'Overall'], [['Sales Basic', v(c + '.sales.m'), v(c + '.sales.all')], ['Margin', v(c + '.margin.m'), '']]);
   const os = c => blk(COS[c].name, [], [['Customer OS', v(c + '.cusOS')], ['Customer Advance', v(c + '.cusAdv')], ['Supplier OS', v(c + '.supOS')], ['Supplier Advance', v(c + '.supAdv')]]);
-  const exp = c => blk(COS[c].name, ['', M, 'Overall'], [['Expenses', v(c + '.exp.m'), v(c + '.exp.all')]]);
+  const expL = (c, k, from) => `<button class="lnk" data-act="misExp" data-co="${c}" data-from="${from}" data-to="${asOn}" title="Open Expenses by Group for ${fmtD(from)} – ${fmtD(asOn)}" style="background:none;border:0;padding:0;font:inherit;color:#1d4ed8;cursor:pointer;text-decoration:underline">${v(c + '.exp.' + k)}</button>`;
+  const exp = c => blk(COS[c].name, ['', M, 'Overall'], [['Expenses', expL(c, 'm', ym + '-01'), expL(c, 'all', misFy(asOn))]]);
   const pay = c => blk(COS[c].name + ' ' + M, [], [['Payment In', v(c + '.payIn')], ['Payment Out', v(c + '.payOut')]]);
   const samraj = blk('Samraj Marketing', ['', M, 'Overall'], [['Samraj to Expert', v('sm.toE.m'), v('sm.toE.all')], ['BCPL to Samraj', v('sm.fromB.m'), v('sm.fromB.all')], ['Samraj Margin', v('sm.margin.m'), v('sm.margin.all')]]);
   const stock = `<table class="misT"><colgroup><col style="width:30%"><col style="width:33%"><col></colgroup><thead><tr><th colspan="3" style="text-align:center">Cls Stock (Aprox)</th></tr></thead><tbody>
@@ -4845,6 +4855,7 @@ const GPACT = {
   gpLed:t => { const id = t.dataset.id; navQuiet('ledgers'); F.backTo = 'Groups'; ACT.ledOpen({dataset:{id}}); },
 };
 const EGACT = {
+  misExp:t => { const co = t.dataset.co; F.co = co; try { localStorage.setItem('eo_co', co); } catch(e){} F.egFrom = t.dataset.from; F.egTo = t.dataset.to; F.egMon = false; F.egFromMon = false; F.egOpen = {}; ACT.nav({dataset:{k:'exp_grp'}}); window.scrollTo(0, 0); },
   egTog:t => { const k = t.dataset.k, o = F.egOpen || (F.egOpen = {}); o[k] = !(k.split('>').length === 2 && !k.startsWith('?') ? o[k] !== false : !!o[k]); forceRender = true; render(); },
   egAllOpen:() => { const o = F.egOpen = {}; const T = egTree(curCo(), (F.egFrom || egM0()), (F.egTo || egM1())); const w = (nd, key) => { const k = key + '>' + lgKey(nd.name); o[k] = true; nd.kids.forEach(c => w(c, k)); }; T.roots.forEach(nd => w(nd, '')); T.loose.forEach(nd => { o['?>' + lgKey(nd.name)] = true; }); forceRender = true; render(); },
   egAllClose:() => { const o = F.egOpen = {}; EG_TOP.forEach(t => { o['>' + lgKey(t)] = false; }); forceRender = true; render(); },
