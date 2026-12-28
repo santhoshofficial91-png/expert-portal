@@ -293,7 +293,7 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 <script>
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261228060709';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261228075936';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -369,6 +369,8 @@ async function enter(){
   try { const uid = (await sb.auth.getSession()).data.session?.user?.id; const r = await withTimeout(sb.from('ei_team').select('ei_name').eq('user_id', uid), 6000); P.eiTeam = (r.data || []).map(x => x.ei_name); } catch(e){ P.eiTeam = []; }
   // Expert Internal Sales Orders for the managers in ei_sales_users (24-12-2026)
   try { const uid = (await sb.auth.getSession()).data.session?.user?.id; const r = await withTimeout(sb.from('ei_sales_users').select('user_id').eq('user_id', uid).maybeSingle(), 6000); P.eiSales = !!(r && r.data); } catch(e){ P.eiSales = false; }
+  // CRM single login (28-12-2026): the CRM button shows only for users the Admin has given a CRM login (table crm_login)
+  try { const uid = (await sb.auth.getSession()).data.session?.user?.id; const r = await withTimeout(sb.from('crm_login').select('enabled').eq('user_id', uid).maybeSingle(), 6000); P.crm = !!(r && r.data && r.data.enabled); } catch(e){ P.crm = false; }
   if (!myMods().length){ await sb.auth.signOut(); showLogin('No module access has been given to this account. Ask the Admin.'); return; }
   $('#meName').textContent = P.name || P.username;
   $('#meRole').textContent = '@' + P.username;
@@ -487,6 +489,8 @@ function buildNav(){
   let h = '';
   // 1 Dashboard
   const dash = get('dashboard'); if (dash) h += topBtn('outstanding', dash);
+  // CRM (Prabu's Expert Sales CRM): opens in a new tab, signed in; nothing else in ExpertOne changes (28-12-2026)
+  if (P && P.crm) h += `<button class="gh tl" data-crm="1" title="Opens the Expert Sales CRM in a new tab">${GICON.other}<span>CRM ↗</span></button>`;
   // 1a MIS Dashboard (25-12-2026, above Expert Internal): Expenses by Group (moved from Accounts) and the MIS Report
   const mis = [get('mis_rep'), get('exp_grp'), get('cls_man')].filter(Boolean);   // Abinaya (GRN) sees Manual Closing Stock only
   if (mis.length) h += groupHTML('mis', 'MIS Dashboard', sub(mis), anyOn(mis));
@@ -560,10 +564,26 @@ function buildNav(){
   oi.filter(it => !used.has(it.k)).forEach(it => { h += it.children ? itemHTML('outstanding', it) : topBtn('outstanding', it); });
   $('#nav').innerHTML = h;
 }
+// CRM single login: a new tab opens at once (so the browser does not block it), the server (edge function crm-open) asks the CRM
+// for a one-time link for this user, and the tab goes there. The link is not kept anywhere. Any problem shows in that tab only.
+async function openCrm(){
+  const w = window.open('', '_blank');
+  const say = (m, link) => { try { if (w && !w.closed) w.document.body.innerHTML = `<div style="font:15px Verdana,sans-serif;padding:40px;color:#1c2330">${esc(m)}${link ? `<p><a href="${esc(link)}">Open the CRM sign-in page</a></p>` : ''}</div>`; } catch(e){} };
+  try { if (w) { w.opener = null; w.document.title = 'Opening the CRM…'; } } catch(e){}
+  say('Opening the CRM…');
+  try {
+    const { data, error } = await withTimeout(sb.functions.invoke('crm-open', { body: {} }), 15000);
+    if (error) throw error;
+    if (data && data.ok && data.url){ if (w && !w.closed) w.location.replace(data.url); else location.assign(data.url); return; }
+    if (data && data.signin){ if (w && !w.closed) w.location.replace(data.signin); return; }
+    say((data && data.msg) || 'Could not open the CRM. Try again.');
+  } catch(e){ say('Could not open the CRM. Try again.'); }
+}
 function sendChat(){ try { const f = $('#frame'); if (f && f.contentWindow) f.contentWindow.postMessage({type:'portal-chat', n: CHAT_N, on: CHAT_ON}, location.origin); } catch(e){} }
 function sendGo(){ if (!pendingGo || !frameReady) return; try { $('#frame').contentWindow.postMessage({type:'portal-go', k: pendingGo.k, role: pendingGo.role || '', ...(pendingGo.sup ? {sup: pendingGo.sup} : {})}, location.origin); } catch(e){} pendingGo = null; }
 function goSub(m, k, role, sup){ pendingGo = {k, role, ...(sup ? {sup} : {})}; if (current !== m) openView(m); sendGo(); }
 $('#nav').addEventListener('click', ev => {
+  if (ev.target.closest('[data-crm]')){ openCrm(); $('#side').classList.remove('open'); return; }
   const g = ev.target.closest('.gh[data-g]');
   if (g){
     const id = g.dataset.g, was = g.dataset.op === '1';
