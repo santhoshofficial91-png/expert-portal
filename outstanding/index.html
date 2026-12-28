@@ -4732,11 +4732,20 @@ function misCalc(ctx){
   ['m', 'all'].forEach(p => { if (v['sm.toE.' + p] != null || v['sm.fromB.' + p] != null) v['sm.margin.' + p] = (v['sm.toE.' + p] || 0) - (v['sm.fromB.' + p] || 0); });
   ['E', 'B'].forEach(co => { ['m', 'all'].forEach(p => { if (v[co + '.sales.' + p] == null) v[co + '.sales.' + p] = 0; });
     try { v[co + '.exp.m'] = egTree(co, mf, to).roots.reduce((a, r) => a + r.amt, 0); v[co + '.exp.all'] = egTree(co, yf, to).roots.reduce((a, r) => a + r.amt, 0); } catch(e){} });
+  // Bank Balance (Santhosh 28-12-2026): closing balance on the As-on date of Expert's ICICI BANK LIMITED, UNION BANK OF INDIA
+  // - Current Account and UNION BANK OF INDIA CC, and Branditude's ICICI BANK. The CC counts as what is left of its ₹4 crore limit
+  // (limit + its balance, the balance being Cr when used), so the total is the money that can be spent.
+  try { let tot = 0, any = false; const parts = [];
+    MIS_BANKS.forEach(([co, name, limit]) => { const L = [...D.ledgers.values()].find(x => x.co === co && pkc(x.name) === pkc(name)); if (!L) return; any = true;
+      const bal = r2((+L.opening || 0) + ledMoves(L).filter(r => String(r.date || '') <= to).reduce((a, r) => a + r.dr - r.cr, 0)), use = r2((limit || 0) + bal);
+      tot += use; parts.push(`${COS[co].name} · ${L.name}: ${limit ? `limit ${inr(limit)} ${bal < 0 ? '−' : '+'} ${inr(Math.abs(bal))} = ` : ''}${use < 0 ? '-' : ''}${inr(Math.abs(use))}`); });
+    if (any){ v.bank = tot; v.bankParts = parts; } } catch(e){}
   try { v['E.cusOS'] = sum(active([...D.entries.values()])); } catch(e){}
   try { v['B.cusOS'] = cusOutRows('B').reduce((a, x) => a + (x.bal > 0 ? x.bal : 0), 0); } catch(e){}
   S.misC = {key, v}; return v;
 }
-const MIS_KEYS = ['E.sales.m', 'E.sales.all', 'B.sales.m', 'B.sales.all', 'E.margin.m', 'B.margin.m', 'sm.toE.m', 'sm.toE.all', 'sm.fromB.m', 'sm.fromB.all', 'sm.margin.m', 'sm.margin.all', 'E.cusOS', 'B.cusOS', 'E.exp.m', 'E.exp.all', 'B.exp.m', 'B.exp.all', 'E.payIn', 'E.payOut', 'B.payIn', 'B.payOut', ...['sp.toB', 'sp.loanE', 'sp.ecs', 'sp.ecsLoan'].flatMap(k => [k + '.m', k + '.all'])];
+const MIS_BANKS = [['E', 'ICICI BANK LIMITED', 0], ['E', 'UNION BANK OF INDIA - Current Account', 0], ['E', 'UNION BANK OF INDIA CC', 40000000], ['B', 'ICICI BANK', 0]];
+const MIS_KEYS = ['bank', 'E.sales.m', 'E.sales.all', 'B.sales.m', 'B.sales.all', 'E.margin.m', 'B.margin.m', 'sm.toE.m', 'sm.toE.all', 'sm.fromB.m', 'sm.fromB.all', 'sm.margin.m', 'sm.margin.all', 'E.cusOS', 'B.cusOS', 'E.exp.m', 'E.exp.all', 'B.exp.m', 'B.exp.all', 'E.payIn', 'E.payOut', 'B.payIn', 'B.payOut', ...['sp.toB', 'sp.loanE', 'sp.ecs', 'sp.ecsLoan'].flatMap(k => [k + '.m', k + '.all'])];
 const MIS_VAL = {   // key → (ctx) => number | null
   ...Object.fromEntries(MIS_KEYS.map(k => [k, c => { const x = misCalc(c)[k]; return x == null ? null : x; }])),
   'stk.ecs':c => { const x = clsManOf(c.asOn); return x && x.ecs != null ? +x.ecs : null; },
@@ -4760,7 +4769,8 @@ function viewMisRep(){
     <tr><td class="misL">ECS &amp; BCPL</td><td class="r num">${v('stk.ecs')}</td><td rowspan="2" style="text-align:center;font-weight:600">Salable, Sample, Office Stock</td></tr>
     <tr><td class="misL">Order Stock</td><td class="r num">${v('stk.order')}</td></tr>
     <tr><td class="misL"><b>Total</b></td><td class="r num"><b>${v('stk.total')}</b></td><td class="r num" style="background:#e3f1df"><b>${v('stk.other')}</b></td></tr></tbody></table>`;
-  const bank = `<table class="misT"><tbody><tr><td class="misL" style="background:#fff36b"><b>Bank Balance</b></td><td class="r num" style="background:#fff36b"><b>${v('bank')}</b></td></tr></tbody></table>`;
+  const bp = (() => { try { return misCalc(ctx).bankParts || []; } catch(e){ return []; } })();
+  const bank = `<table class="misT"><tbody><tr title="${esc(bp.join('\n'))}"><td class="misL" style="background:#fff36b"><b>Bank Balance</b></td><td class="r num" style="background:#fff36b"><b>${v('bank')}</b></td></tr></tbody></table>`;
   const smPay = blk('Samraj Marketing Payment', ['', M, 'Overall'], [['Samraj to BCPL', v('sp.toB.m'), v('sp.toB.all')], ['Samraj to Expert Loan', v('sp.loanE.m'), v('sp.loanE.all')], ['ECS to Samraj', v('sp.ecs.m'), v('sp.ecs.all')], ['ECS to Samraj Loan', v('sp.ecsLoan.m'), v('sp.ecsLoan.all')]]);
   return `<style>.misG{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 18px;align-items:start}.misT{width:100%;border-collapse:collapse;background:#fff;margin:0;table-layout:fixed}.misT td,.misT th{white-space:normal}.misT th,.misT td{border:1px solid #1d2939;padding:6px 8px;font-size:13.5px}.misT thead th{background:#f8f9fb;font-weight:700}.misL{font-weight:600;text-align:center}.misT td.r{white-space:nowrap}
   @media (max-width:900px){.misG{grid-template-columns:1fr}.misT th,.misT td{font-size:12.5px;padding:5px 6px}.misT td.r{min-width:0}}</style>
