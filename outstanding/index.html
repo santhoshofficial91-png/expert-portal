@@ -4699,15 +4699,17 @@ function misCalc(ctx){
   const key = ctx.asOn + '|' + ['mat_si', 'mat_pi', 'mat_cn', 'mat_dn', 'mat_rcpt', 'mat_jv', 'mat_pay', 'mat_ct', 'ledgers', 'entries', 'cust_addr'].map(c => D[c] ? D[c].size : 0).join(',');
   if (S.misC && S.misC.key === key) return S.misC.v;
   const to = ctx.asOn, mf = ctx.ym + '-01', yf = misFy(to), inM = d => d >= mf && d <= to, inY = d => d >= yf && d <= to, dt = x => String(x.date || '').slice(0, 10);
+  // the same voucher saved more than once by the Tally imports (same company, party, number and date) counts once (Santhosh 28-12-2026)
+  const uq = (col) => { const seen = new Set(); return [...D[col].values()].filter(x => { const k = coOf(x, col) + '|' + pkc(x.party || x.supName) + '|' + normName(x.no) + '|' + dt(x); if (seen.has(k)) return false; seen.add(k); return true; }); };
   const v = {}, add = (k, x, amt) => { const d = dt(x); if (inY(d)){ v[k + '.all'] = (v[k + '.all'] || 0) + amt; if (inM(d)) v[k + '.m'] = (v[k + '.m'] || 0) + amt; } };
-  [...D.mat_si.values()].forEach(x => { const co = coOf(x, 'mat_si'), d = dt(x); if (!inY(d)) return; const tx = avTot(x).tx;
+  uq('mat_si').forEach(x => { const co = coOf(x, 'mat_si'), d = dt(x); if (!inY(d)) return; const tx = avTot(x).tx;
     add(co + '.sales', x, tx);
     if (co === 'B' && isSam(x.party)) add('sm.fromB', x, tx);
     if (inM(d)){ let m = 0; try { m = +gmInv(x).m || 0; } catch(e){} v[co + '.margin.m'] = (v[co + '.margin.m'] || 0) + m; } });
   // credit notes minus (Santhosh 28-12-2026: Sales Basic = sales invoices − credit notes, like the Sales Register)
-  [...D.mat_cn.values()].forEach(x => { const co = coOf(x, 'mat_cn'), tx = avTot(x).tx; add(co + '.sales', x, -tx); if (co === 'B' && isSam(x.party)) add('sm.fromB', x, -tx); });
-  [...D.mat_pi.values()].forEach(x => { if (coOf(x, 'mat_pi') === 'E' && isSam(x.party || x.supName)) add('sm.toE', x, avTot(x).tx); });
-  [...D.mat_dn.values()].forEach(x => { if (coOf(x, 'mat_dn') === 'E' && isSam(x.party || x.supName)) add('sm.toE', x, -avTot(x).tx); });   // debit notes to Samraj minus
+  uq('mat_cn').forEach(x => { const co = coOf(x, 'mat_cn'), tx = avTot(x).tx; add(co + '.sales', x, -tx); if (co === 'B' && isSam(x.party)) add('sm.fromB', x, -tx); });
+  uq('mat_pi').forEach(x => { if (coOf(x, 'mat_pi') === 'E' && isSam(x.party || x.supName)) add('sm.toE', x, avTot(x).tx); });
+  uq('mat_dn').forEach(x => { if (coOf(x, 'mat_dn') === 'E' && isSam(x.party || x.supName)) add('sm.toE', x, -avTot(x).tx); });   // debit notes to Samraj minus
   ['m', 'all'].forEach(p => { if (v['sm.toE.' + p] != null || v['sm.fromB.' + p] != null) v['sm.margin.' + p] = (v['sm.toE.' + p] || 0) - (v['sm.fromB.' + p] || 0); });
   ['E', 'B'].forEach(co => { ['m', 'all'].forEach(p => { if (v[co + '.sales.' + p] == null) v[co + '.sales.' + p] = 0; });
     try { v[co + '.exp.m'] = egTree(co, mf, to).roots.reduce((a, r) => a + r.amt, 0); v[co + '.exp.all'] = egTree(co, yf, to).roots.reduce((a, r) => a + r.amt, 0); } catch(e){} });
