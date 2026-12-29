@@ -991,6 +991,19 @@ function replyNote0(th){
   if (!th.repliedAt) return '';
   return `<div class="note" style="margin:0 0 10px;background:#e7f6ec;border:1px solid #25a244;color:#0b5d22"><b>✉ Customer replied</b> on <b>${atTxt(th.repliedAt)}</b> from ${esc(th.replyFrom || '')}${th.replyText ? ': <i>' + esc(th.replyText) + '</i>' : ''}. Automatic mails are stopped for this thread until you restart them. <a class="btn sm" target="_blank" rel="noopener" href="${gmailLink(th)}" style="margin-left:6px">Read the reply in Gmail</a></div>`;
 }
+// Santhosh 29-12-2026 (MRF got ECS/1748 of Sree Jayajothi): before a payment / invoice mail goes, each ticked invoice number must be
+// that customer's own sales invoice, the pending amount not above the invoice, and every invoice PDF attached must be one of the
+// ticked invoices (by the number in its file name). Anything else stops the mail and says what to fix.
+function mailInvCheck(rows, att){
+  const si = new Map(); [...D.mat_si.values()].forEach(x => { if (coOf(x, 'mat_si') === 'E' && x.no){ const k = normName(x.no); if (!si.has(k)) si.set(k, x); } });
+  const out = [], nums = new Set();
+  rows.forEach(e => { const x = e.ref ? si.get(normName(e.ref)) : null; const m = /(\d{3,5})/.exec(String(e.ref || '').replace(/^[A-Z]+\//i, '')); if (m) nums.add(String(+m[1]));
+    if (!x) return;
+    if (pkc(x.party) !== pkc(e.party)) out.push(`${e.ref} is ${x.party}'s invoice, not ${e.party}'s. Correct the invoice number in Outstanding.`);
+    else { const t = +avTot(x).total || +x.total || 0; if (t && +e.amount > t + 1) out.push(`${e.ref}: pending ${inr(e.amount)} is more than the invoice total ${inr(t)}.`); } });
+  (att || []).filter(f => /\.pdf$/i.test(f.name || '')).forEach(f => { const ns = (String(f.name).match(/(?<!\d)\d{3,5}(?!\d)/g) || []).map(n => String(+n)); if (ns.length && !ns.some(n => nums.has(n))) out.push(`Attachment "${f.name}" is not one of the ticked invoices (${[...nums].join(', ')}).`); });
+  return out;
+}
 function mailPlan(th, rows){   // which mail goes next
   if (th){ const k = nextKind(th, rows, TODAY); return {kind:k.kind, remN:k.remN, label:k.kind === 'rem' ? 'Send Reminder ' + k.remN : k.kind === 'ack' ? 'Send acknowledgement ' + ackLabel(k.remN).toLowerCase() : 'Send follow-up mail'}; }
   const t = F.mtype || 'inv';
@@ -7676,6 +7689,7 @@ const ACT = {
     if (!mailOk(to) || !mailOk(cc)){ err.textContent = 'A mail ID is not valid. Separate more than one with a comma.'; return; }
     const att = tid ? [] : (F.matt || []);
     if (att.reduce((a, f) => a + f.size, 0) > 15 * 1048576){ err.textContent = 'Attachments are too big. Keep them under 15 MB in total.'; return; }
+    { const bad = mailInvCheck(rows, att); if (bad.length){ err.innerHTML = '<b>Not sent – please check:</b><br>' + bad.map(esc).join('<br>'); return; } }
     const th = threadOf(tid), n = th ? th.count : 0, pl = mailPlan(th, rows);
     if (th && th.repliedAt && !confirm('The customer has already replied in this thread (' + atTxt(th.repliedAt) + '). Send this mail anyway?')) return;
     t.disabled = true; t.textContent = 'Sending…'; err.textContent = '';
