@@ -4261,7 +4261,8 @@ function rcptBills(){
   const m = {};
   [...D.mat_rcpt.values()].forEach(x => (x.lines || []).filter(l => !l.bank && l.side === 'cr').forEach(l => (l.bills || []).filter(b => b.type === 'agst' && b.ref && +b.amt).forEach(b => { (m[refKey(b.ref)] = m[refKey(b.ref)] || []).push({no:x.no, date:x.date, amt:+b.amt}); })));
   // advance receipts (Santhosh 29-12-2026, R.K CONTRACTOR ECS/1700): the receipt came first as an Advance, and in Tally the invoice
-  // is set Agst that advance → the invoice counts as received by that receipt, on the invoice date
+  // is set Agst that advance → that part of the invoice counts as received by that receipt, on the invoice date; a balance
+  // left on the invoice stays pending (the usual part-paid rule)
   const adv = {};
   [...D.mat_rcpt.values()].forEach(x => (x.lines || []).filter(l => !l.bank && l.side === 'cr').forEach(l => (l.bills || []).filter(b => b.type === 'adv' && b.ref && +b.amt).forEach(b => { adv[pkc(l.ledger) + '|' + refKey(b.ref)] = {no:x.no, date:x.date}; })));
   [...D.mat_si.values()].forEach(x => (x.bills || []).filter(b => b.type === 'agst' && b.ref && +b.amt).forEach(b => { const a = adv[pkc(x.party) + '|' + refKey(b.ref)]; if (!a || !x.no) return;
@@ -4277,7 +4278,6 @@ async function rcptMatch(){
   [...D.entries.values()].filter(e => e.status !== 'Paid' && e.ref && M[refKey(e.ref)]).forEach(e => {
     const used = new Set(e.rcptUsed || []), R = M[refKey(e.ref)].filter(b => !used.has(bk(b))); if (!R.length) return;
     const got = r2(R.reduce((a, b) => a + b.amt, 0)), amt = +e.amount || 0, diff = r2(amt - got), last = R.map(b => b.date).filter(Boolean).sort().pop() || TODAY;
-    if (R.some(b => b.adv) && Math.abs(diff) > 0.5) return;   // advance against the invoice: only an exact amount closes it (Santhosh 29-12-2026)
     const info = {nos:[...new Set(R.map(b => b.no))], got, diff, pct:amt ? r2(diff / amt * 100) : 0, date:last};
     if (amt > 0 && diff <= r2(amt * RC_TOL) + 0.5){
       paid++; jobs.push(async () => { await Store.set('entries', e.id, {...e, status:'Paid', paidOn:last, nextFu:'', promiseDate:'', rcpt:{...info, auto:true, at:nowISO()}, rcptShort:null});
