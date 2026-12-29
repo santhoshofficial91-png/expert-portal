@@ -7363,7 +7363,28 @@ async function parseWorkbook(file){
   return {rows:out.filter(r => !r._empty), sheets:wb.SheetNames.filter(n => !skipped.includes(n)), skipped};
 }
 const ikey = e => [e.sub.toLowerCase(), (e.ref || '').toLowerCase(), e.party.toLowerCase(), e.ref ? '' : (e.date || '') + '|' + e.amount].join('|');
+// Santhosh 29-12-2026 (Excel of 29-Dec: invoice numbers shifted against the customers, so MRF got ECS/1748 of Sree Jayajothi):
+// each row's invoice number is checked with Expert's sales invoices. A number that belongs to another customer is corrected to
+// this customer's invoice of the same amount (one only, near the date, not used by another row or open bill); if there is no
+// such invoice the row is not imported and is listed. A row without a number gets the same lookup.
+function refCheck(rows){
+  const si = [...D.mat_si.values()].filter(x => coOf(x, 'mat_si') === 'E' && x.no), byNo = new Map(); si.forEach(x => { const k = normName(x.no); if (!byNo.has(k)) byNo.set(k, x); });
+  const tot = x => +avTot(x).total || +x.total || 0, fileRefs = new Set(rows.map(r => normName(r.ref || '')));
+  const used = new Set([...D.entries.values()].filter(e => e.ref && !fileRefs.has(normName(e.ref))).map(e => normName(e.ref))), fixed = [], bad = [];
+  const near = (r, x) => !r.date || !x.date || Math.abs(new Date(r.date) - new Date(x.date)) <= 45 * 864e5;
+  const ok = rows.map(r => { const x = r.ref ? byNo.get(normName(r.ref)) : null; return !!(x && pkc(x.party) === pkc(r.party) && Math.abs(tot(x) - r.amount) < 1); });
+  rows.forEach((r, i) => { if (ok[i]) used.add(normName(r.ref)); });   // 1st: number, customer and amount all agree
+  const pick = r => { const c = si.filter(x => pkc(x.party) === pkc(r.party) && Math.abs(tot(x) - r.amount) < 1 && near(r, x) && !used.has(normName(x.no)));
+    const u = [...new Map(c.map(x => [normName(x.no), x])).values()].sort((a, b) => Math.abs(new Date(a.date) - new Date(r.date || a.date)) - Math.abs(new Date(b.date) - new Date(r.date || b.date)) || String(a.no).localeCompare(String(b.no)));
+    return u[0] || null; };
+  const out = rows.map((r, i) => { if (ok[i]) return r; const x = r.ref ? byNo.get(normName(r.ref)) : null;
+    if (!r.ref || x){ const y = pick(r); if (y){ used.add(normName(y.no)); fixed.push({party:r.party, from:r.ref || '(blank)', to:y.no, amount:r.amount}); return {...r, ref:y.no, date:r.date || y.date}; } }
+    if (x && pkc(x.party) !== pkc(r.party)){ bad.push({party:r.party, ref:r.ref, amount:r.amount, owner:x.party}); return null; }
+    return r; }).filter(Boolean);   // the customer's own invoice with a part still pending, or a number not in the app: as it is
+  return {rows:out, fixed, bad};
+}
 function planImport(rows, sheets){
+  const rc = refCheck(rows); rows = rc.rows;
   if (!isAdm()){ const known = new Set(allSubs()); rows = rows.filter(r => known.has(r.sub)); sheets = sheets.filter(s => known.has(s)); }
   const ex = new Map([...D.entries.values()].filter(e => !e.rcptPart).map(e => [ikey(e), e])); const seen = new Set(), plan = {add:[], upd:[], same:0, missing:[], reopen:[]};
   // an invoice already in the app keeps everything (due date, expected date, executive, follow-ups, Paid status); only a changed pending amount is taken
@@ -7371,6 +7392,7 @@ function planImport(rows, sheets){
   rows.forEach(r => { const k = ikey(r), o = ex.get(k); seen.add(k); if (!o) plan.add.push(r); else if (o.status === 'Paid' && o.clrImp && +r.amount > 0) plan.reopen.push({o, r}); else if (o.status !== 'Paid' && round2(o.amount) !== round2(r.amount)) plan.upd.push({o, r}); else plan.same++; });
   const subSet = new Set(rows.map(r => r.sub).concat(sheets));
   plan.missing = [...D.entries.values()].filter(e => e.status !== 'Paid' && subSet.has(e.sub) && !seen.has(ikey(e)));
+  plan.fixed = rc.fixed; plan.bad = rc.bad;
   return plan;
 }
 function importPreview(){
@@ -7378,6 +7400,8 @@ function importPreview(){
   const pl = p.plan;
   return `<div class="note info"><b>${p.rows.length}</b> rows read from <b>${p.sheets.length}</b> sheets${p.skipped.length ? ' (skipped: ' + esc(p.skipped.join(', ')) + ')' : ''}.</div>
   <p style="margin:10px 0"><b>${pl.add.length}</b> new · <b>${pl.upd.length}</b> pending amount changed · <b>${pl.same}</b> unchanged${pl.reopen.length ? ` · <b>${pl.reopen.length}</b> cleared by an earlier import open again` : ''} · <b>${pl.missing.length}</b> open in the app but not in this file</p>
+  ${(pl.fixed || []).length ? `<div class="note warn" style="margin-bottom:10px"><b>${pl.fixed.length} invoice number${pl.fixed.length === 1 ? '' : 's'} corrected</b> – the number in the file belongs to another customer (or was blank), so the customer's own sales invoice of the same amount is used:<br>${pl.fixed.map(f => `${esc(f.party)} · ${inr(f.amount)}: ${esc(f.from)} → <b>${esc(f.to)}</b>`).join('<br>')}</div>` : ''}
+  ${(pl.bad || []).length ? `<div class="note err" style="margin-bottom:10px"><b>${pl.bad.length} row${pl.bad.length === 1 ? '' : 's'} not imported</b> – the invoice number belongs to another customer and this customer has no invoice of that amount. Check the file:<br>${pl.bad.map(f => `${esc(f.party)} · ${inr(f.amount)}: ${esc(f.ref)} is ${esc(f.owner)}'s invoice`).join('<br>')}</div>` : ''}
   ${pl.missing.length ? `<label style="display:block;margin-bottom:10px"><input type="checkbox" id="clrmiss"> Clear the ${pl.missing.length} invoice${pl.missing.length === 1 ? '' : 's'} not in this file (payment received): they leave the outstanding and show as Paid</label>` : ''}
   <button class="btn pri" data-act="applyImport">Apply import</button> <button class="btn" data-act="cancelImport">Cancel</button><div id="impmsg" class="mut" style="margin-top:8px"></div>`;
 }
