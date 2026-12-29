@@ -1312,7 +1312,13 @@ const STCODE = {'35':'Andaman and Nicobar Islands','37':'Andhra Pradesh','12':'A
 let PRDIR = null;  // Purchase people (executives and managers) for a new supplier; empty if this account cannot read them
 function loadPrDir(){ if (PRDIR || !SB) return; PRDIR = []; Store.sb.rpc('pr_directory').then(r => { if (!r.error){ PRDIR = (r.data || []).filter(x => x.active !== false); forceRender = true; render(); } }, () => {}); }
 // supplier lookup: by GST number first; by name only when the GST numbers do not disagree
-const supFind = d => { const L = SUPL || [], g = String(d.supGst || '').toUpperCase(); if (g){ const x = L.find(s => s.gstin === g); if (x) return x; } const k = String(d.supName || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); return L.find(s => String(s.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '') === k && k && (!g || !s.gstin || s.gstin === g)) || null; };
+// Santhosh 29-12-2026: the exact name first (Tally's own party name wins), then the GSTIN. With d.co (imports), a GSTIN
+// match must be a supplier of that company (a ledger there), so Branditude's "METAL KRAFT VIBRANT PRIVATE LIMITED" is not
+// turned into Expert's "METAL KRAFT - Purchase" (same GSTIN).
+const supInCo = (s, co) => { if (!co || !s) return true; const k = pkc(s.name), mine = [...D.ledgers.values()].filter(L => pkc(L.name) === k); return !mine.length || mine.some(L => L.co === co); };
+const supFind = d => { const L = SUPL || [], g = String(d.supGst || '').toUpperCase(), k = String(d.supName || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const byName = k ? L.find(s => String(s.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '') === k && (!g || !s.gstin || s.gstin === g)) : null; if (byName) return byName;
+  if (g){ const x = L.filter(s => s.gstin === g).find(s => supInCo(s, d.co)); if (x) return x; } return null; };
 const supKnown = d => !!supFind(d);
 const supGstClash = d => { const g = String(d.supGst || '').toUpperCase(); return !!g && !supFind(d) && (SUPL || []).some(s => normName(s.name) === normName(d.supName) && s.gstin && s.gstin !== g); };
 const supNewName = d => supGstClash(d) ? `${String(d.supName || '').trim()} (${String(d.supGst).toUpperCase()})` : String(d.supName || '').trim();
@@ -1717,7 +1723,7 @@ async function poSupplier(d, from = 'Purchase Order'){
   if (r.error) throw r.error; SUPL.push({name:nm, gstin:g, addr1:a.addr1 || '', addr2:a.addr2 || '', addr3:a.addr3 || ''}); d.supName = nm; await logAct('Inventory', 'Supplier created from ' + from + ': ' + nm);
 }
 function poFormHTML(){
-  teamFill(F.po); const d = F.po, sups = purDept() ? [...new Set((SUPL || []).filter(supMine).map(x => x.name))].sort() : [...new Set([...(SUPL || []).map(x => x.name), ...[...D.mat_po.values()].map(x => x.supName), ...[...D.mat_in.values()].map(x => x.supName)].filter(Boolean))].sort();
+  teamFill(F.po); const pco = curCo(), d = F.po, sups = purDept() ? [...new Set((SUPL || []).filter(supMine).filter(x => supInCo(x, pco)).map(x => x.name))].sort() : [...new Set([...(SUPL || []).filter(x => supInCo(x, pco)).map(x => x.name), ...[...D.mat_po.values()].filter(x => coOf(x, 'mat_po') === pco).map(x => x.supName), ...[...D.mat_in.values()].filter(x => coOf(x, 'mat_in') === pco).map(x => x.supName)].filter(Boolean))].sort();   // only this company's suppliers (Santhosh 29-12-2026)
   const rows = d.lines.map((l, i) => `<tr><td>${lInp('po', i, 'name', l.name, {al:'Product as on the PO'})}<div class="poi">${l.item && l.item !== '__new' ? 'Stock item: ' + esc(itemLbl(l.item)) : ''}</div></td><td>${lInp('po', i, 'enq', l.enq, {al:'ENQ number'})}</td><td>${lInp('po', i, 'hsn', l.hsn, {al:'HSN'})}</td><td>${lInp('po', i, 'qty', l.qty, {num:1, al:'Quantity'})}</td><td>${lInp('po', i, 'rate', l.rate, {num:1, al:'Rate per piece'})}</td><td>${lInp('po', i, 'value', l.value, {num:1, al:'Amount'})}</td><td><button class="btn sm" data-act="matDelL" data-m="po" data-i="${i}" aria-label="Remove row ${i + 1}">✕</button></td></tr>`).join('');
   return `<div class="card" id="mform"><h2 style="margin:0 0 8px">${d.id ? 'Edit Purchase Order' : 'New Purchase Order'}</h2>
     <div class="igrid">
@@ -3805,7 +3811,7 @@ async function avXmlFile(t){
       if (chXi || chB || chN || chL || chM){ const up = {...(chXi ? {xi:x.xi} : {}), ...(chB ? {bills:nb} : {}), ...(chN ? {narration:nn, ...nr} : {}), ...(chM ? {mid:x.mid} : {})}; try { await Store.set(AVK[m].col, old.id, chL ? avClean(m, {...old, ...xo, total:x.total || old.total, ...up}) : {...old, ...up}); nXi++; if (chB) nBl++; } catch(e){} } else skip++; continue; }
     if (m === 'pi'){
       let g = String(x.supplier_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); if (OUR_GSTS.includes(g) || !/^\d{2}[A-Z0-9]{13}$/.test(g)) g = '';
-      const sd = {supName:String(x.supplier_name || '').replace(/\s+/g, ' ').trim(), supGst:g, supAddr:{addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || ''}};
+      const sd = {co:curCo(), supName:String(x.supplier_name || '').replace(/\s+/g, ' ').trim(), supGst:g, supAddr:{addr1:x.supplier_addr1 || '', addr2:x.supplier_addr2 || '', addr3:x.supplier_addr3 || ''}};
       const sm = Array.isArray(SUPL) ? supFind(sd) : null;
       if (sm) x.supplier_name = sm.name;
       else if (sd.supName && Array.isArray(SUPL)){ try { await poSupplier(sd, 'Purchase Invoice'); x.supplier_name = sd.supName; nSup++; } catch(e){ if (!/already in the (supplier )?list/i.test(e.message || '')) bad.push(x.po_no + ': supplier ' + sd.supName + ' not created (' + (e.message || e) + ')'); } }
@@ -5200,7 +5206,7 @@ async function matXmlFile(t){
       F.matBadMsg = ''; F.matBulkDone = null; let d;
       if (m === 'mi'){
         let g = String(x.supplier_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); if (OUR_GSTS.includes(g)) g = '';
-        const sm = supFind({supGst:g, supName:party}), invNo = String(x.ref_no || vn).trim(), supName = sm ? sm.name : party;
+        const sm = supFind({co:curCo(), supGst:g, supName:party}), invNo = String(x.ref_no || vn).trim(), supName = sm ? sm.name : party;
         if ([...D.mat_in.values()].some(y => normName(y.invNo) === normName(invNo) && normName(y.supName) === normName(supName))){ R.skip++; continue; }
         const team = sm && TEAMS.includes(sm.team) ? sm.team : '';
         d = {bulk:true, narration:String(x.notes || '').trim(), invNo, invDate:x.ref_date || x.po_date || TODAY, supName, supGst:sm && sm.gstin ? sm.gstin : g, comp:team, exec:'', execName:'',
@@ -5243,7 +5249,7 @@ async function matXmlFile(t){
 document.addEventListener('change', ev => { if (ev.target.classList && ev.target.classList.contains('matxml')) matXmlFile(ev.target); });
 async function poFill(x, say, quiet, reviseId){
       let g = String(x.supplier_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); if (OUR_GSTS.includes(g)) g = '';
-      const sm = supFind({supGst:g, supName:String(x.supplier_name || '').trim()});
+      const sm = supFind({co:curCo(), supGst:g, supName:String(x.supplier_name || '').trim()});
       const lines = (x.lines || []).filter(l => l && String(l.name || '').trim() && (+l.qty > 0 || +l.amount > 0)).map(l => { const nm = String(l.name || '').replace(/\s+/g, ' ').trim(), it = guessItem(nm, l.hsn) || guessItem(enqStrip(nm), l.hsn); return {name:nm, enq:enqOf(nm) || String(x.enq || '').replace(/[^\dA-Za-z\-]/g, '').toUpperCase(), item:it || '', brand:l.brand, category:l.category, sub_category:l.sub_category, hsn:String(l.hsn || '').replace(/\D/g, ''), qty:r2(l.qty) || '', unit:String(l.unit || '').toUpperCase(), rate:r2(l.rate) || (+l.qty ? r2(l.amount / l.qty) : ''), value:r2(l.amount) || r2((+l.qty || 0) * (+l.rate || 0)), gst:+l.gst || 18}; });
       const no = String(x.po_no || '').trim(), dup = [...D.mat_po.values()].find(d => normName(d.no) === normName(no));
       F.po = {...(x.fromXml ? xmlOther(x) : {}), no, date:ymdOk(x.po_date) || TODAY, supName:sm ? sm.name : String(x.supplier_name || '').replace(/\s+/g, ' ').trim(), supGst:sm && sm.gstin ? sm.gstin : g, supAddr:{addr1:String(x.supplier_addr1 || '').trim(), addr2:String(x.supplier_addr2 || '').trim(), addr3:String(x.supplier_addr3 || '').trim()}, comp:(sm && TEAMS.includes(sm.team) ? sm.team : '') || myTeam(), ...(x.fromXml ? {remarks:'', narration:String(x.notes || '').trim()} : {remarks:String(x.notes || '').trim().slice(0, 300)}), aiTotal:r2(x.total) || 0, lines:lines.length ? lines : [blankPOL()]};
@@ -5268,7 +5274,7 @@ async function matFile(t){
     if (m === 'po'){ await poFill(x, say); return; }
     if (m === 'mi'){
       let g = String(x.supplier_gstin || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); if (OUR_GSTS.includes(g)) g = '';
-      const s = supFind({supGst:g, supName:String(x.supplier_name || '').trim()});
+      const s = supFind({co:curCo(), supGst:g, supName:String(x.supplier_name || '').trim()});
       const lines = (x.lines || []).filter(l => l && String(l.name || '').trim() && (+l.taxable > 0 || +l.qty > 0)).map(l => { const it = guessItem(l.name, l.hsn); return {name:String(l.name || '').trim(), item:it || '__new', ni:it ? undefined : {name:String(l.name || '').trim(), code:'', comp:'', brand:String(l.brand || '').trim(), cat:String(l.category || '').trim(), sub:String(l.sub_category || '').trim(), unit:String(l.unit || '').toUpperCase().trim()}, hsn:String(l.hsn || '').replace(/\D/g, ''), qty:r2(l.qty) || '', unit:String(l.unit || '').toUpperCase(), rate:r2(l.rate) || (l.qty ? r2(l.taxable / l.qty) : ''), taxable:r2(l.taxable) || r2((+l.qty || 0) * (+l.rate || 0)), gst:GSTR.includes(+l.gst) ? +l.gst : (+l.gst || 18), rateTyped:1, gstTouched:1}; });
       const dup = [...D.mat_in.values()].find(d => normName(d.invNo) === normName(x.inv_no) && (normName(d.supName) === normName(s ? s.name : x.supplier_name) || (g && d.supGst === g)));
       const kind0 = F.mi ? miKind(F.mi) : 'po';
