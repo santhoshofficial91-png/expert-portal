@@ -4265,7 +4265,7 @@ function rcptBills(){
   const adv = {};
   [...D.mat_rcpt.values()].forEach(x => (x.lines || []).filter(l => !l.bank && l.side === 'cr').forEach(l => (l.bills || []).filter(b => b.type === 'adv' && b.ref && +b.amt).forEach(b => { adv[pkc(l.ledger) + '|' + refKey(b.ref)] = {no:x.no, date:x.date}; })));
   [...D.mat_si.values()].forEach(x => (x.bills || []).filter(b => b.type === 'agst' && b.ref && +b.amt).forEach(b => { const a = adv[pkc(x.party) + '|' + refKey(b.ref)]; if (!a || !x.no) return;
-    (m[refKey(x.no)] = m[refKey(x.no)] || []).push({no:a.no, date:x.date > a.date ? x.date : a.date, amt:+b.amt}); }));
+    (m[refKey(x.no)] = m[refKey(x.no)] || []).push({no:a.no, date:x.date > a.date ? x.date : a.date, amt:+b.amt, adv:1}); }));
   return m;
 }
 async function rcptMatch(){
@@ -4277,6 +4277,7 @@ async function rcptMatch(){
   [...D.entries.values()].filter(e => e.status !== 'Paid' && e.ref && M[refKey(e.ref)]).forEach(e => {
     const used = new Set(e.rcptUsed || []), R = M[refKey(e.ref)].filter(b => !used.has(bk(b))); if (!R.length) return;
     const got = r2(R.reduce((a, b) => a + b.amt, 0)), amt = +e.amount || 0, diff = r2(amt - got), last = R.map(b => b.date).filter(Boolean).sort().pop() || TODAY;
+    if (R.some(b => b.adv) && Math.abs(diff) > 0.5) return;   // advance against the invoice: only an exact amount closes it (Santhosh 29-12-2026)
     const info = {nos:[...new Set(R.map(b => b.no))], got, diff, pct:amt ? r2(diff / amt * 100) : 0, date:last};
     if (amt > 0 && diff <= r2(amt * RC_TOL) + 0.5){
       paid++; jobs.push(async () => { await Store.set('entries', e.id, {...e, status:'Paid', paidOn:last, nextFu:'', promiseDate:'', rcpt:{...info, auto:true, at:nowISO()}, rcptShort:null});
