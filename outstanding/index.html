@@ -418,6 +418,9 @@ th.tsh{cursor:pointer;user-select:none;white-space:nowrap}th.tsh:hover{text-deco
 <div id="tip"></div>
 <div id="annc" role="alertdialog" aria-modal="true" aria-live="assertive" aria-label="Update announcement"></div>
 <script>
+// search: spaces and punctuation don't matter ("msk" finds "M S Kay Traders") – Santhosh 29-12-2026
+const SQX = /[^\p{L}\p{N}]+/gu, sq = v => String(v ?? '').toLowerCase().replace(SQX, '');
+
 const SEED = null;
 const SB = {"url": "https://ogvltuavclcgbxlyxkhs.supabase.co", "key": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg"};
 const SECRETS = {};
@@ -1076,13 +1079,13 @@ function mailThreadsHTML(){
   if (!ts.length) return '<div class="card"><p class="mut" style="margin:0">No payment mails sent yet. Pick a customer to start.</p></div>';
   // search the open threads by customer and by invoice number (Santhosh 16-12-2026)
   const qc = (F.mtq || '').trim().toLowerCase(), qi = (F.mti || '').trim().toLowerCase().replace(/\s+/g, '');
-  const tf = ts.filter(t => (!qc || String(t.party || '').toLowerCase().includes(qc) || String(t.contactName || '').toLowerCase().includes(qc)) && (!qi || (t.invs || []).some(x => String(x).toLowerCase().replace(/\s+/g, '').includes(qi))));
+  const tf = ts.filter(t => (!qc || String(t.party || '').toLowerCase().replace(SQX, '').includes(sq(qc)) || String(t.contactName || '').toLowerCase().replace(SQX, '').includes(sq(qc))) && (!qi || (t.invs || []).some(x => String(x).toLowerCase().replace(/\s+/g, '').includes(qi))));
   const srch = `<div class="bar sfb" style="margin:0 0 8px"><label class="sf"><span>Search customer</span><input id="mtq" data-f="mtq" type="search" placeholder="Customer name" value="${esc(F.mtq || '')}" autocomplete="off"></label><label class="sf"><span>Search invoice no</span><input id="mti" data-f="mti" type="search" placeholder="e.g. ECS/1678" value="${esc(F.mti || '')}" autocomplete="off"></label>${qc || qi ? `<span class="mut" style="align-self:end;padding-bottom:8px">${tf.length} of ${ts.length} threads</span>` : ''}</div>`;
   return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px"><h2 style="margin:0">Open mail threads</h2><button class="btn sm" data-act="mailCheck">Check customer replies now</button></div>${srch}<div class="tw"><table><thead><tr><th>Customer</th><th>Invoices</th><th>Status</th><th class="r">Mails sent</th><th>Last sent</th><th>By</th><th></th></tr></thead><tbody>${tf.length ? '' : '<tr><td colspan="7" class="mut">No open thread matches the search.</td></tr>'}${tf.map(t => `<tr><td class="wrap">${esc(t.party)}${t.contactName && t.contactName !== 'Main contact' ? `<div class="mut">→ ${esc(t.contactName)}</div>` : ''}</td><td class="mono" style="white-space:normal;max-width:260px">${esc((t.invs || []).join(', '))}</td><td>${t.askAt ? '<span class="pill" style="background:#fff4e5;color:#7a3e00">❓ Customer asked – reply</span>' : t.repliedAt ? '<span class="pill" style="background:#e7f6ec;color:#0b5d22">✉ Customer confirmed</span>' : contactOf(t.party).autoPaused ? '<span class="pill" style="background:#fff7e0;color:#6b4e00">Paused</span>' : '<span class="pill" style="background:#e8f0fe;color:#1a4fb5">Auto</span>'}</td><td class="r num">${t.count}</td><td>${fmtD((t.lastAt || '').slice(0, 10))} ${t.lastAt ? new Date(t.lastAt).toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit', hour12:true}) : ''}</td><td>${esc((t.log || []).slice(-1)[0]?.byName || '')}</td><td><button class="btn sm" data-act="mailOpen" data-k="${esc(t.party)}" data-t="${esc(t.id)}">Open</button></td></tr>`).join('')}</tbody></table></div></div>`;
 }
 function viewContacts(){
   const parties = custParties(); [...D.contacts.values()].forEach(c => { if (c.party && !parties.includes(c.party)) parties.push(c.party); });
-  const q = (F.ctq || '').trim().toLowerCase(), list = parties.filter(p => !q || p.toLowerCase().includes(q)).sort((a, b) => a.localeCompare(b));
+  const q = (F.ctq || '').trim().toLowerCase(), list = parties.filter(p => !q || p.toLowerCase().replace(SQX, '').includes(sq(q))).sort((a, b) => a.localeCompare(b));
   const P = pg(list, 'ct', 25);
   return `<div class="head"><div><h1>Customer Contacts</h1><p class="sub">Mail IDs used for payment mails. Separate more than one mail ID with a comma.</p></div></div>
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="ctq" data-f="ctq" type="search" placeholder="Customer" value="${esc(F.ctq || '')}" autocomplete="off"></label></div>
@@ -1177,7 +1180,7 @@ function viewInvItems(){
     <p class="mut" style="margin:6px 0 0">Type in Brand, Category, Sub category and Unit: matching names show up to pick. A name that is not in the list yet is created when you save the stock item. HSN code and GST % can be left empty and filled later with Edit. The part number is created automatically, starting at 10001. All fields marked * are required. The product code is optional.</p></div>`;
   const q = (F.invq || '').trim().toLowerCase();
   const nm = (col, id, f) => { const x = D[col].get(id); return x ? f(x) : ''; };
-  const items = [...D.inv_items.values()].sort((a, b) => (+b.part || 0) - (+a.part || 0)).filter(x => !q || [x.name, x.part, x.code, x.hsn, x.comp, nm('inv_brands', x.brand, y => y.name), nm('inv_cats', x.cat, y => y.name)].join(' ').toLowerCase().includes(q));
+  const items = [...D.inv_items.values()].sort((a, b) => (+b.part || 0) - (+a.part || 0)).filter(x => !q || [x.name, x.part, x.code, x.hsn, x.comp, nm('inv_brands', x.brand, y => y.name), nm('inv_cats', x.cat, y => y.name)].join(' ').toLowerCase().replace(SQX, '').includes(sq(q)));
   const P = pg(items, 'inv', 25);
   const rows = P.items.map(x => `<tr><td class="mono">${esc(x.part)}</td><td class="wrap">${esc(x.name)}</td><td>${esc(x.code || '')}</td><td>${esc(x.comp ? compOf(x.comp) : '')}</td><td>${esc(nm('inv_brands', x.brand, y => y.name))}</td><td>${esc(nm('inv_cats', x.cat, y => y.name))}</td><td>${esc(nm('inv_subs', x.sub, y => y.name))}</td><td>${esc(nm('inv_units', x.unit, y => y.unit))}</td><td>${esc(x.hsn || '')}</td><td class="r">${esc(nm('inv_gst', x.gst, y => y.rate + '%'))}</td><td>${canMEdit() ? `<button class="btn sm" data-act="invEdit" data-id="${esc(x.id)}">Edit</button> ` : ''}${isAdm() ? `<button class="btn sm dng" data-act="invDel" data-id="${esc(x.id)}">Delete</button>` : ''}</td></tr>`).join('');
   return `<div class="head"><div><h1>Create Stock Item</h1><p class="sub">Inventory · ${D.inv_items.size} stock item${D.inv_items.size === 1 ? '' : 's'}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${XB('xItems')}</div></div>${canMEdit() ? form + itImpBox() : '<p class="mut" style="margin:0 0 8px">View only. Admin and Abinaya can create or change stock items.</p>'}
@@ -1431,7 +1434,7 @@ function viewSamplesPending(){
   const q = (F.spq || '').trim().toLowerCase(), ex = F.spex || '', all = !!F.spall, M = new Map();
   sampleRows().filter(r => smpSees(r.exec)).forEach(r => { const k = r.party + '|' + r.exec + '|' + r.item; const o = M.get(k) || {party:r.party, exec:r.exec, item:r.item, outQ:0, inQ:0, left:0, leftV:0, dcs:new Set()}; o.outQ += r.outQ; o.inQ += r.inQ; o.left += r.left; o.leftV += r.left * r.rate; if (r.left > 0) o.dcs.add(r.dc.no); M.set(k, o); });
   const exs = [...new Set([...M.values()].map(r => r.exec))].map(id => [id, exName(id)]).sort((a, b) => a[1].localeCompare(b[1]));
-  const rows = [...M.values()].filter(r => (all || r.left > 0) && (!ex || r.exec === ex) && (!q || [r.party, exName(r.exec), itemLbl(r.item), ...r.dcs].join(' ').toLowerCase().includes(q)))
+  const rows = [...M.values()].filter(r => (all || r.left > 0) && (!ex || r.exec === ex) && (!q || [r.party, exName(r.exec), itemLbl(r.item), ...r.dcs].join(' ').toLowerCase().replace(SQX, '').includes(sq(q))))
     .sort((a, b) => exName(a.exec).localeCompare(exName(b.exec)) || a.party.localeCompare(b.party));
   const T = k => rows.reduce((a, r) => a + r[k], 0);
   const body = rows.map(r => `<tr><td class="wrap">${esc(r.party)}</td><td>${esc(exName(r.exec))}</td><td class="wrap">${esc(itemLbl(r.item))}</td><td class="mono wrap">${esc([...r.dcs].join(', '))}</td><td class="r num">${qtyF(r.outQ)}</td><td class="r num">${qtyF(r.inQ)}</td><td class="r num" ${r.left > 0 ? 'style="color:#b42318;font-weight:700"' : ''}>${qtyF(r.left)}</td><td class="r num cv">${inr(r.leftV)}</td></tr>`).join('');
@@ -1740,7 +1743,7 @@ function viewPOnew(){
   ${F.po.id ? '' : aiBar('po', 'purchase order').replace('</label>', `</label><label class="btn" for="po_xml" style="cursor:pointer">📄 Import Tally XML</label><input id="po_xml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">`)}${poFormHTML()}`;
 }
 // per-column filters under a table head ("Type to filter"), plus from / to date: cells = the text of each column
-const cfOk = (k, cells) => cells.every((c, i) => { const v = String(F['cf_' + k + '_' + i] || '').trim().toLowerCase(); return !v || String(c ?? '').toLowerCase().includes(v); });
+const cfOk = (k, cells) => cells.every((c, i) => { const v = String(F['cf_' + k + '_' + i] || '').trim().toLowerCase(); return !v || String(c ?? '').toLowerCase().replace(SQX, '').includes(sq(v)); });
 const cfRow = (k, n, extra = 0) => `<tr class="cfr">${Array.from({length:n}, (_, i) => `<td><input id="cf_${k}_${i}" data-f="cf_${k}_${i}" type="text" placeholder="Type to filter" value="${esc(F['cf_' + k + '_' + i] || '')}" autocomplete="off" aria-label="Filter column ${i + 1}"></td>`).join('')}${extra ? `<td colspan="${extra}"></td>` : ''}</tr>`;
 // registers open on the current month (Santhosh, 02-12-2026): From / To start as the 1st and the last day of this month;
 // clearing them shows everything, changing them shows that period
@@ -1771,7 +1774,7 @@ function viewPOReg0(){
   const sups = [...new Set(L.map(x => x.po.supName).filter(Boolean))].sort();
   const poEx = po => supExecName(po.supName, po.supGst) || po.execName || userName(po.exec) || '';
   const poCells = x => [fmtD(x.po.date), x.po.no, x.po.supName, compOf(x.po.comp) || '', poEx(x.po), x.po.enq || '', inr(poGross(x.po)) + ' ' + poGross(x.po), x.st];
-  L = L.filter(x => cfDateOk('po', x.po.date) && cfOk('po', poCells(x)) && (!fT || compOf(x.po.comp) === fT) && (!fs || x.st === fs) && (!fp || x.po.supName === fp) && (!fM || (fM === 'Mailed') === !!poMailInfo(x.po)) && (!q || [x.po.no, x.po.supName, x.po.enq, ...x.X.map(l => l.name + ' ' + l.enq + ' ' + itemLbl(l.item))].join(' ').toLowerCase().includes(q))).sort((a, b) => String(b.po.date).localeCompare(String(a.po.date)) || String(b.po.no).localeCompare(String(a.po.no)));
+  L = L.filter(x => cfDateOk('po', x.po.date) && cfOk('po', poCells(x)) && (!fT || compOf(x.po.comp) === fT) && (!fs || x.st === fs) && (!fp || x.po.supName === fp) && (!fM || (fM === 'Mailed') === !!poMailInfo(x.po)) && (!q || [x.po.no, x.po.supName, x.po.enq, ...x.X.map(l => l.name + ' ' + l.enq + ' ' + itemLbl(l.item))].join(' ').toLowerCase().replace(SQX, '').includes(sq(q)))).sort((a, b) => String(b.po.date).localeCompare(String(a.po.date)) || String(b.po.no).localeCompare(String(a.po.no)));
   const P = pg(L, 'poreg', 15), tot = L.reduce((a, x) => a + poGross(x.po), 0);
   const TK = porDesk(), SEL = F.poMailSel || (F.poMailSel = {}), nSel = Object.keys(SEL).length, allOn = P.items.length && P.items.every(x => SEL[x.po.id]);
   const body = P.items.map(({po, st}) => `<tr class="clk${F.poLast === po.id ? ' sel' : ''}" data-act="poOpen" data-id="${esc(po.id)}" tabindex="0" title="Open this purchase order">${TK ? `<td class="c"><input type="checkbox" class="potk" data-id="${esc(po.id)}" ${SEL[po.id] ? 'checked' : ''} aria-label="Tick ${esc(po.no)} to mail it" style="width:18px;height:18px"></td>` : ''}<td class="nowrap">${esc(fmtD(po.date))}</td><td class="mono nowrap"><b>${esc(po.no)}</b>${poMailTag(po)}</td><td class="wrap">${esc(po.supName)}</td><td>${esc(compOf(po.comp) || '—')}</td><td>${poEx(po) ? esc(poEx(po)) : '<span class="mut">Not mapped</span> ' + mapSupLink(po.supName, po.supGst)}</td><td class="mono">${esc(po.enq || '')}</td><td class="r num">${inr(poGross(po))}</td><td>${poPill(st)}</td><td class="nowrap">${poRowActs(po)}</td></tr>`).join('');
@@ -1943,7 +1946,7 @@ function gmTot(x, L, only, sx){ const G = L.filter(l => !l.svc), ok = G.filter(l
   const sale = r2(G.reduce((a, l) => a + l.sale, 0)), cost = r2(ok.reduce((a, l) => a + l.cost, 0)), saleOk = r2(ok.reduce((a, l) => a + l.sale, 0)), m = r2(saleOk - cost);
   return {x, L, sx, px:[...new Set(L.map(l => l.pex).filter(Boolean))].join(', '), sale, saleOk, cost, m, ex:r2(L.reduce((a, l) => a + (+l.exp || 0), 0)), get net(){ return r2(this.m - this.ex); }, chg:only, auto:L.some(l => l.auto), pct:saleOk ? m / saleOk * 100 : 0, miss:G.length - ok.length, svc:L.length - G.length, svcAmt:r2(L.filter(l => l.svc).reduce((a, l) => a + l.sale, 0))}; }
 // filtering on Purchase executive keeps only that person's products in the invoice, so the sale, cost and margin are theirs alone
-const gmPart = (r, pf) => { const L = r.L.filter(l => String(l.pex || '').toLowerCase().includes(pf)); return L.length ? Object.assign(gmTot(r.x, L, r.chg, r.sx), {ar:r.ar, part:L.length < r.L.length, all:r.L.length}) : null; };
+const gmPart = (r, pf) => { const L = r.L.filter(l => String(l.pex || '').toLowerCase().replace(SQX, '').includes(sq(pf))); return L.length ? Object.assign(gmTot(r.x, L, r.chg, r.sx), {ar:r.ar, part:L.length < r.L.length, all:r.L.length}) : null; };
 const gmExpTds = (l, mm) => `<td class="r num">${l.exp ? inr(l.exp) : '—'}</td><td class="r num">${mm == null ? '—' : `<b class="${mm - (l.exp || 0) < 0 ? 'neg' : ''}">${inr(r2(mm - (l.exp || 0)))}</b>`}</td>`;
 /* Gross Margin, main Admin only (Santhosh 10-12-2026): Sales executive, Purchase executive and Area are drop-downs. A choice is saved on
    the customer (Customer List: exec / pexLabel / area), so the customer form, Outstanding, Billing, the dashboards, mails and every
@@ -2175,7 +2178,7 @@ function viewGM(){
 function viewPORep(){
   const q = (F.prq || '').trim().toLowerCase(), fs = F.prs || '', fp = F.prp || '', ff = F.prf || '', ft = F.prt || '', fT = F.prT || '';
   let R = poRepRows(); const sups = [...new Set(R.map(r => r.po.supName).filter(Boolean))].sort();
-  R = R.filter(r => (!fT || compOf(r.po.comp) === fT) && (!fs || r.lst === fs) && (!fp || r.po.supName === fp) && (!ff || r.po.date >= ff) && (!ft || r.po.date <= ft) && (!q || [r.po.no, r.po.supName, r.l.enq, r.po.enq, r.l.name, itemLbl(r.l.item), ...r.l.grns].join(' ').toLowerCase().includes(q)));
+  R = R.filter(r => (!fT || compOf(r.po.comp) === fT) && (!fs || r.lst === fs) && (!fp || r.po.supName === fp) && (!ff || r.po.date >= ff) && (!ft || r.po.date <= ft) && (!q || [r.po.no, r.po.supName, r.l.enq, r.po.enq, r.l.name, itemLbl(r.l.item), ...r.l.grns].join(' ').toLowerCase().replace(SQX, '').includes(sq(q))));
   const P = pg(R, 'porep', 15), T = k => R.reduce((a, r) => a + (+k(r) || 0), 0);
   const body = P.items.map(r => `<tr><td class="mono nowrap">${esc(r.po.no)}</td><td>${esc(fmtD(r.po.date))}</td><td>${esc(compOf(r.po.comp) || '—')}</td><td class="wrap">${esc(r.po.supName)}</td><td class="mono">${esc(r.l.enq || r.po.enq || '')}</td><td class="wrap">${esc(r.l.item ? itemLbl(r.l.item) : r.l.name)}</td><td class="r num">${qtyF(+r.l.qty || 0)}</td><td class="r num">${qtyF(r.l.recv)}</td><td class="r num" style="font-weight:700;color:${r.diff > 0 ? '#b42318' : r.diff < 0 ? '#92400e' : 'inherit'}">${r.diff > 0 ? '+' : ''}${qtyF(r.diff)}</td><td class="r num">${r.diff ? inr(r.dv) : ''}</td><td class="mono wrap">${esc(r.l.grns.join(', '))}</td><td class="wrap">${esc(r.l.why.join(', '))}</td><td>${poPill(r.lst)}</td><td class="nowrap">${r.l.i === 0 ? poActs(r.po) : ''}</td></tr>`).join('');
   return `<div class="head"><div><h1>PO vs Received</h1><p class="sub">Every purchase order line: PO quantity, quantity received in GRNs, and the difference (+ more than the PO, − still pending)</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="go" data-k="po_new">+ Create Purchase Order</button>${XB('xPoRep')}</div></div>
@@ -2872,7 +2875,7 @@ function viewClosing(){
   const asOf = /^\d{4}-\d{2}-\d{2}$/.test(F.csAsOf || '') ? F.csAsOf : '';   // Closing stock as on a date (Santhosh, 02-12-2026)
   const st = stockMap(null, null, asOf), q = (F.csq || '').trim().toLowerCase(), nm = (col, id) => D[col].get(id)?.name || '';
   const list = [...D.inv_items.values()].map(x => ({x, s:st.get(x.id) || {q:0, v:0, rate:0}})).filter(r => r.s.q > 0 || F.csall).filter(r => (!F.cscat || r.x.cat === F.cscat) && (!F.csbr || r.x.brand === F.csbr) && (!F.cscomp || compOf(r.x.comp) === F.cscomp))
-    .filter(r => !q || [r.x.part, r.x.name, nm('inv_cats', r.x.cat), nm('inv_subs', r.x.sub), nm('inv_brands', r.x.brand), compOf(r.x.comp)].join(' ').toLowerCase().includes(q))
+    .filter(r => !q || [r.x.part, r.x.name, nm('inv_cats', r.x.cat), nm('inv_subs', r.x.sub), nm('inv_brands', r.x.brand), compOf(r.x.comp)].join(' ').toLowerCase().replace(SQX, '').includes(sq(q)))
     .filter(r => cfOk('cls', [r.x.part, r.x.name, nm('inv_cats', r.x.cat), nm('inv_subs', r.x.sub), nm('inv_brands', r.x.brand), compOf(r.x.comp) || '—', qtyF(r.s.q) + ' ' + (D.inv_units.get(r.x.unit)?.unit || '') + ' ' + r.s.q, inr(r.s.q > 0 ? r.s.v / r.s.q : r.s.rate), inr(r.s.v) + ' ' + Math.round(r.s.v)]))
     .sort((a, b) => String(a.x.part).localeCompare(String(b.x.part)));
   const tq = list.reduce((a, r) => a + r.s.q, 0), tv = list.reduce((a, r) => a + r.s.v, 0), unit = x => D.inv_units.get(x.unit)?.unit || '';
@@ -2913,7 +2916,7 @@ function regHTML0(m, title, sub, newBtns, opts = {}){
   const partiesAll = [...new Set(docs.map(party).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const itemsAll = [...new Set(docs.flatMap(d => (d.lines || []).map(l => l.item)).filter(x => D.inv_items.has(x)))].sort((a, b) => itemLbl(a).localeCompare(itemLbl(b)));
   docs = docs.filter(d => (!fFrom || String(dt(d)) >= fFrom) && (!fTo || String(dt(d)) <= fTo) && (!fParty || party(d) === fParty) && (!fEx || d.exec === fEx) && (!fItem || (d.lines || []).some(l => l.item === fItem)))
-  docs = docs.filter(d => !q || [no(d), party(d), m === 'mi' ? d.invNo : '', ...(d.lines || []).map(l => itemLbl(l.item))].join(' ').toLowerCase().includes(q))
+  docs = docs.filter(d => !q || [no(d), party(d), m === 'mi' ? d.invNo : '', ...(d.lines || []).map(l => itemLbl(l.item))].join(' ').toLowerCase().replace(SQX, '').includes(sq(q)))
     .sort((a, b) => String(dt(b)).localeCompare(String(dt(a))) || String(no(b)).localeCompare(String(no(a))));
   const ex = opts.extra || [];
   // a filter box above every column (Santhosh 18-12-2026)
@@ -3473,7 +3476,7 @@ function viewStock(){
   if (F.stkI) return viewStockItem(F.stkI);
   const q = (F.stq || '').trim().toLowerCase(), nm = (col, id) => D[col].get(id)?.name || '';
   const stkCells = x => [x.part, x.name, nm('inv_brands', x.brand), nm('inv_cats', x.cat), nm('inv_subs', x.sub), compOf(x.comp)];
-  const used = stockMap(), list = [...D.inv_items.values()].filter(x => used.has(x.id)).filter(x => cfOk('stk', stkCells(x))).filter(x => !q || [x.name, x.part, x.code, nm('inv_brands', x.brand), nm('inv_cats', x.cat), nm('inv_subs', x.sub)].join(' ').toLowerCase().includes(q)).sort((a, b) => String(a.part).localeCompare(String(b.part)));
+  const used = stockMap(), list = [...D.inv_items.values()].filter(x => used.has(x.id)).filter(x => cfOk('stk', stkCells(x))).filter(x => !q || [x.name, x.part, x.code, nm('inv_brands', x.brand), nm('inv_cats', x.cat), nm('inv_subs', x.sub)].join(' ').toLowerCase().replace(SQX, '').includes(sq(q))).sort((a, b) => String(a.part).localeCompare(String(b.part)));
   const P = pg(list, 'stklist', 50);
   const body = P.items.map(x => `<tr class="clk${F.stkLast === x.id ? ' sel' : ''}" data-act="stkOpen" data-id="${esc(x.id)}" tabindex="0" title="Show in / out details"><td class="mono">${esc(x.part)}</td><td class="wrap"><b>${esc(x.name)}</b></td><td>${esc(nm('inv_brands', x.brand))}</td><td>${esc(nm('inv_cats', x.cat))}</td><td>${esc(nm('inv_subs', x.sub))}</td><td>${compOf(x.comp) ? esc(compOf(x.comp)) : '<span class="mut">—</span>'}</td><td class="nowrap">${canMEdit() ? `<button class="btn sm" data-act="stkEdit" data-id="${esc(x.id)}">Edit</button>` : ''}${isAdm() ? ` <button class="btn sm dng" data-act="invDel" data-id="${esc(x.id)}">Delete</button>` : ''}</td></tr>`).join('');
   return `<div class="head"><div><h1>Stock List</h1><p class="sub">${list.length} stock items · click one to see month-wise in, out and closing stock</p></div>${XB('xStock')}${canStock() ? NEWITEM() : ''}</div>
@@ -3735,7 +3738,7 @@ function viewAvReg0(m){
   const parties = [...new Set(L.map(x => x.party).filter(Boolean))].sort();
   const cust = m === 'so' || m === 'si' || m === 'cn', tm = x => cust ? partyTeam(x.party) : null, exN = x => cust ? (uname(tm(x).exec) || tm(x).label || '') : (supExecName(x.party, x.gstin) || '');
   const avCells = x => [fmtD(x.date), x.no, VTYPE[x._m], x.party, ...(cust ? [tm(x).area || ''] : []), exN(x), x.ref || '', x.enq || '', inr(x._sg * avTot(x).tx) + ' ' + x._sg * avTot(x).tx, inr(x._sg * avTot(x).total) + ' ' + x._sg * avTot(x).total];
-  L = L.filter(x => cfDateOk('av' + m, x.date) && cfOk('av' + m, avCells(x)) && (!fp || x.party === fp) && (!q || [x.no, x.party, x.ref, x.enq, ...(x.lines || []).map(l => l.name)].join(' ').toLowerCase().includes(q))).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.no).localeCompare(String(a.no), undefined, {numeric:true})); // oldest first: 1, 2, 3… (Santhosh, 02-12-2026)
+  L = L.filter(x => cfDateOk('av' + m, x.date) && cfOk('av' + m, avCells(x)) && (!fp || x.party === fp) && (!q || [x.no, x.party, x.ref, x.enq, ...(x.lines || []).map(l => l.name)].join(' ').toLowerCase().replace(SQX, '').includes(sq(q)))).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.no).localeCompare(String(a.no), undefined, {numeric:true})); // oldest first: 1, 2, 3… (Santhosh, 02-12-2026)
   const P = pg(L, 'av' + m, 15), tot = L.reduce((a, x) => a + x._sg * avTot(x).total, 0), ttx = L.reduce((a, x) => a + x._sg * avTot(x).tx, 0);
   const body = P.items.map(x => `<tr class="clk${F['avLast_' + m] === x.id ? ' sel' : ''}" data-act="avOpen" data-m="${x._m}" data-id="${esc(x.id)}" tabindex="0"${x._sg < 0 ? ' style="background:#fff4f2"' : ''}><td class="nowrap">${m === 'si' && isAdm() ? `<input type="checkbox" class="simsel" data-id="${esc(x._m + ':' + x.id)}" ${(F.siSel || new Set()).has(x._m + ':' + x.id) ? 'checked' : ''} aria-label="Select ${esc(x.no)}" style="margin-right:6px">` : ''}${esc(fmtD(x.date))}</td><td class="mono nowrap"><b>${esc(x.no)}</b>${m === 'si' && isAdm() ? (x.mgrMailed ? `<div style="font-size:11px;color:var(--good);font-family:inherit" title="${esc((x.mgrMailed.to || []).join(', '))}">✉ Mail sent ${esc(fmtD(String(x.mgrMailed.at).slice(0, 10)))} ${esc(new Date(x.mgrMailed.at).toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit'}))}${x.mgrMailed.sends > 1 ? ' (' + x.mgrMailed.sends + '×)' : ''}</div>` : '<div style="font-size:11px;color:var(--ink2);font-family:inherit">✉ Mail not sent</div>') : ''}</td><td>${x._sg < 0 ? `<span class="pill bad">${VTYPE[x._m]}</span>` : esc(VTYPE[x._m])}</td><td class="wrap">${esc(x.party)}</td>${cust ? `<td>${avCustSel(x.party, 'ar', tm(x).area, m) || esc(tm(x).area || '—')}</td><td>${avCustSel(x.party, 'sx', exN(x), m) || esc(exN(x) || '—')}</td>` : `<td>${(() => { const e = supExecName(x.party, x.gstin); return e ? esc(e) : isAdm() ? avSupSel(x.party, x.gstin, e) : e === '' ? '<span class="mut">Not mapped</span> ' + mapSupLink(x.party, x.gstin) : '<span class="mut">Not in Supplier List</span> ' + mapSupLink(); })()}</td>`}<td class="mono">${esc(x.ref || '')}</td><td class="mono">${esc(x.enq || '')}</td><td class="r num">${inr(x._sg * avTot(x).tx)}</td><td class="r num">${inr(x._sg * avTot(x).total)}</td><td class="nowrap">${avActs(x._m, x)}</td></tr>`).join('');
   return `<div class="head"><div><h1>${K.reg}</h1><p class="sub">${BS ? `${m === 'si' ? 'Sales invoices and credit notes' : 'Purchase invoices and debit notes'} (minus) · net taxable value ${inr(ttx)} · ${COS[curCo()].name}` : `${L.length} ${K.one.toLowerCase()}${L.length === 1 ? '' : 's'} in ${COS[curCo()].name} · records only, no stock effect`}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${execRO() ? '' : `<button class="btn pri" data-act="go" data-k="${K.newK}">+ Create ${K.one}</button>`}${!execRO() && (canStock() || (canPur() && ['pi', 'dn'].includes(m))) ? `<label class="btn" for="${m}_xmlr" style="cursor:pointer">📄 Import Tally XML</label><input id="${m}_xmlr" class="avxml" data-m="${m}" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : ''}<button class="btn" data-act="${BS ? 'netX' : 'avExport'}" data-m="${m}">Export Excel</button>${m === 'si' && isAdm() ? `<label class="btn" style="cursor:pointer"><input type="checkbox" class="simall" data-ids="${esc(P.items.map(x => x._m + ':' + x.id).join(','))}" ${P.items.length && P.items.every(x => (F.siSel || new Set()).has(x._m + ':' + x.id)) ? 'checked' : ''}> Select page</label><button class="btn ${(F.siSel || new Set()).size ? 'pri' : ''}" data-act="siMgr" ${(F.siSel || new Set()).size ? '' : 'disabled'}>✉ Send to managers${(F.siSel || new Set()).size ? ' (' + F.siSel.size + ')' : ''}</button>` : ''}</div></div>
@@ -4108,7 +4111,7 @@ function viewAcReg0(t){
   const q = (F['acq_' + t] || '').trim().toLowerCase(), fp = (F['acp_' + t] || '').trim().toLowerCase(), fb = F['acb_' + t] || '', fa = F['aca_' + t] || '';
   const bankOf = x => ((x.lines || []).find(l => l.bank) || {}).ledger || '', AR = t === 'rcpt' ? rcptAreaFn() : () => '';
   const all = [...D[K.col].values()].filter(x => x.co === co), banks = [...new Set(all.map(bankOf).filter(Boolean))].sort(), areas = t === 'rcpt' ? [...new Set(all.map(AR).filter(Boolean))].sort() : [];
-  const L = all.filter(x => cfDateOk('ac' + t, x.date) && (!fp || acParty(x).toLowerCase().includes(fp)) && (!fb || bankOf(x) === fb) && (!fa || (fa === '—' ? !AR(x) : AR(x) === fa)) && (!q || [x.no, acParty(x), x.narration, bankOf(x), AR(x), ...(x.lines || []).flatMap(l => (l.enq || []).map(e => e.no + ' ' + e.rmk))].join(' ').toLowerCase().includes(q))).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.no).localeCompare(String(a.no), undefined, {numeric:true}));
+  const L = all.filter(x => cfDateOk('ac' + t, x.date) && (!fp || acParty(x).toLowerCase().replace(SQX, '').includes(sq(fp))) && (!fb || bankOf(x) === fb) && (!fa || (fa === '—' ? !AR(x) : AR(x) === fa)) && (!q || [x.no, acParty(x), x.narration, bankOf(x), AR(x), ...(x.lines || []).flatMap(l => (l.enq || []).map(e => e.no + ' ' + e.rmk))].join(' ').toLowerCase().replace(SQX, '').includes(sq(q)))).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.no).localeCompare(String(a.no), undefined, {numeric:true}));
   const P = pg(L, 'acreg_' + t, 15), tot = r2(L.reduce((a, x) => a + (+x.total || 0), 0)), R = F['acRes_' + t];
   // mailing receipts: Admin only (Santhosh, 02-12-2026)
   const RM = t === 'rcpt' && isAdm(), SEL = F.rcSel || (F.rcSel = new Set()), AC = t === 'rcpt';
@@ -4152,14 +4155,14 @@ function enqExpRows(co){
 function enqExpDef(){ if (F.cff_enqx === undefined && F.cft_enqx === undefined){ const d = new Date(TODAY + 'T00:00:00'), y = d.getFullYear(), m = d.getMonth(), fy = m >= 3 ? y : y - 1;
   F.cff_enqx = `${fy}-04-01`; F.cft_enqx = `${y}-${String(m + 1).padStart(2, '0')}-${String(new Date(y, m + 1, 0).getDate()).padStart(2, '0')}`; } }
 function enqExpList(){ enqExpDef(); const co = curCo(), all = enqExpRows(co), q = (F.enqx_q || '').trim().toLowerCase(), fe = (F.enqx_e || '').trim().toLowerCase(), ft = F.enqx_t || '';
-  return {co, all, ft, L:all.filter(x => cfDateOk('enqx', x.date) && (!ft || x.t === ft) && (!fe || String(x.enq).toLowerCase().includes(fe)) && (!q || [x.no, x.led, x.enq, x.rmk].join(' ').toLowerCase().includes(q)))}; }
+  return {co, all, ft, L:all.filter(x => cfDateOk('enqx', x.date) && (!ft || x.t === ft) && (!fe || String(x.enq).toLowerCase().replace(SQX, '').includes(sq(fe))) && (!q || [x.no, x.led, x.enq, x.rmk].join(' ').toLowerCase().replace(SQX, '').includes(sq(q))))}; }
 const ENQXACT = { xEnqExp:() => { const {co, L} = enqExpList(); if (!L.length) return toast('Nothing to export for these filters.');
   exportSheet('Enquiry_wise_Expense_' + COS[co].name, 'Enquiry-wise Expense', ['Date', 'Vch No', 'Vch Type', 'Particulars (Ledger)', 'Order / Enq No', 'Amount', 'Remarks'],
     L.map(x => [fmtD(x.date), x.no, x.nm, x.led, x.enq, x.amt, x.rmk]), [13, 10, 10, 30, 14, 13, 44]); } };
 function viewEnqExp(){
   enqExpDef();
   const co = curCo(), all = enqExpRows(co), q = (F.enqx_q || '').trim().toLowerCase(), fe = (F.enqx_e || '').trim().toLowerCase(), ft = F.enqx_t || '';
-  const L = all.filter(x => cfDateOk('enqx', x.date) && (!ft || x.t === ft) && (!fe || String(x.enq).toLowerCase().includes(fe)) && (!q || [x.no, x.led, x.enq, x.rmk].join(' ').toLowerCase().includes(q)));
+  const L = all.filter(x => cfDateOk('enqx', x.date) && (!ft || x.t === ft) && (!fe || String(x.enq).toLowerCase().replace(SQX, '').includes(sq(fe))) && (!q || [x.no, x.led, x.enq, x.rmk].join(' ').toLowerCase().replace(SQX, '').includes(sq(q))));
   const P = pg(L, 'enqx', 50), tot = r2(L.reduce((a, x) => a + x.amt, 0)), nEnq = new Set(L.map(x => pkc(x.enq))).size;
   const body = P.items.map(x => `<tr class="clk" data-act="ledVch" data-a="${x.t}" data-id="${esc(x.id)}" tabindex="0"><td>${fmtD(x.date)}</td><td class="mono"><b>${esc(x.no)}</b></td><td>${x.nm}</td><td class="wrap">${esc(x.led)}</td><td class="mono"><b>${esc(x.enq)}</b></td><td class="r num">${inr(x.amt)}</td><td class="wrap">${esc(x.rmk)}</td></tr>`).join('');
   return `<div class="head"><div><h1>Enquiry-wise Expense</h1><p class="sub">${COS[co].name} · Payment and Journal entries with an Order / Enquiry No (Tally Additional Details) · click a row to open its voucher</p></div><button class="btn" data-act="xEnqExp">Export Excel</button></div>
@@ -4840,10 +4843,10 @@ function grpTree(co){
 }
 function viewGroups(){
   const co = curCo(), T = grpTree(co), q = (F.grpq || '').trim().toLowerCase(), open = F.gpOpen || (F.gpOpen = {}), hasMap = !!((D.meta.get('ledgroups_' + co) || {}).map);
-  const hit = nd => !q || nd.name.toLowerCase().includes(q) || nd.leds.some(L => L.name.toLowerCase().includes(q)) || [...nd.kids.values()].some(hit);
+  const hit = nd => !q || nd.name.toLowerCase().replace(SQX, '').includes(sq(q)) || nd.leds.some(L => L.name.toLowerCase().replace(SQX, '').includes(sq(q))) || [...nd.kids.values()].some(hit);
   const rows = [], walk = (nd, depth, key) => {
     if (!hit(nd)) return;
-    const k = key + '>' + lgKey(nd.name), kids = [...nd.kids.values()].filter(hit).sort((a, b) => a.name.localeCompare(b.name)), leds = nd.leds.filter(L => !q || L.name.toLowerCase().includes(q) || nd.name.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
+    const k = key + '>' + lgKey(nd.name), kids = [...nd.kids.values()].filter(hit).sort((a, b) => a.name.localeCompare(b.name)), leds = nd.leds.filter(L => !q || L.name.toLowerCase().replace(SQX, '').includes(sq(q)) || nd.name.toLowerCase().replace(SQX, '').includes(sq(q))).sort((a, b) => a.name.localeCompare(b.name));
     const isOpen = !!q || !!open[k], has = kids.length + leds.length;
     rows.push(`<tr class="${depth === 0 ? 'ttop' : ''}"><td style="padding-left:${10 + depth * 20}px">${has ? `<button class="btn sm sec" data-act="gpTog" data-k="${esc(k)}" aria-expanded="${isOpen}" style="min-width:28px;padding:2px 6px;margin-right:6px">${isOpen ? '−' : '+'}</button>` : '<span style="display:inline-block;width:34px"></span>'}<b>${esc(nd.name)}</b></td><td class="mut" style="font-size:12.5px">${nd.kids.size ? nd.kids.size + ' group' + (nd.kids.size === 1 ? '' : 's') : ''}</td><td class="r">${nd.n || ''}</td></tr>`);
     if (!isOpen) return;
@@ -4856,7 +4859,7 @@ function viewGroups(){
   ${!hasMap ? `<div class="note" style="margin-bottom:10px">The group tree is not loaded yet, so groups you made are under <b>Groups not placed yet</b>. Load it once: TallyPrime → Chart of Accounts → <b>Groups</b> → Alt+E (Export) → Format <b>XML (Data Interchange)</b>, then Accounts → Ledgers → Import Tally ledgers (XML) and pick that file.</div>` : ''}
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="grpq" data-f="grpq" type="search" placeholder="Group or ledger name" value="${esc(F.grpq || '')}" autocomplete="off"></label></div>
   <div class="tw"><table><thead><tr><th>Group / Ledger</th><th>Sub groups</th><th class="r">Ledgers</th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="3" class="empty">No group matches.</td></tr>'}</tbody></table></div>
-  ${loose.length ? `<h2 style="margin:18px 0 6px">Groups not placed yet (${loose.length})</h2><p class="mut" style="margin:0 0 8px">Their parent group is not known here yet.</p><div class="tw"><table><thead><tr><th>Group / Ledger</th><th></th><th class="r">Ledgers</th></tr></thead><tbody>${loose.map(nd => { const k = '?>' + lgKey(nd.name), op = !!q || !!open[k], leds = nd.leds.filter(L => !q || L.name.toLowerCase().includes(q) || nd.name.toLowerCase().includes(q));
+  ${loose.length ? `<h2 style="margin:18px 0 6px">Groups not placed yet (${loose.length})</h2><p class="mut" style="margin:0 0 8px">Their parent group is not known here yet.</p><div class="tw"><table><thead><tr><th>Group / Ledger</th><th></th><th class="r">Ledgers</th></tr></thead><tbody>${loose.map(nd => { const k = '?>' + lgKey(nd.name), op = !!q || !!open[k], leds = nd.leds.filter(L => !q || L.name.toLowerCase().replace(SQX, '').includes(sq(q)) || nd.name.toLowerCase().replace(SQX, '').includes(sq(q)));
     return `<tr><td><button class="btn sm sec" data-act="gpTog" data-k="${esc(k)}" aria-expanded="${op}" style="min-width:28px;padding:2px 6px;margin-right:6px">${op ? '−' : '+'}</button><b>${esc(nd.name)}</b></td><td></td><td class="r">${nd.n}</td></tr>` + (op ? leds.map(L => `<tr class="clk" data-act="gpLed" data-id="${esc(L.id)}" tabindex="0"><td style="padding-left:64px">${esc(L.name)}</td><td class="mut" style="font-size:12.5px">Ledger · ${LED_KIND[L.kind] || ''}</td><td></td></tr>`).join('') : ''); }).join('')}</tbody></table></div>` : ''}`;
 }
 const GPACT = {
@@ -4893,7 +4896,7 @@ function viewLedgers(){
   if (F.ledI && D.ledgers.get(F.ledI)) return viewLedger(D.ledgers.get(F.ledI));
   const co = curCo(), q = (F.ledq || '').trim().toLowerCase(), kd = F.ledk || '';
   const all = [...D.ledgers.values()].filter(x => x.co === co);
-  const list = all.filter(x => (!kd || x.kind === kd) && (!q || [x.name, x.group, x.gstin, x.addr1, x.addr2, x.addr3].join(' ').toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name));
+  const list = all.filter(x => (!kd || x.kind === kd) && (!q || [x.name, x.group, x.gstin, x.addr1, x.addr2, x.addr3].join(' ').toLowerCase().replace(SQX, '').includes(sq(q)))).sort((a, b) => a.name.localeCompare(b.name));
   const P = pg(list, 'ledlist', 50), tot = list.reduce((a, x) => a + (+x.opening || 0), 0);
   const R = F.ledRes, note = R ? `<div class="note ${R.bad ? '' : 'good'}" style="margin-bottom:10px">${esc(R.msg)}</div>` : '';
   const imp = canLedEdit() ? `<button class="btn pri" data-act="ledXmlPick">📄 Import Tally ledgers / groups (XML)</button><label class="btn" for="led_open" style="cursor:pointer" title="Tally: Trial Balance as on 31-March (Alt+E, XML) and/or Bills Receivable/Payable as on 31-March (Alt+E, XML). You can pick both files together.">📥 Import opening (${fmtD(FY_START)})</label><input id="led_open" type="file" multiple accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">` : '';
@@ -5001,7 +5004,7 @@ function expListHTML(items, co){
 const expPersonHTML = (items, filt) => expTwo(co => expListHTML(filt(items.filter(x => x.co === co)), co));
 function viewExpPend(){
   const q = (F.expq || '').trim().toLowerCase(), only = F.expu || '';
-  const filt = it => it.filter(x => !q || [fmtD(x.date), x.date, x.part, x.no, String(x.amt)].join(' ').toLowerCase().includes(q));
+  const filt = it => it.filter(x => !q || [fmtD(x.date), x.date, x.part, x.no, String(x.amt)].join(' ').toLowerCase().replace(SQX, '').includes(sq(q)));
   const tiles = items => `<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">${[['This month (' + esc(expMon()) + ')', expSum(items, '', 1)], ['Overall pending', expSum(items)], ...expCOS.map(co => [COS[co].name + ' overall', expSum(items, co)])].map(([l, v]) => `<div class="card" style="flex:1;min-width:160px">${expTile(l, v)}</div>`).join('')}</div>`;
   const search = `<div class="bar sfb"><label class="sf"><span>Search</span><input id="expq" data-f="expq" type="search" placeholder="Date, particulars, amount" value="${esc(F.expq || '')}" autocomplete="off"></label>`;
   if (!expMulti()){
@@ -5012,7 +5015,7 @@ function viewExpPend(){
   const sel = `<label class="sf"><span>Person</span><select data-f="expu"><option value="">All (${P.length})</option>${P.map(p => `<option value="${esc(p.id)}" ${only === p.id ? 'selected' : ''}>${esc(p.name)} – ${inr(p.total)}</option>`).join('')}</select></label></div>`;
   // name-wise list first; a click on a name opens that person's full list (Santhosh 18-12-2026)
   if (!only){
-    const R = P.filter(p => !q || String(p.name).toLowerCase().includes(q)), c = (p, co, m) => { const v = expSum(p.items, co, m); return v ? inr(v) : '—'; };
+    const R = P.filter(p => !q || String(p.name).toLowerCase().replace(SQX, '').includes(sq(q))), c = (p, co, m) => { const v = expSum(p.items, co, m); return v ? inr(v) : '—'; };
     const rows = R.map(p => `<tr class="clk" data-act="expPerson" data-u="${esc(p.id)}" tabindex="0"><td><b>${esc(p.name)}</b></td><td class="r num">${c(p, 'E', 1)}</td><td class="r num">${c(p, 'E')}</td><td class="r num">${c(p, 'B', 1)}</td><td class="r num">${c(p, 'B')}</td><td class="r num"><b>${inr(expSum(p.items))}</b></td></tr>`).join('');
     const tot = (co, m) => inr(expSum(R.flatMap(p => p.items), co, m));
     return `<div class="head"><div><h1>Pending Vouchers</h1><p class="sub">Expense advances paid (Tally ledgers "… Exp Adv") for which the vouchers are not given yet. Click a name to see the full list.</p></div><div>${XB('xExpPend')}</div></div>${tiles(all)}
@@ -5076,7 +5079,7 @@ function viewCusOut(){
   const SFC = [['area', 'Area', x => x.area], ['date', 'Date', x => fmtD(x.date)], ['ref', 'Ref No', x => x.ref], ['party', 'Party Name', x => x.party], ['amt', 'Pending Amount', x => inr(x.bal) + ' ' + x.bal], ['due', 'Due on', x => x.due ? fmtD(x.due) : ''], ['od', 'Overdue Days', x => x.od ? String(x.od) : '']];
   // Ledger-wise (one row per customer, total pending) or Invoice-wise (one row per bill) – Santhosh, 03-12-2026
   const LW = F.coMode === 'led', SFS = LW ? SFC.filter(([k]) => ['area', 'party', 'amt'].includes(k)) : SFC;
-  const fOk = x => SFS.every(([k, , g]) => { const v = (F['cs_' + k] || '').trim().toLowerCase(); return !v || String(g(x) || '').toLowerCase().includes(v); });
+  const fOk = x => SFS.every(([k, , g]) => { const v = (F['cs_' + k] || '').trim().toLowerCase(); return !v || String(g(x) || '').toLowerCase().replace(SQX, '').includes(sq(v)); });
   const inArea = all.filter(x => cur === 'All' || x.area === cur);
   let L;
   if (LW){ const G = new Map(); inArea.forEach(x => { const g = G.get(x.lid) || {lid:x.lid, area:x.area, party:x.party, bal:0, n:0, od:0}; g.bal = r2(g.bal + x.bal); g.n++; g.od = Math.max(g.od, x.od || 0); G.set(x.lid, g); });
@@ -5700,10 +5703,10 @@ function filtered(){
   if (F.aging) rows = rows.filter(e => bucketOf(e) === F.aging);
   if (F.exec) rows = rows.filter(e => (F.exec === '_none' ? !e.assignedTo : e.assignedTo === F.exec));
   if (F.issues) rows = rows.filter(e => issuesOf(e).length);
-  SF.forEach(([k]) => { if (DRS[k]) return; const q = (F['c_' + k] || '').trim().toLowerCase(); if (q) rows = rows.filter(e => SFV[k](e).toLowerCase().includes(q)); });
+  SF.forEach(([k]) => { if (DRS[k]) return; const q = (F['c_' + k] || '').trim().toLowerCase(); if (q) rows = rows.filter(e => SFV[k](e).toLowerCase().replace(SQX, '').includes(sq(q))); });
   DRK.forEach(k => { const [, kf, kt, g] = DRS[k]; if (F[kf] || F[kt]) rows = rows.filter(e => inRng(g(e), F[kf], F[kt])); });
   const q = F.q.trim().toLowerCase();
-  if (q) rows = rows.filter(e => (e.party + ' ' + (e.ref||'') + ' ' + (e.lastRemark||'')).toLowerCase().includes(q));
+  if (q) rows = rows.filter(e => (e.party + ' ' + (e.ref||'') + ' ' + (e.lastRemark||'')).toLowerCase().replace(SQX, '').includes(sq(q)));
   return rows;
 }
 function viewOutstanding(){
@@ -5733,7 +5736,7 @@ function viewParties(){
   const rows = active(scoped()); const m = {};
   rows.forEach(e => { const p = m[e.party] = m[e.party] || {party:e.party, subs:new Set(), n:0, amt:0, over:0, maxOd:null, next:'', ids:[]}; p.subs.add(e.sub); p.n++; p.amt += e.amount; if (od(e) > 0) p.over += e.amount; const o = od(e); if (o != null && (p.maxOd == null || o > p.maxOd)) p.maxOd = o; if (e.nextFu && (!p.next || e.nextFu < p.next)) p.next = e.nextFu; });
   const q = F.pq.trim().toLowerCase();
-  let list = Object.values(m).filter(p => !q || p.party.toLowerCase().includes(q)).sort((a,b) => b.amt - a.amt);
+  let list = Object.values(m).filter(p => !q || p.party.toLowerCase().replace(SQX, '').includes(sq(q))).sort((a,b) => b.amt - a.amt);
   const body = list.map(p => `<tr data-act="goParty" data-k="${esc(p.party)}"><td>${esc(p.party)}</td><td>${esc([...p.subs].join(', '))}</td><td class="r num">${p.n}</td><td class="r num">${money(p.amt)}</td><td class="r num">${money(p.over)}</td><td class="r num">${p.maxOd > 0 ? p.maxOd + ' d' : '—'}</td><td>${p.next ? fmtD(p.next) : '—'}</td></tr>`).join('');
   return `<div class="head"><div><h1>Parties</h1><p class="sub">All open invoices grouped by customer. Click a party to see its invoices.</p></div></div>
   <div class="bar"><input id="pq" data-f="pq" type="search" placeholder="Search party" value="${esc(F.pq)}" style="min-width:230px"></div>
@@ -5930,7 +5933,7 @@ function viewDlvSO(){
   soFillExec([...D.mat_so.values()].filter(so => String(so.date || '') >= SO_PEND_FROM));
   const q = (F.dsq || '').trim().toLowerCase(), ex = F.dsx || '', all = soPending(), X = F.dsoX || (F.dsoX = {});
   const dsoCells = x => [fmtD(x.so.date) + ' ' + (x.so.date || ''), x.so.no, x.so.party, [...new Set(x.L.map(l => l.enq).filter(Boolean))].join(', ') + ' ' + x.L.map(l => l.name).join(' '), uname(soOwner(x.so)) || '', x.L.length, money(x.val) + ' ' + x.val, money(x.balV) + ' ' + x.balV];
-  const list = all.filter(x => (!ex || soOwner(x.so) === ex) && cfOk('dso', dsoCells(x)) && (!q || [x.so.no, x.so.party, x.so.enq, x.so.refNo, ...x.L.map(l => l.enq + ' ' + l.name)].join(' ').toLowerCase().includes(q))), P = pg(list, 'dlvso', 15);
+  const list = all.filter(x => (!ex || soOwner(x.so) === ex) && cfOk('dso', dsoCells(x)) && (!q || [x.so.no, x.so.party, x.so.enq, x.so.refNo, ...x.L.map(l => l.enq + ' ' + l.name)].join(' ').toLowerCase().replace(SQX, '').includes(sq(q)))), P = pg(list, 'dlvso', 15);
   const tot = list.reduce((a, x) => a + x.balV, 0), execsIn = [...new Set(all.map(x => soOwner(x.so)).filter(Boolean))];
   const body = P.items.map(x => { const op = !!X[x.so.id], pc = x.ordV ? Math.round(x.balV / x.ordV * 100) : 0;
     return `<tr class="clk" data-act="dlvSoX" data-id="${esc(x.so.id)}" tabindex="0" aria-expanded="${op}"><td>${fmtD(x.so.date)}</td><td class="mono"><b>${esc(x.so.no)}</b> <span aria-hidden="true">${op ? '▾' : '▸'}</span></td><td class="wrap">${esc(x.so.party)}</td><td>${esc([...new Set(x.L.map(l => l.enq).filter(Boolean))].join(', ') || '—')}</td><td>${esc(uname(soOwner(x.so)) || '—')}</td><td class="r num">${x.L.length}</td><td class="r num">${money(x.val)}</td><td class="r"><b class="num">${money(x.balV)}</b> <span class="mut" style="font-size:11px">${pc}%</span></td>
@@ -6037,7 +6040,7 @@ function dlvPrintHTML(d){
 function dlvListView(title, sub, list, empty){
   if (F.dlvI && D.dlv.get(F.dlvI)) return viewDlvOne(D.dlv.get(F.dlvI));
   dlvTrkAuto(list);
-  const q = (F.dlq || '').trim().toLowerCase(), L = list.filter(d => !q || [d.no, d.party, d.enq, d.soNo, uname(d.by), d.status, d.vehicle, d.docket, d.driver, d.driverMob, d.tName, d.cName, d.lr, d.mode, d.tripNo, d.inv && d.inv.invNo].join(' ').toLowerCase().includes(q));
+  const q = (F.dlq || '').trim().toLowerCase(), L = list.filter(d => !q || [d.no, d.party, d.enq, d.soNo, uname(d.by), d.status, d.vehicle, d.docket, d.driver, d.driverMob, d.tName, d.cName, d.lr, d.mode, d.tripNo, d.inv && d.inv.invNo].join(' ').toLowerCase().replace(SQX, '').includes(sq(q)));
   return `<div class="head"><div><h1>${title}</h1><p class="sub">${sub}</p></div><div class="mut">${L.length} request${L.length === 1 ? '' : 's'}</div></div>
   <div class="bar sfb"><label class="sf"><span>Search</span><input id="dlq" data-f="dlq" type="search" placeholder="DR no, customer, ENQ, driver / courier, vehicle" value="${esc(F.dlq || '')}" autocomplete="off"></label></div>${dlvTable(L, empty)}`;
 }
@@ -6681,7 +6684,7 @@ function viewTxVch(){
     </div></div>`;
   const others = `<div class="card" style="padding:14px;opacity:.6"><b>More voucher types</b><p class="mut" style="margin:4px 0 0;font-size:13px">Other vouchers will be added here one by one.</p></div>`;
   const foot = W.q.length ? `<div class="card" style="padding:10px 12px;margin-bottom:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:sticky;bottom:0;z-index:2"><b id="wgft">${txFoot()}</b><span style="flex:1"></span><button class="btn" data-act="txRef" title="Count the pages and amounts again">↻ Refresh</button><button class="btn" data-act="txClr">Clear all</button><button class="btn pri" data-act="txDl" ${ok.length ? '' : 'disabled'}>⬇ Download Tally XML</button></div>` : '';
-  const hist = [...D.txlog.values()].sort((a, b) => String(b.at).localeCompare(String(a.at))), hq = (F.txhq || '').trim().toLowerCase(), hf = hist.filter(x => !hq || [x.emp, x.period, x.narr, x.file, x.by, fmtD(x.date), String(x.total)].join(' ').toLowerCase().includes(hq));
+  const hist = [...D.txlog.values()].sort((a, b) => String(b.at).localeCompare(String(a.at))), hq = (F.txhq || '').trim().toLowerCase(), hf = hist.filter(x => !hq || [x.emp, x.period, x.narr, x.file, x.by, fmtD(x.date), String(x.total)].join(' ').toLowerCase().replace(SQX, '').includes(sq(hq)));
   // one row per download (Santhosh 21-12-2026): exported date, total amount, who; click it to see the wages vouchers inside
   const grp = new Map(); hf.forEach(x => { const k = (x.at || '') + '|' + (x.by || ''); if (!grp.has(k)) grp.set(k, []); grp.get(k).push(x); });
   const one = (L, f) => { const v = [...new Set(L.map(f))]; return v.length === 1 ? v[0] : null; }, open = F.txOpen || (F.txOpen = {});
@@ -6758,7 +6761,7 @@ function dbRows(){
       if (DB_TALLY_ONLY.has(col) && !tallyDoc(d)) return;   // app-made DC / Stock Journal / Physical Stock stay out of the Day Book
       if ((fr && dt < fr) || (to && dt > to)) return;
       const r = {col, ty: col === 'mat_dc' && dcKind(d) === 'rdc' ? 'Returnable DC' : ty, side, party:String(pty(d) || ''), amt:r2(+amt(d) || 0), kind, m, id:d.id, no:d.no || '', date:dt, mid:+d.mid || 0};
-      if (q && ![r.party, r.no, r.ty, d.narration, d.remarks].join(' ').toLowerCase().includes(q)) return;
+      if (q && ![r.party, r.no, r.ty, d.narration, d.remarks].join(' ').toLowerCase().replace(SQX, '').includes(sq(q))) return;
       out.push(r);
     });
   }
@@ -7237,7 +7240,7 @@ function viewBilling(){
   const BF = {b_party:b => b.party || '', b_sub:b => b.sub || '', b_vtype:b => b.vtype || '', b_inv:b => b.inv || '', b_amt:b => (b.amount || 0).toFixed(2) + ' ' + inr2(b.amount) + ' ' + String(b.amount || 0)};
   if (F.b_from) rows = rows.filter(b => b.date && b.date >= F.b_from);
   if (F.b_to) rows = rows.filter(b => b.date && b.date <= F.b_to);
-  Object.keys(BF).forEach(k => { const q = (F[k] || '').trim().toLowerCase(); if (q) rows = rows.filter(b => BF[k](b).toLowerCase().includes(q)); });
+  Object.keys(BF).forEach(k => { const q = (F[k] || '').trim().toLowerCase(); if (q) rows = rows.filter(b => BF[k](b).toLowerCase().replace(SQX, '').includes(sq(q))); });
   const P = pg(rows, 'bil', 15), tAmt = sum(rows, b => b.amount || 0);
   const body = P.items.map(b => `<tr><td>${fmtD(b.date)}</td><td class="wrap">${esc(b.party)}</td><td>${esc(b.sub)}</td><td>${esc(b.vtype || '—')}</td><td>${b.inv ? `<span class="mono">${esc(b.inv)}</span>` : '<span class="mut">—</span>'}</td><td class="r"><span class="num">${inr2(b.amount)}</span></td>${isAdm() ? `<td><button class="btn sm dng" data-act="delBill" data-id="${b.id}" aria-label="Delete billing row">Delete</button></td>` : ''}</tr>`).join('');
   return `<div class="head"><div><h1>Billing Register</h1><p class="sub">Customer billing details · ${rows.length} row${rows.length === 1 ? '' : 's'}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${canBill() ? '<button class="btn pri" data-act="addBill">+ Add billing</button><label class="btn" for="bfile" style="cursor:pointer">Import Excel</label><input id="bfile" type="file" accept=".xlsx,.xls" style="position:absolute;opacity:0;width:1px;height:1px"><label class="btn" for="bxml" style="cursor:pointer">📄 Import Tally XML</label><input id="bxml" type="file" accept=".xml,text/xml,application/xml" style="position:absolute;opacity:0;width:1px;height:1px">' : ''}${isAdm() ? '<button class="btn dng" data-act="billDelAll">Delete all bill details</button><button class="btn" data-act="billSample">Sample Excel</button>' : ''}<button class="btn" data-act="billExport">Export Excel</button></div></div>
@@ -7438,8 +7441,8 @@ async function exportSheet(file, sheet, head, rows, widths){
   await saveBook(wb, file + '_' + TODAY + '.xlsx', null);
 }
 const sortRows = rows => { const key = F.sort, dir = F.dir; return [...rows].sort((a, b) => { const x = COLS[key]?.s(a), y = COLS[key]?.s(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; }); };
-const editsList = () => { let rows = [...D.edits.values()].filter(mine).sort((a,b) => a.at < b.at ? 1 : -1); const q = (F.hq || '').trim().toLowerCase(); if (q) rows = rows.filter(h => (h.party + ' ' + h.ref + ' ' + h.sub).toLowerCase().includes(q)); if (F.hu) rows = rows.filter(h => h.by === F.hu); if (F.ht) rows = rows.filter(h => h.type === F.ht); rows = rows.filter(h => inRng(atDay(h.at), F.eh_f, F.eh_t)); return rows; };
-const colList = () => { const q = (F.cq || '').trim().toLowerCase(); let rows = scoped().filter(e => e.status === 'Paid'); if (q) rows = rows.filter(e => (e.party + ' ' + (e.ref || '') + ' ' + e.sub).toLowerCase().includes(q)); rows = rows.filter(e => inRng(e.date, F.cl_date_f, F.cl_date_t) && inRng(e.due, F.cl_due_f, F.cl_due_t) && inRng(e.paidOn, F.cl_rcv_f, F.cl_rcv_t)); return rows.sort((a, b) => (b.paidOn || '') < (a.paidOn || '') ? -1 : 1); };
+const editsList = () => { let rows = [...D.edits.values()].filter(mine).sort((a,b) => a.at < b.at ? 1 : -1); const q = (F.hq || '').trim().toLowerCase(); if (q) rows = rows.filter(h => (h.party + ' ' + h.ref + ' ' + h.sub).toLowerCase().replace(SQX, '').includes(sq(q))); if (F.hu) rows = rows.filter(h => h.by === F.hu); if (F.ht) rows = rows.filter(h => h.type === F.ht); rows = rows.filter(h => inRng(atDay(h.at), F.eh_f, F.eh_t)); return rows; };
+const colList = () => { const q = (F.cq || '').trim().toLowerCase(); let rows = scoped().filter(e => e.status === 'Paid'); if (q) rows = rows.filter(e => (e.party + ' ' + (e.ref || '') + ' ' + e.sub).toLowerCase().replace(SQX, '').includes(sq(q))); rows = rows.filter(e => inRng(e.date, F.cl_date_f, F.cl_date_t) && inRng(e.due, F.cl_due_f, F.cl_due_t) && inRng(e.paidOn, F.cl_rcv_f, F.cl_rcv_t)); return rows.sort((a, b) => (b.paidOn || '') < (a.paidOn || '') ? -1 : 1); };
 const XB = (act, label = 'Export Excel') => `<button class="btn" data-act="${act}">${label}</button>`;
 const XACT = {
   exportOut:() => exportSheet('Outstanding_' + (F.sub === 'All' ? 'All_areas' : F.sub.replace(/\s+/g, '_')), F.sub === 'All' ? 'Outstanding' : F.sub,
@@ -8754,7 +8757,7 @@ const inwPoRow = (o, btn, X) => { const op = !!X[o.po.id];
     + (!op ? '' : `<tr><td colspan="11" style="background:var(--soft,#f6f7fb);padding:8px 12px"><div class="tw" style="margin:0"><table><thead><tr><th>ENQ</th><th>Product</th><th class="r">PO qty</th><th class="r">In transit</th><th class="r">Received qty</th><th class="r">Pending qty</th></tr></thead><tbody>${o.L.map(l => `<tr><td>${esc(l.enq || '—')}</td><td class="wrap">${esc(l.name)}</td><td class="r num">${l.ord}${l.unit ? ' ' + esc(l.unit) : ''}</td><td class="r num">${l.tr || '—'}</td><td class="r num">${l.rc}</td><td class="r num">${l.bal ? `<b>${l.bal}</b>` : '0 ✓'}</td></tr>`).join('')}</tbody></table></div>
       ${inwReqsOf(o.po.id).length ? `<p class="mut" style="margin:6px 0 0;font-size:12.5px">Requests: ${inwReqsOf(o.po.id).map(r => `${esc(r.no)} (${esc(r.status)}${r.status === 'Received' && r.rcv ? ' ' + fmtD(String(r.rcv.at || '').slice(0, 10)) : ''})`).join(' · ')}</p>` : ''}</td></tr>`); };
 const inwHead = '<th>PO Date</th><th>PO No</th><th>Supplier</th><th>ENQ</th><th>Sent by</th><th class="r">Products</th><th class="r">PO qty</th><th class="r">Received qty</th><th class="r">Pending qty</th><th>In transit</th><th></th>';
-function inwFilt(list, k){ const q = (F[k] || '').trim().toLowerCase(); return !q ? list : list.filter(o => [o.po.no, o.po.supName, inwEnq(o.po, o.L), uname(o.x.by), ...o.L.map(l => l.name)].join(' ').toLowerCase().includes(q)); }
+function inwFilt(list, k){ const q = (F[k] || '').trim().toLowerCase(); return !q ? list : list.filter(o => [o.po.no, o.po.supName, inwEnq(o.po, o.L), uname(o.x.by), ...o.L.map(l => l.name)].join(' ').toLowerCase().replace(SQX, '').includes(sq(q))); }
 function viewInwPO(){
   const X = F.inwX || (F.inwX = {}), all = inwPOs().filter(o => !o.done), list = inwFilt(all, 'inwq'), P = pg(list, 'inwpo', 15);
   const body = P.items.map(o => inwPoRow(o, `<div style="display:flex;flex-direction:column;gap:4px">${o.bal > 1e-9 && inwMenuPur() ? `<button class="btn pri sm" data-act="inwNew" data-id="${esc(o.po.id)}">Send Inward Request</button>` : o.bal > 1e-9 ? '' : '<span class="mut" style="font-size:12px">All in transit</span>'}${isAdm() && !inwReqsOf(o.po.id).length ? `<button class="btn sm dng" data-act="inwRm" data-id="${esc(o.po.id)}" title="Take this PO out of Pending PO (Admin)">Remove</button>` : ''}</div>`, X)).join('');
@@ -8826,7 +8829,7 @@ function inwExport(k){
     return exportSheet(k === 'done' ? 'Completed_PO' : 'Pending_PO', k === 'done' ? 'Completed PO' : 'Pending PO', ['PO date', 'PO no', 'Supplier', 'ENQ', 'Customer', 'Product', 'Unit', 'PO qty', 'In transit qty', 'Received qty', 'Pending qty', 'Purchase executive', 'Sales executive', 'Last received'], rows, [12, 16, 30, 10, 32, 40, 7, 9, 11, 11, 11, 18, 18, 20]);
   }
   const st = k === 'rcv' ? 'Received' : 'In Transit', q = (F.inwtq || '').trim().toLowerCase();
-  const R0 = [...D.inw.values()].filter(x => inwSee(x.by) && x.status === st && (!q || [x.no, x.poNo, x.supName, x.carrier, x.lrNo, ...(x.lines || []).map(l => l.name + ' ' + l.enq)].join(' ').toLowerCase().includes(q))).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+  const R0 = [...D.inw.values()].filter(x => inwSee(x.by) && x.status === st && (!q || [x.no, x.poNo, x.supName, x.carrier, x.lrNo, ...(x.lines || []).map(l => l.name + ' ' + l.enq)].join(' ').toLowerCase().replace(SQX, '').includes(sq(q)))).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
   const rows = R0.flatMap(x => (x.lines || []).map((l, i) => { const c = (x.rcv || {}).charges || {};
     return [x.no, fmtD(x.date), x.poNo, x.supName || '', l.enq || '', l.cust || x.customer || '', l.name, l.unit || '', l.qty, l.ctn || '', l.per || '', ...(k === 'rcv' ? [l.rcvQty, l.dmgQty || '', l.shortQty != null ? (l.shortQty || '') : (+l.qty > +l.rcvQty ? r2(l.qty - l.rcvQty) : ''), l.excessQty != null ? (l.excessQty || '') : (+l.rcvQty > +l.qty ? r2(l.rcvQty - l.qty) : ''), (x.rcv || {}).qc ? 'QC ' + x.rcv.qc.toLowerCase() : '', atTxt((x.rcv || {}).at), uname((x.rcv || {}).by) || ''] : []), x.from || '', x.to || '', x.mode || '', x.carrier || '', x.lrNo || '', x.lrDate ? fmtD(x.lrDate) : '', x.mobile || '', uname(x.by) || '', uname(x.salesEx) || '',
       ...(k === 'rcv' ? [i ? '' : (+c.door || ''), i ? '' : (+c.transport || ''), i ? '' : (+c.other || ''), (x.rcv || {}).remarks || '', x.mail && x.mail.at ? atTxt(x.mail.at) : ''] : [x.remarks || ''])]; }));
@@ -8846,7 +8849,7 @@ function viewInwTr(rcvPage){
       <div style="margin-top:6px"><input type="file" data-iwph="1" accept="image/*" capture="environment" multiple aria-label="Photos of the stock"> ${(F.inwPh || []).length ? `<span class="mut">${(F.inwPh || []).length} photo(s): ${esc((F.inwPh || []).map(f => f.name).join(', '))}</span>` : ''}</div></div>
     <div class="err" id="inwrerr" role="alert"></div><div class="acts" style="justify-content:flex-start"><button class="btn pri" data-act="inwRcv">Save – Stock Received</button><button class="btn" data-act="inwRBack">Cancel</button></div></div>`;
   const showAll = !!rcvPage, L = [...D.inw.values()].filter(x => inwSee(x.by) && (rcvPage ? x.status === 'Received' : x.status === 'In Transit')).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
-  const q = (F.inwtq || '').trim().toLowerCase(), list = !q ? L : L.filter(x => [x.no, x.poNo, x.supName, x.carrier, x.lrNo, ...(x.lines || []).map(l => l.name + ' ' + l.enq)].join(' ').toLowerCase().includes(q)), P = pg(list, rcvPage ? 'inwrcv' : 'inwtr', 15), op = F.inwO || '';
+  const q = (F.inwtq || '').trim().toLowerCase(), list = !q ? L : L.filter(x => [x.no, x.poNo, x.supName, x.carrier, x.lrNo, ...(x.lines || []).map(l => l.name + ' ' + l.enq)].join(' ').toLowerCase().replace(SQX, '').includes(sq(q))), P = pg(list, rcvPage ? 'inwrcv' : 'inwtr', 15), op = F.inwO || '';
   const tk = rcvPage && inwCanMail(), SL = F.inwSel || (F.inwSel = new Set());
   const body = P.items.map(x => { const o = op === x.id, ml = x.mail;
     return `<tr class="clk" data-act="inwO" data-id="${esc(x.id)}" tabindex="0" aria-expanded="${o}">${tk ? `<td onclick="event.stopPropagation()"><input type="checkbox" class="iwsel" data-id="${esc(x.id)}" ${SL.has(x.id) ? 'checked' : ''} aria-label="Tick ${esc(x.no)} to mail"></td>` : ''}<td class="mono nowrap"><b>${esc(x.no)}</b></td><td class="nowrap">${fmtD(x.date)}</td><td class="mono">${esc(x.poNo)}</td><td class="wrap">${esc(x.supName || '')}</td><td>${esc([...new Set((x.lines || []).map(l => l.enq).filter(Boolean))].join(', ') || '—')}</td><td class="r num">${r2((x.lines || []).reduce((a, l) => a + (+l.qty || 0), 0))}</td><td class="r num">${r2((x.lines || []).reduce((a, l) => a + (+l.ctn || 0), 0))}</td>${rcvPage ? `<td class="r num"><b>${r2((x.lines || []).reduce((a, l) => a + (+l.rcvQty || 0), 0))}</b></td>` + ['d', 's', 'x'].map(k => inwQcell(r2((x.lines || []).reduce((a, l) => a + inwQof(l)[k], 0)))).join('') + `<td class="nowrap">${inwQcPill(x.rcv)}</td>` : ''}<td class="wrap" style="font-size:12.5px">${esc(x.from)} → ${esc(x.to)}<div class="mut">${inwTrans(x)}</div></td><td>${esc(uname(x.by) || '')}<div class="mut" style="font-size:11px">Sales: ${esc(uname(x.salesEx) || '—')}</div></td>

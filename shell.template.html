@@ -291,6 +291,9 @@ textarea{width:100%;padding:10px 12px;border:1px solid #cbd2dc;border-radius:8px
 </div>
 
 <script>
+// search: spaces and punctuation don't matter ("msk" finds "M S Kay Traders") – Santhosh 29-12-2026
+const SQX = /[^\p{L}\p{N}]+/gu, sq = v => String(v ?? '').toLowerCase().replace(SQX, '');
+
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = '__KEY__';
 const BUILD = '__BUILD__';   // set by build.sh; makes browsers fetch fresh module pages after each update
@@ -738,7 +741,7 @@ function eiSyncLine(){
 function eiFiltered(){
   const src = EI.showClosed ? EI.rows.concat(EI.closed) : EI.rows, q = EI.q.trim().toLowerCase();
   return src.filter(r => (!EI.st || r.status === EI.st) && (!EI.tf || r.task_for === EI.tf) &&
-    (!q || [r.enq_no, r.company, r.product, r.created_by, r.task_for, r.status, r.sub_status].some(x => String(x || '').toLowerCase().includes(q))));
+    (!q || [r.enq_no, r.company, r.product, r.created_by, r.task_for, r.status, r.sub_status].some(x => String(x || '').toLowerCase().replace(SQX, '').includes(sq(q)))));
 }
 function eiDraw(){
   if (EI.pay) return eiDrawPay();
@@ -1087,7 +1090,7 @@ const esInr = v => v == null ? '' : '₹' + Number(v).toLocaleString('en-IN', {m
 const esDate = d => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
 function esList(){
   const q = ES.q.trim().toLowerCase();
-  return ES.rows.filter(r => (!ES.st || (r.status || '') === ES.st) && (!q || [r.so_id, r.quot_no, r.enq_no, r.company, r.status, r.enq_type].join(' ').toLowerCase().includes(q)));
+  return ES.rows.filter(r => (!ES.st || (r.status || '') === ES.st) && (!q || [r.so_id, r.quot_no, r.enq_no, r.company, r.status, r.enq_type].join(' ').toLowerCase().replace(SQX, '').includes(sq(q))));
 }
 function esPager(n){
   const pages = Math.ceil(n / ES_PER); if (pages <= 1) return '';
