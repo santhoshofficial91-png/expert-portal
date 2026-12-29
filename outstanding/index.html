@@ -4542,7 +4542,8 @@ function tallyOpenFiles(texts){
         const days = date && due ? Math.max(0, Math.round((new Date(due) - new Date(date)) / 864e5)) : 0;
         (bills.get(party) || bills.set(party, []).get(party)).push({ref:ref || '(no ref)', date, amt, days}); } }
   });
-  return {tb, bills, hasTb, hasBills};
+  const billSides = {dr:false, cr:false}; bills.forEach(arr => arr.forEach(b => { if (b.amt > 0) billSides.dr = true; else if (b.amt < 0) billSides.cr = true; }));
+  return {tb, bills, hasTb, hasBills, billSides};
 }
 async function ledOpenFile(t){
   const files = [...t.files]; t.value = ''; if (!files.length) return;
@@ -4564,7 +4565,9 @@ async function ledOpenFile(t){
   L.forEach(x => {
     const pl = x.kind === 'oth' && PL_GRP(x.group), d = {...x};
     if (R.hasTb){ let v = tbL.get(x.id) || 0; if (pl){ if (v) nPL++; plSum += v; v = 0; } d.opening = v; }
-    if (R.hasBills) d.opBills = bL.get(x.id) || [];
+    // Bills Receivable (Dr bills) and Bills Payable (Cr bills, e.g. a customer's advance) can come in separate files: a file
+    // replaces only the bills of its own side and keeps the other side (Santhosh 29-12-2026, Propel's advances 2840 / Advance 538)
+    if (R.hasBills){ const nb = bL.get(x.id) || [], keepOld = (x.opBills || []).filter(b => R.billSides.dr ? (R.billSides.cr ? false : +b.amt < 0) : +b.amt > 0); d.opBills = [...keepOld, ...nb]; }
     else if (R.hasTb && !x.openSrc) d.opBills = [];   // the master's old bills don't belong to 1-April
     d.openDate = FY_START; d.openSrc = 'tally'; d.openAsOf = FY_START; d.by = me()?.id || ''; d.at = now;
     if (+d.opening !== +x.opening || JSON.stringify(d.opBills || []) !== JSON.stringify(x.opBills || []) || !x.openSrc) docs.push(d);
