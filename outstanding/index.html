@@ -4260,6 +4260,12 @@ const RC_TOL = 0.02, refKey = r => String(r || '').toUpperCase().replace(/\s+/g,
 function rcptBills(){
   const m = {};
   [...D.mat_rcpt.values()].forEach(x => (x.lines || []).filter(l => !l.bank && l.side === 'cr').forEach(l => (l.bills || []).filter(b => b.type === 'agst' && b.ref && +b.amt).forEach(b => { (m[refKey(b.ref)] = m[refKey(b.ref)] || []).push({no:x.no, date:x.date, amt:+b.amt}); })));
+  // advance receipts (Santhosh 29-12-2026, R.K CONTRACTOR ECS/1700): the receipt came first as an Advance, and in Tally the invoice
+  // is set Agst that advance → the invoice counts as received by that receipt, on the invoice date
+  const adv = {};
+  [...D.mat_rcpt.values()].forEach(x => (x.lines || []).filter(l => !l.bank && l.side === 'cr').forEach(l => (l.bills || []).filter(b => b.type === 'adv' && b.ref && +b.amt).forEach(b => { adv[pkc(l.ledger) + '|' + refKey(b.ref)] = {no:x.no, date:x.date}; })));
+  [...D.mat_si.values()].forEach(x => (x.bills || []).filter(b => b.type === 'agst' && b.ref && +b.amt).forEach(b => { const a = adv[pkc(x.party) + '|' + refKey(b.ref)]; if (!a || !x.no) return;
+    (m[refKey(x.no)] = m[refKey(x.no)] || []).push({no:a.no, date:x.date > a.date ? x.date : a.date, amt:+b.amt}); }));
   return m;
 }
 async function rcptMatch(){
