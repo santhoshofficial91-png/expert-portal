@@ -6877,15 +6877,17 @@ const bsProb = x => !/^\d{4}-\d\d-\d\d$/.test(x.date) ? 'no date' : !(+x.amt > 0
 /* ledger pick list (Santhosh 30-12-2026): clear the name, type a part of it, and pick from the Branditude Supplier List
    (any word, spaces ignored); receipts pick from the Branditude ledgers */
 function bsPickList(inp){
-  let box = document.getElementById('bspk'); const x = bsW().rows[+inp.dataset.i]; if (!x){ if (box) box.remove(); return; }
+  let box = document.getElementById('bspk'); const h = inp.dataset.h && D.txlog.get(inp.dataset.h);
+  const x = h ? {type:h.type || (/^Receipt/.test(h.period || '') ? 'Receipt' : 'Payment')} : bsW().rows[+inp.dataset.i]; if (!x){ if (box) box.remove(); return; }
   if (!box){ box = document.createElement('div'); box.id = 'bspk'; box.setAttribute('role', 'listbox'); box.style.cssText = 'position:fixed;z-index:9999;background:#fff;border:1px solid #c7cbe0;border-radius:10px;box-shadow:0 10px 30px rgba(20,20,60,.18);max-height:300px;overflow:auto;min-width:300px;font-size:13px';
     box.addEventListener('mousedown', ev => { const o = ev.target.closest('[data-v]'); if (!o) return; ev.preventDefault(); const i = document.querySelector(`.bsled[data-i="${box.dataset.i}"]`), r = bsW().rows[+box.dataset.i];
+      if (box.dataset.h){ const hi = document.querySelector(`.bsled[data-h="${box.dataset.h}"]`); (F.bsEdit || (F.bsEdit = {}))[box.dataset.h] = o.dataset.v; if (hi) hi.value = o.dataset.v; box.remove(); return; }
       if (i && r){ i.value = r.party = o.dataset.v; if (r.type === 'Payment') r.warn = ''; box.remove(); forceRender = true; render(); } });
     document.body.appendChild(box); }
   const names = x.type === 'Payment' && bsSupL().length ? [...new Set(bsSupL().map(s => s.name))] : [...new Set([...D.ledgers.values()].filter(l => (l.co || 'E') === 'B' && l.name).map(l => l.name))];
   const q = sq(inp.value), words = String(inp.value).toLowerCase().split(/\s+/).map(sq).filter(Boolean);
   const hit = names.filter(n => { const k = sq(n); return !q || k.includes(q) || words.every(w => k.includes(w)); }).sort((a, b) => (sq(a).startsWith(q) ? 0 : 1) - (sq(b).startsWith(q) ? 0 : 1) || a.localeCompare(b)).slice(0, 40);
-  const r = inp.getBoundingClientRect(); box.dataset.i = inp.dataset.i;
+  const r = inp.getBoundingClientRect(); box.dataset.i = inp.dataset.i || ''; box.dataset.h = inp.dataset.h || '';
   box.style.left = Math.max(8, Math.min(r.left, innerWidth - 320)) + 'px'; box.style.top = (r.bottom + 4 + 300 > innerHeight ? Math.max(8, r.top - 304) : r.bottom + 4) + 'px'; box.style.width = Math.max(300, r.width) + 'px';
   box.innerHTML = `<div style="padding:6px 10px;color:#667085;font-size:11px;border-bottom:1px solid #eef">${x.type === 'Payment' ? 'Branditude Supplier List' : 'Branditude ledgers'} · ${hit.length}${hit.length === 40 ? '+' : ''} match${hit.length === 1 ? '' : 'es'}</div>` + (hit.map(n => `<div data-v="${esc(n)}" role="option" style="padding:7px 10px;cursor:pointer;border-bottom:1px solid #f3f4f8" onmouseover="this.style.background='#eef2ff'" onmouseout="this.style.background=''">${esc(n)}</div>`).join('') || '<div style="padding:10px;color:#b42318">No name matches. Add it in the Supplier List first.</div>');
 }
@@ -6913,7 +6915,7 @@ function viewTxBs(){
   const open = F.bsOpen || (F.bsOpen = {}), sel = F.bsSel || (F.bsSel = new Set());
   const rows = [...G.entries()].slice(0, 60).map(([k, L]) => { const on = !!open[k] || !!q, tot = r2(L.reduce((a, x) => a + (+x.total || 0), 0)), allT = L.every(x => sel.has(x.id));
     return `<tr class="clk" data-act="bsGrp" data-k="${esc(k)}" tabindex="0" aria-expanded="${on}" style="font-weight:600"><td><input type="checkbox" class="bsgsel" data-k="${esc(k)}" ${allT ? 'checked' : ''} aria-label="Tick this download"></td><td>${on ? '▾' : '▸'} ${fmtD(String(L[0].at || '').slice(0, 10))} <span class="mut" style="font-weight:400">${esc(new Date(L[0].at || 0).toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit'}))}</span></td><td colspan="3">${L.length} voucher${L.length > 1 ? 's' : ''} · ${esc(L[0].file || '')}</td><td class="num" style="text-align:right">${inr(tot)}</td><td>${esc(L[0].by || '')}</td></tr>`
-      + (on ? L.map(x => `<tr style="background:var(--soft,#f8fafc)"><td><input type="checkbox" class="bsrsel" data-id="${esc(x.id)}" ${sel.has(x.id) ? 'checked' : ''} aria-label="Import again"></td><td style="padding-left:22px;white-space:nowrap">${fmtD(x.date)}</td><td>${esc(x.period || '')}</td><td>${esc(x.emp || '')}</td><td class="wrap" style="font-size:12px">${esc(x.narr || '')}</td><td class="num" style="text-align:right">${inr(x.total)}</td><td></td></tr>`).join('') : ''); }).join('');
+      + (on ? L.map(x => `<tr style="background:var(--soft,#f8fafc)"><td><input type="checkbox" class="bsrsel" data-id="${esc(x.id)}" ${sel.has(x.id) ? 'checked' : ''} aria-label="Import again"></td><td style="padding-left:22px;white-space:nowrap">${fmtD(x.date)}</td><td>${esc(x.period || '')}</td><td>${sel.has(x.id) ? `<input class="bsled" data-h="${esc(x.id)}" autocomplete="off" value="${esc((F.bsEdit || {})[x.id] ?? x.emp ?? '')}" placeholder="Type to search the Supplier List" style="min-width:240px" aria-label="Ledger for the import again">` : esc(x.emp || '')}</td><td class="wrap" style="font-size:12px">${esc(x.narr || '')}</td><td class="num" style="text-align:right">${inr(x.total)}</td><td></td></tr>`).join('') : ''); }).join('');
   const hist = H.length ? `<div class="card" style="padding:14px;margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><b style="flex:1">Exported earlier (${G.size} download${G.size > 1 ? 's' : ''} · ${H.length} bank rows) – not exported again unless you tick them</b><input data-f="bshq" type="search" placeholder="Search supplier, PO, remarks" value="${esc(F.bshq || '')}" style="max-width:240px" autocomplete="off"><button class="btn pri" data-act="bsRe" ${sel.size ? '' : 'disabled'}>↻ Import ticked again (${sel.size})</button></div>
     <div style="overflow-x:auto"><table class="tbl" style="width:100%"><thead><tr><th></th><th>Exported / bank date</th><th>Voucher</th><th>Ledger</th><th>Remarks</th><th style="text-align:right">Amount</th><th>By</th></tr></thead><tbody>${rows}</tbody></table></div></div>` : '';
   return `<div class="head"><div><h1>BCPL BS Import</h1><p class="sub">Tally XML Import · Branditude ICICI bank statement to Tally Payment / Receipt vouchers, downloaded as one XML file</p></div></div>${bsCard()}${hist}`;
@@ -6971,7 +6973,7 @@ const TXACT = {
   bsGrp:(t, ev) => { if (ev && ev.target && ev.target.closest('input')) return; const o = F.bsOpen || (F.bsOpen = {}); o[t.dataset.k] = !o[t.dataset.k]; forceRender = true; render(); },
   bsRe:() => { const sel = F.bsSel || new Set(), W = bsW();
     const L = [...sel].map(id => D.txlog.get(id)).filter(Boolean).map(x => { const pr = String(x.period || '').split(' · '), type = x.type || (/^Receipt/.test(pr[0]) ? 'Receipt' : 'Payment');
-      return bsFix({k:uid('b'), tid:x.tid || '', key:x.key || (x.tid ? 'T' + x.tid : uid('k')), date:x.date, rmk:x.narr || '', chq:'', type, amt:+x.total || 0, party:x.emp || '', ref:x.ref ?? (pr[1] || ''), on:true, re:true, warn:''}); });
+      return bsFix({k:uid('b'), tid:x.tid || '', key:x.key || (x.tid ? 'T' + x.tid : uid('k')), date:x.date, rmk:x.narr || '', chq:'', type, amt:+x.total || 0, party:((F.bsEdit || {})[x.id] ?? x.emp) || '', ref:x.ref ?? (pr[1] || ''), on:true, re:true, warn:''}); });
     if (!L.length) return;
     // a row still in the list above (exported a moment ago) is opened again there; the others are put on top
     const nw = L.filter(x => { const o = W.rows.find(r => r.key === x.key); if (!o) return true; Object.assign(o, {re:true, dup:'', on:true}); bsFix(o); return false; });
@@ -6990,7 +6992,7 @@ const TXACT = {
 document.addEventListener('change', ev => { const t = ev.target;
   if (t.id === 'txbsf' && t.files && t.files.length){ const f = t.files[0]; t.value = ''; if (txCan()) bsPick(f); else toast('This login cannot import vouchers.'); return; }
   if (t.classList && t.classList.contains('bson')){ const x = bsW().rows[+t.dataset.i]; if (x){ x.on = t.checked && !x.dup; t.checked = x.on; const tr = t.closest('tr'); if (tr) tr.style.opacity = x.on ? '' : '.55'; bsFoot(); } return; }
-  if (t.classList && t.classList.contains('bsrsel')){ const S2 = F.bsSel || (F.bsSel = new Set()); t.checked ? S2.add(t.dataset.id) : S2.delete(t.dataset.id); const b = document.querySelector('[data-act="bsRe"]'); if (b){ b.disabled = !S2.size; b.textContent = `↻ Import ticked again (${S2.size})`; } return; }
+  if (t.classList && t.classList.contains('bsrsel')){ const S2 = F.bsSel || (F.bsSel = new Set()); t.checked ? S2.add(t.dataset.id) : S2.delete(t.dataset.id); forceRender = true; render(); return; }
   if (t.classList && t.classList.contains('bsgsel')){ const S2 = F.bsSel || (F.bsSel = new Set()); [...D.txlog.values()].filter(x => x.kind === 'bs' && (x.at || '') + '|' + (x.by || '') === t.dataset.k).forEach(x => t.checked ? S2.add(x.id) : S2.delete(x.id)); forceRender = true; render(); return; }
   if (t.classList && t.classList.contains('bsall')){ bsW().rows.forEach(x => { x.on = t.checked && !x.dup; }); forceRender = true; render(); return; }
   if (t.classList && t.classList.contains('bsi')){ const x = bsW().rows[+t.dataset.i]; if (x && t.dataset.k === 'party' && x.type === 'Payment') x.warn = x.party && !bsInList(x.party) && bsSupL().length ? `"${x.party}" is not in the Branditude Supplier List – pick the right name.` : ''; forceRender = true; render(); return; }
@@ -6999,6 +7001,7 @@ document.addEventListener('change', ev => { const t = ev.target;
   if (t.classList && t.classList.contains('wgs')){ const W = txW(), k = t.dataset.k; W[k] = t.value; if (k === 'co'){ W.bank = TXBANK[t.value]; W.wages = TXWAGES[t.value]; } forceRender = true; render(); return; }
 });
 document.addEventListener('input', ev => { const t = ev.target; if (!t.classList) return;
+  if (t.classList.contains('bsled') && t.dataset.h){ (F.bsEdit || (F.bsEdit = {}))[t.dataset.h] = t.value; bsPickList(t); return; }
   if (t.classList.contains('bsi')){ const x = bsW().rows[+t.dataset.i]; if (x) x[t.dataset.k] = t.value; if (t.classList.contains('bsled')) bsPickList(t); return; }
   if (t.classList.contains('wgh')){ const c = txW().q[+t.dataset.wq]; if (c) c[t.dataset.k] = t.value; return; }
   if (t.classList.contains('wgs') && t.tagName !== 'SELECT'){ txW()[t.dataset.k] = t.value; return; }
