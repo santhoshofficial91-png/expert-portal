@@ -6906,6 +6906,20 @@ function bsCard(){
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h3 style="margin:0 0 2px;font-size:17px">Branditude BCPL BS Import</h3><p class="mut" style="margin:0;font-size:13px">Upload the ICICI Detailed Statement (Excel). Withdrawal = Payment: Dr the supplier with Advance ref = the PO in the remarks, Cr ${BSBANK}. Deposit = Receipt: Dr ${BSBANK}, Cr ${BSSUSP}. The Transaction Remarks go into the narration. Open Branditude in Tally, then Import → Vouchers.</p></div>
     <button class="btn pri" data-act="bsPickF">⬆ Upload bank statement</button></div>${tbl}</div>`;
 }
+/* is the exported bank row in Tally now? (Santhosh 30-12-2026) – the Day Book sync brings Tally's payments / receipts in:
+   same narration (the bank remarks), else same date + amount + ICICI BANK + the ledger */
+let BSTI = null, BSTK = '';
+function bsTallyIdx(){ const k = D.mat_pay.size + '|' + D.mat_rcpt.size; if (BSTI && BSTK === k) return BSTI; const m = new Map();
+  [['Payment', D.mat_pay], ['Receipt', D.mat_rcpt]].forEach(([t, M]) => M.forEach(v => { if (coOf(v, t === 'Payment' ? 'mat_pay' : 'mat_rcpt') !== 'B') return;
+    const a = { t, v }, k1 = 'N' + t + '|' + bsK(v.narration), k2 = 'D' + t + '|' + v.date + '|' + Math.round(+v.total || 0);
+    if (v.narration) m.set(k1, [...(m.get(k1) || []), a]); m.set(k2, [...(m.get(k2) || []), a]); }));
+  BSTK = k; return (BSTI = m); }
+function bsTally(x){
+  const I = bsTallyIdx(), t = x.type || (/^Receipt/.test(x.period || '') ? 'Receipt' : 'Payment'), led = v => (v.lines || []).filter(l => !l.bank && !/icici bank/i.test(l.ledger || '')).map(l => l.ledger);
+  let h = (I.get('N' + t + '|' + bsK(x.narr)) || []).filter(a => a.v.date === x.date)[0];
+  if (!h) h = (I.get('D' + t + '|' + x.date + '|' + Math.round(+x.total || 0)) || []).find(a => (a.v.lines || []).some(l => /icici bank/i.test(l.ledger || '')) && (led(a.v).some(n => pkc(n) === pkc(x.emp)) || bsK(a.v.narration) === bsK(x.narr)));
+  return h ? { no:h.v.no, led:led(h.v)[0] || '' } : null;
+}
 function viewTxBs(){
   loadSupl();
   const H = [...D.txlog.values()].filter(x => x.kind === 'bs').sort((a, b) => String(b.at).localeCompare(String(a.at))), q = (F.bshq || '').trim();
@@ -6913,9 +6927,9 @@ function viewTxBs(){
   // one row per download, closed at first (like the bank lists); click to see its vouchers; tick rows to import them again (Santhosh 30-12-2026)
   const G = new Map(); hf.forEach(x => { const k = (x.at || '') + '|' + (x.by || ''); if (!G.has(k)) G.set(k, []); G.get(k).push(x); });
   const open = F.bsOpen || (F.bsOpen = {}), sel = F.bsSel || (F.bsSel = new Set());
-  const rows = [...G.entries()].slice(0, 60).map(([k, L]) => { const on = !!open[k] || !!q, tot = r2(L.reduce((a, x) => a + (+x.total || 0), 0)), allT = L.every(x => sel.has(x.id));
-    return `<tr class="clk" data-act="bsGrp" data-k="${esc(k)}" tabindex="0" aria-expanded="${on}" style="font-weight:600"><td><input type="checkbox" class="bsgsel" data-k="${esc(k)}" ${allT ? 'checked' : ''} aria-label="Tick this download"></td><td>${on ? '▾' : '▸'} ${fmtD(String(L[0].at || '').slice(0, 10))} <span class="mut" style="font-weight:400">${esc(new Date(L[0].at || 0).toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit'}))}</span></td><td colspan="3">${L.length} voucher${L.length > 1 ? 's' : ''} · ${esc(L[0].file || '')}</td><td class="num" style="text-align:right">${inr(tot)}</td><td>${esc(L[0].by || '')}</td></tr>`
-      + (on ? L.map(x => `<tr style="background:var(--soft,#f8fafc)"><td><input type="checkbox" class="bsrsel" data-id="${esc(x.id)}" ${sel.has(x.id) ? 'checked' : ''} aria-label="Import again"></td><td style="padding-left:22px;white-space:nowrap">${fmtD(x.date)}</td><td>${esc(x.period || '')}</td><td>${sel.has(x.id) ? `<input class="bsled" data-h="${esc(x.id)}" autocomplete="off" value="${esc((F.bsEdit || {})[x.id] ?? x.emp ?? '')}" placeholder="Type to search the Supplier List" style="min-width:240px" aria-label="Ledger for the import again">` : esc(x.emp || '')}</td><td class="wrap" style="font-size:12px">${esc(x.narr || '')}</td><td class="num" style="text-align:right">${inr(x.total)}</td><td></td></tr>`).join('') : ''); }).join('');
+  const rows = [...G.entries()].slice(0, 60).map(([k, L]) => { const on = !!open[k] || !!q, tot = r2(L.reduce((a, x) => a + (+x.total || 0), 0)), allT = L.every(x => sel.has(x.id)), TS = new Map(L.map(x => [x.id, bsTally(x)])), nIn = [...TS.values()].filter(Boolean).length;
+    return `<tr class="clk" data-act="bsGrp" data-k="${esc(k)}" tabindex="0" aria-expanded="${on}" style="font-weight:600"><td><input type="checkbox" class="bsgsel" data-k="${esc(k)}" ${allT ? 'checked' : ''} aria-label="Tick this download"></td><td>${on ? '▾' : '▸'} ${fmtD(String(L[0].at || '').slice(0, 10))} <span class="mut" style="font-weight:400">${esc(new Date(L[0].at || 0).toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit'}))}</span></td><td colspan="3">${L.length} voucher${L.length > 1 ? 's' : ''} · ${esc(L[0].file || '')} · <span style="color:#027a48">${nIn} in Tally</span>${L.length - nIn ? ` · <span style="color:#b42318">${L.length - nIn} not in Tally</span>` : ''}</td><td class="num" style="text-align:right">${inr(tot)}</td><td>${esc(L[0].by || '')}</td></tr>`
+      + (on ? L.map(x => `<tr style="background:var(--soft,#f8fafc)"><td><input type="checkbox" class="bsrsel" data-id="${esc(x.id)}" ${sel.has(x.id) ? 'checked' : ''} aria-label="Import again"></td><td style="padding-left:22px;white-space:nowrap">${fmtD(x.date)}${(() => { const T = TS.get(x.id); return T ? `<div style="color:#027a48;font-size:11px;font-weight:600">✓ Tally entry done · ${esc(x.type || (/^Receipt/.test(x.period || '') ? 'Receipt' : 'Payment'))} ${esc(T.no || '')}</div>${T.led && pkc(T.led) !== pkc(x.emp) ? `<div class="mut" style="font-size:11px">Tally: ${esc(T.led)}</div>` : ''}` : '<div style="color:#b42318;font-size:11px;font-weight:600">✗ Not in Tally yet</div>'; })()}${x.reN ? `<div style="color:#5b21b6;font-size:11px">Imported again ${x.reN > 1 ? x.reN + ' times' : ''}</div>` : ''}</td><td>${esc(x.period || '')}</td><td>${sel.has(x.id) ? `<input class="bsled" data-h="${esc(x.id)}" autocomplete="off" value="${esc((F.bsEdit || {})[x.id] ?? x.emp ?? '')}" placeholder="Type to search the Supplier List" style="min-width:240px" aria-label="Ledger for the import again">` : esc(x.emp || '')}</td><td class="wrap" style="font-size:12px">${esc(x.narr || '')}</td><td class="num" style="text-align:right">${inr(x.total)}</td><td></td></tr>`).join('') : ''); }).join('');
   const hist = H.length ? `<div class="card" style="padding:14px;margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><b style="flex:1">Exported earlier (${G.size} download${G.size > 1 ? 's' : ''} · ${H.length} bank rows) – not exported again unless you tick them</b><input data-f="bshq" type="search" placeholder="Search supplier, PO, remarks" value="${esc(F.bshq || '')}" style="max-width:240px" autocomplete="off"><button class="btn pri" data-act="bsRe" ${sel.size ? '' : 'disabled'}>↻ Import ticked again (${sel.size})</button></div>
     <div style="overflow-x:auto"><table class="tbl" style="width:100%"><thead><tr><th></th><th>Exported / bank date</th><th>Voucher</th><th>Ledger</th><th>Remarks</th><th style="text-align:right">Amount</th><th>By</th></tr></thead><tbody>${rows}</tbody></table></div></div>` : '';
   return `<div class="head"><div><h1>BCPL BS Import</h1><p class="sub">Tally XML Import · Branditude ICICI bank statement to Tally Payment / Receipt vouchers, downloaded as one XML file</p></div></div>${bsCard()}${hist}`;
@@ -6973,19 +6987,24 @@ const TXACT = {
   bsGrp:(t, ev) => { if (ev && ev.target && ev.target.closest('input')) return; const o = F.bsOpen || (F.bsOpen = {}); o[t.dataset.k] = !o[t.dataset.k]; forceRender = true; render(); },
   bsRe:() => { const sel = F.bsSel || new Set(), W = bsW();
     const L = [...sel].map(id => D.txlog.get(id)).filter(Boolean).map(x => { const pr = String(x.period || '').split(' · '), type = x.type || (/^Receipt/.test(pr[0]) ? 'Receipt' : 'Payment');
-      return bsFix({k:uid('b'), tid:x.tid || '', key:x.key || (x.tid ? 'T' + x.tid : uid('k')), date:x.date, rmk:x.narr || '', chq:'', type, amt:+x.total || 0, party:((F.bsEdit || {})[x.id] ?? x.emp) || '', ref:x.ref ?? (pr[1] || ''), on:true, re:true, warn:''}); });
+      return bsFix({k:uid('b'), logId:x.id, tid:x.tid || '', key:x.key || (x.tid ? 'T' + x.tid : uid('k')), date:x.date, rmk:x.narr || '', chq:'', type, amt:+x.total || 0, party:((F.bsEdit || {})[x.id] ?? x.emp) || '', ref:x.ref ?? (pr[1] || ''), on:true, re:true, warn:''}); });
     if (!L.length) return;
     // a row still in the list above (exported a moment ago) is opened again there; the others are put on top
-    const nw = L.filter(x => { const o = W.rows.find(r => r.key === x.key); if (!o) return true; Object.assign(o, {re:true, dup:'', on:true}); bsFix(o); return false; });
+    const nw = L.filter(x => { const o = W.rows.find(r => r.key === x.key); if (!o) return true; Object.assign(o, {re:true, dup:'', on:true, logId:x.logId, party:x.party}); bsFix(o); return false; });
     W.rows = [...nw, ...W.rows]; if (!W.file) W.file = 'Re-import'; F.bsSel = new Set(); forceRender = true; render(); toast(`${L.length} row${L.length > 1 ? 's' : ''} put back in the list: check the supplier names, then download the XML.`); },
   bsClr:() => { const W = bsW(); W.rows = []; W.file = ''; forceRender = true; render(); },
   bsDl:() => { const W = bsW(), done = bsDone(); W.rows.forEach(x => { if (!x.dup && !x.re && (done.get(x.key) || (x.tid && done.get('T' + x.tid)))){ x.on = false; x.dup = 'Already exported – not put in the XML'; } });
-    const L = W.rows.filter(x => x.on && !x.dup && !bsProb(x)); if (!L.length){ forceRender = true; render(); return toast('Nothing new to export: these bank rows were exported already.'); }
+    let L = W.rows.filter(x => x.on && !x.dup && !bsProb(x)); if (!L.length){ forceRender = true; render(); return toast('Nothing new to export: these bank rows were exported already.'); }
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bsXml(L)], {type:'text/xml'})); a.download = `BCPL_ICICI_${L[0].date}_${L[L.length - 1].date}.xml`;
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
     const at = new Date().toISOString(), by = (me() && me().name) || '';
+    // a row imported again updates its first export (same download in the list, Santhosh 30-12-2026); new rows are a new download
+    const upd = L.filter(x => x.logId && D.txlog.get(x.logId)).map(x => { const o = D.txlog.get(x.logId); return {...o, emp:x.party, ref:x.ref || '', period:x.type + (x.ref ? ' · ' + x.ref : ''), reAt:at, reBy:by, reN:(+o.reN || 0) + 1}; });
+    if (upd.length) Store.setMany('txlog', upd).catch(e => toast('Downloaded, but the list was not updated: ' + (e.message || e)));
+    const L0 = L; L = L.filter(x => !(x.logId && D.txlog.get(x.logId)));
+    if (!L.length){ L0.forEach(x => { x.on = false; x.dup = 'Exported now'; x.re = false; }); forceRender = true; render(); toast(`${L0.length} voucher${L0.length > 1 ? 's' : ''} downloaded again; the list above is updated.`); return; }
     Store.setMany('txlog', L.map(x => ({id:uid('tx'), kind:'bs', co:'B', date:x.date, emp:x.party, period:x.type + (x.ref ? ' · ' + x.ref : ''), narr:x.rmk, total:x.amt, n:1, tid:x.tid, key:x.key, type:x.type, ref:x.ref || '', sig:'bs#' + x.key, fh:'', file:W.file, at, by})))
-      .then(() => { L.forEach(x => { x.on = false; x.dup = 'Exported now'; }); forceRender = true; render(); toast(`${L.length} vouchers downloaded and noted: the same bank rows are not exported again.`); })
+      .then(() => { L0.forEach(x => { x.on = false; x.dup = 'Exported now'; x.re = false; }); forceRender = true; render(); toast(`${L0.length} vouchers downloaded and noted: the same bank rows are not exported again.`); })
       .catch(e => toast('Downloaded, but not noted (duplicates will not be stopped): ' + (e.message || e))); },
   txForce:t => { const c = txW().q[+t.dataset.i]; if (!c || !isAdm()) return; c.force = 1; c.on = true; forceRender = true; render(); },
 };
