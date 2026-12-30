@@ -1990,7 +1990,7 @@ const SO_ANBU = '1a526353-236f-4bfe-9312-4f6e7cfc015a', soMgr = () => isAdm() ||
 const soPendCan = so => soMgr() || (dlvCanRaise() && soMine(so));
 const soOwnOnly = () => !canSalV() && dlvCanRaise();
 function avCustSel(party, k, txt, m){
-  if (!party || !(isAdm() || (m === 'so' && soMgr()))) return '';
+  if (!party || !soMgr()) return '';   // Admin and Anbu, in the Sales Order, Sales Invoice and Credit Note lists (Santhosh 30-12-2026)
   const T = partyTeam(party), cur = k === 'sx' ? (T.exec || '') : (T.area || '');
   const opts = k === 'sx' ? execs().sort((a, b) => a.name.localeCompare(b.name)).map(u => [u.id, u.name]) : gmAreas().map(a => [a, a]);
   if (cur && !opts.some(o => o[0] === cur)) opts.unshift([cur, k === 'sx' ? (exName(cur) || txt || cur) : cur]);
