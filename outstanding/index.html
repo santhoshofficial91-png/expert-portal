@@ -3640,7 +3640,12 @@ function tallyXml(text, kind){
     // signed like the items: a charge adds to the total, Round Off (-)10.00 takes it off
     const sgn = t => { const m = String(t || '').replace(/,/g, '').match(/-?\d+(?:\.\d+)?/); return m ? +m[0] : 0; }, iSg = Math.sign(inv.reduce((a, e) => a + sgn(one(e, 'AMOUNT')), 0)) || 1;
     const xl = leds.filter(l => !/^yes$/i.test(one(l, 'ISPARTYLEDGER')) && normName(one(l, 'LEDGERNAME')) !== normName(party) && !/gst|cgst|sgst|igst|cess|tds|tcs/i.test(one(l, 'LEDGERNAME')))
-      .map(l => ({name:one(l, 'LEDGERNAME'), amt:r2(sgn(one(l, 'AMOUNT')) * iSg)})).filter(z => z.name && z.amt);
+      .map(l => ({name:one(l, 'LEDGERNAME'), amt:r2(sgn(one(l, 'AMOUNT')) * iSg)})).filter(z => z.name && z.amt)
+      // a ledger carrying the whole item value is the purchase / sales ledger, not a charge (PO/1129/26-27 showed ₹8,82,000 twice – Santhosh 30-12-2026)
+      .filter(z => !(Math.abs(taxable) > 0 && Math.abs(Math.abs(z.amt) - Math.abs(taxable)) <= 1));
+    // no tax ledger on the voucher and the party pays just the item value (+ charges): no GST on it, whatever the stock item master says
+    // (gift cards on PO/1129/26-27 – the item master's 18% made the PO Master ₹19,22,760 instead of ₹8,82,000)
+    if (!tax && Math.abs(partyAmt) > 0 && Math.abs(Math.abs(partyAmt) - Math.abs(taxable) - Math.abs(xl.reduce((a, z) => a + z.amt, 0))) <= 1) lines.forEach(l => { l.gst = 0; });
     // bill-wise details of the party (Agst Ref / New Ref / Advance), e.g. the invoice a credit note is against
     const pl = leds.find(l => /^yes$/i.test(one(l, 'ISPARTYLEDGER')) || normName(one(l, 'LEDGERNAME')) === normName(party));
     const plSg = pl ? String(one(pl, 'AMOUNT')).trim().startsWith('-') : false, bills = pl ? kids(pl, 'BILLALLOCATIONS.LIST').map(b => ({type:billType(one(b, 'BILLTYPE')), ref:one(b, 'NAME'), amt:num(one(b, 'AMOUNT')), ...(num(one(b, 'AMOUNT')) && String(one(b, 'AMOUNT')).trim().startsWith('-') !== plSg ? {neg:1} : {}), ...(parseInt(one(b, 'BILLCREDITPERIOD')) ? {days:parseInt(one(b, 'BILLCREDITPERIOD'))} : {})})).filter(b => b.ref || b.type === 'adv') : [];
