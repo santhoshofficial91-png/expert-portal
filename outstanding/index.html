@@ -5424,6 +5424,8 @@ const MATACT = {
       for (const [l, i] of nw){ l.ni.comp = d.comp; if (B) continue; const e = niCheck(l, nw.findIndex(x => x[1] === i)); if (e) return bad(e); }
       const nn = nw.map(([l]) => normName(l.ni.name)); if (new Set(nn).size < nn.length) return bad('Two new stock items have the same name. Change one, or choose the same existing item.');
       var needSup = !!(d.supName && SUPL !== null && !supKnown(d) && (!d.ns || d.ns.on !== false));
+      // 30-12-2026 (Santhosh): no new supplier from ExpertOne – the ledger is created in Tally and comes in by itself
+      if (needSup) return bad(`"${d.supName}" is not a supplier ledger yet. Create the ledger in Tally first (it then comes into ExpertOne by itself), or use the Suspense ledger for a sample.`);
       if (needSup){ const n = d.ns || {};
         if (n.pincode && !/^\d{6}$/.test(String(n.pincode))) return bad('New supplier: the pincode must be 6 digits.');
         if (n.mobile && !/^[6-9]\d{9}$/.test(n.mobile)) return bad('New supplier: the mobile number must be 10 digits.');
@@ -6764,12 +6766,15 @@ const bsCore = n => bsK(String(n || '').replace(/\(.*?\)/g, ' ').replace(/\s+-\s
 let BSSUP = null, BSSUPK = '';
 const bsSupL = () => { const k = (SUPL ? SUPL.length : 0) + '|' + D.ledgers.size; if (BSSUP && BSSUPK === k) return BSSUP;
   const B = new Map(); [...D.ledgers.values()].forEach(L => { const c = pkc(L.name); if (!B.has(c)) B.set(c, new Set()); B.get(c).add(L.co || 'E'); });
-  BSSUPK = k; return (BSSUP = (SUPL || []).filter(s => { if (!s.name) return false; const c = B.get(pkc(s.name)); return !c || c.has('B'); })); };
+  // Branditude's own Tally supplier ledgers (the names Tally imports); the Supplier List only when no ledgers are loaded
+  const TL = [...D.ledgers.values()].filter(L => (L.co || 'E') === 'B' && L.kind === 'sup' && L.name).map(L => ({name:L.name, gstin:String(L.gstin || '').toUpperCase()}));
+  BSSUPK = k; return (BSSUP = TL.length ? TL : (SUPL || []).filter(s => { if (!s.name) return false; const c = B.get(pkc(s.name)); return !c || c.has('B'); })); };
 let BSINL = null, BSINLK = null;
 const bsInSet = () => { const L = bsSupL(); if (BSINLK !== L){ BSINLK = L; BSINL = new Set(L.map(s => pkc(s.name))); } return BSINL; };
 function bsSup(name, gst, key){
   const L = bsSupL(); if (!L.length) return '';
-  const f = (name || gst) && supFind({supName:name, supGst:gst, co:'B'}); if (f) return f.name;
+  const ex = L.find(s => pkc(s.name) === pkc(name)); if (ex) return ex.name;
+  const g = String(gst || '').toUpperCase(), byG = g && L.filter(s => s.gstin === g); if (byG && byG.length) return (byG.find(s => bsCore(s.name) === bsCore(name)) || byG[0]).name;
   const c = bsCore(name); if (c.length >= 5){ const h = L.filter(s => { const d = bsCore(s.name); return d.length >= 5 && (d.startsWith(c) || c.startsWith(d)); }); if (h.length) return h.sort((a, b) => Math.abs(bsCore(a.name).length - c.length) - Math.abs(bsCore(b.name).length - c.length))[0].name; }
   if (key && key.length >= 5){ const h = L.filter(s => bsK(s.name).startsWith(key) || (bsK(s.name).length >= 6 && key.startsWith(bsK(s.name)))); if (h.length) return h.sort((a, b) => bsK(a.name).length - bsK(b.name).length)[0].name; }
   return '';
@@ -6779,7 +6784,7 @@ function bsFix(x){   // a payment's supplier: the Supplier List name, with a not
   if (x.type !== 'Payment') return x;
   const key = bsK(String(x.rmk).split('/').map(v => v.trim()).filter(Boolean).pop());
   const nm = bsSup(x.party, x.gst, key) || x.party; x.party = nm;
-  x.warn = [x.warn && !/Supplier List|not found/.test(x.warn) ? x.warn : '', nm && !bsInList(nm) && bsSupL().length ? `"${nm}" is not in the Branditude Supplier List – pick the right name.` : '', !nm ? 'Supplier not found – pick the name from the Supplier List.' : ''].filter(Boolean).join(' ');
+  x.warn = [x.warn && !/Supplier List|not found/.test(x.warn) ? x.warn : '', nm && !bsInList(nm) && bsSupL().length ? `"${nm}" is not a Branditude supplier ledger in Tally – pick the right name.` : '', !nm ? 'Supplier not found – pick the name from the Supplier List.' : ''].filter(Boolean).join(' ');
   return x;
 }
 async function bsPick(f){
@@ -6889,7 +6894,7 @@ function bsPickList(inp){
   const hit = names.filter(n => { const k = sq(n); return !q || k.includes(q) || words.every(w => k.includes(w)); }).sort((a, b) => (sq(a).startsWith(q) ? 0 : 1) - (sq(b).startsWith(q) ? 0 : 1) || a.localeCompare(b)).slice(0, 40);
   const r = inp.getBoundingClientRect(); box.dataset.i = inp.dataset.i || ''; box.dataset.h = inp.dataset.h || '';
   box.style.left = Math.max(8, Math.min(r.left, innerWidth - 320)) + 'px'; box.style.top = (r.bottom + 4 + 300 > innerHeight ? Math.max(8, r.top - 304) : r.bottom + 4) + 'px'; box.style.width = Math.max(300, r.width) + 'px';
-  box.innerHTML = `<div style="padding:6px 10px;color:#667085;font-size:11px;border-bottom:1px solid #eef">${x.type === 'Payment' ? 'Branditude Supplier List' : 'Branditude ledgers'} · ${hit.length}${hit.length === 40 ? '+' : ''} match${hit.length === 1 ? '' : 'es'}</div>` + (hit.map(n => `<div data-v="${esc(n)}" role="option" style="padding:7px 10px;cursor:pointer;border-bottom:1px solid #f3f4f8" onmouseover="this.style.background='#eef2ff'" onmouseout="this.style.background=''">${esc(n)}</div>`).join('') || '<div style="padding:10px;color:#b42318">No name matches. Add it in the Supplier List first.</div>');
+  box.innerHTML = `<div style="padding:6px 10px;color:#667085;font-size:11px;border-bottom:1px solid #eef">${x.type === 'Payment' ? 'Branditude supplier ledgers (Tally)' : 'Branditude ledgers'} · ${hit.length}${hit.length === 40 ? '+' : ''} match${hit.length === 1 ? '' : 'es'}</div>` + (hit.map(n => `<div data-v="${esc(n)}" role="option" style="padding:7px 10px;cursor:pointer;border-bottom:1px solid #f3f4f8" onmouseover="this.style.background='#eef2ff'" onmouseout="this.style.background=''">${esc(n)}</div>`).join('') || '<div style="padding:10px;color:#b42318">No name matches. Add it in the Supplier List first.</div>');
 }
 document.addEventListener('focusin', ev => { const t = ev.target; if (t.classList && t.classList.contains('bsled')) bsPickList(t); });
 document.addEventListener('focusout', ev => { const t = ev.target; if (t.classList && t.classList.contains('bsled')) setTimeout(() => { const b = document.getElementById('bspk'); if (b && !document.activeElement?.classList?.contains('bsled')) b.remove(); }, 150); });
@@ -7014,7 +7019,7 @@ document.addEventListener('change', ev => { const t = ev.target;
   if (t.classList && t.classList.contains('bsrsel')){ const S2 = F.bsSel || (F.bsSel = new Set()); t.checked ? S2.add(t.dataset.id) : S2.delete(t.dataset.id); forceRender = true; render(); return; }
   if (t.classList && t.classList.contains('bsgsel')){ const S2 = F.bsSel || (F.bsSel = new Set()); [...D.txlog.values()].filter(x => x.kind === 'bs' && (x.at || '') + '|' + (x.by || '') === t.dataset.k).forEach(x => t.checked ? S2.add(x.id) : S2.delete(x.id)); forceRender = true; render(); return; }
   if (t.classList && t.classList.contains('bsall')){ bsW().rows.forEach(x => { x.on = t.checked && !x.dup; }); forceRender = true; render(); return; }
-  if (t.classList && t.classList.contains('bsi')){ const x = bsW().rows[+t.dataset.i]; if (x && t.dataset.k === 'party' && x.type === 'Payment') x.warn = x.party && !bsInList(x.party) && bsSupL().length ? `"${x.party}" is not in the Branditude Supplier List – pick the right name.` : ''; forceRender = true; render(); return; }
+  if (t.classList && t.classList.contains('bsi')){ const x = bsW().rows[+t.dataset.i]; if (x && t.dataset.k === 'party' && x.type === 'Payment') x.warn = x.party && !bsInList(x.party) && bsSupL().length ? `"${x.party}" is not a Branditude supplier ledger in Tally – pick the right name.` : ''; forceRender = true; render(); return; }
   if (t.id === 'txwf' && t.files && t.files.length){ const L = [...t.files]; t.value = ''; if (txCan()) txPick(L); else toast('This login cannot import vouchers.'); return; }
   if (t.classList && t.classList.contains('wgon')){ const c = txW().q[+t.dataset.wq]; if (c){ c.on = t.checked; forceRender = true; render(); } return; }
   if (t.classList && t.classList.contains('wgs')){ const W = txW(), k = t.dataset.k; W[k] = t.value; if (k === 'co'){ W.bank = TXBANK[t.value]; W.wages = TXWAGES[t.value]; } forceRender = true; render(); return; }
