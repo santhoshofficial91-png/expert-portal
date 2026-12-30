@@ -7899,8 +7899,12 @@ async function porMail(id, resend){
 // called by poSave once the Purchase Order from a PO request is saved
 async function porRaised(porId, doc){
   const d = D.por.get(porId); if (!d) return;
-  const nd = {...d, status:'PO Raised', poNo:doc.no, poId:doc.id, supName:doc.supName, value:poGross(doc), raisedAt:nowISO(), raisedBy:S.me, log:[...(d.log || []), {at:nowISO(), by:S.me, what:'PO Raised: ' + doc.no}]};
+  // one request can be raised as several Tally POs (Santhosh 30-12-2026): each saved PO adds to the list; one mail goes with all of them
+  const multi = !!PORMULTI[porId], prevIds = d.status === 'PO Raised' ? (d.poIds || (d.poId ? [d.poId] : [])).filter(i => i !== doc.id && D.mat_po.get(i)?.porId === porId) : [], ids = [...new Set([...prevIds, doc.id])];
+  const pos = ids.map(i => i === doc.id ? doc : D.mat_po.get(i)).filter(Boolean), nos = pos.map(x => x.no);
+  const nd = {...d, status:'PO Raised', poNo:nos.join(', '), poId:ids[0], poIds:ids, supName:[...new Set(pos.map(x => x.supName).filter(Boolean))].join(', '), value:r2(pos.reduce((a, x) => a + poGross(x), 0)), raisedAt:nowISO(), raisedBy:S.me, log:[...(d.log || []), {at:nowISO(), by:S.me, what:'PO Raised: ' + doc.no}]};
   await Store.set('por', porId, nd);
+  if (multi) return;   // porSetRaised mails once, after the last PO
   if (d.by && d.by !== S.me) Store.set('chats', uid('c'), {from:S.me, to:d.by, text:`✅ ${d.no}: PO raised in Tally – ${doc.no} (${doc.supName}).`, at:nowISO()}).catch(() => {});
   try { const j = await porMail(porId); await Store.set('por', porId, {...nd, mailAt:nowISO(), mailErr:''}); toastOk(`${d.no}: PO Raised · mail sent to ${j.to}`); }
   catch(e){ await Store.set('por', porId, {...nd, mailErr:e.message}); toast(`${d.no}: PO Raised, but the mail was not sent: ${e.message}. Use Resend mail in PO Raised.`); }
@@ -7978,7 +7982,7 @@ const PORACT = {
     forceRender = true; render(); },
   // Admin only: edit the remarks and the attached PO files of a request
   porEdit:t => porEditDlg(t.dataset.id),
-  porTally:t => { const id = t.dataset.id; porPick(false, async fl => { t.disabled = true; t.textContent = 'Uploading…'; const r = await porUpload(id, fl, 'tally'); if (r.bad.length) toast('Not attached: ' + r.bad.join('; ')); if (r.n){ porTally[id] = true; F.porTF = F.porTF || {}; F.porTF[id] = fl[0]; toastOk('Tally PO attached. Now choose PO Raised.'); } forceRender = true; render(); }); },
+  porTally:t => { const id = t.dataset.id; porPick(true, async fl => { t.disabled = true; t.textContent = 'Uploading…'; const r = await porUpload(id, fl, 'tally'); if (r.bad.length) toast('Not attached: ' + r.bad.join('; ')); if (r.n){ porTally[id] = true; F.porTF = F.porTF || {}; F.porTF[id] = fl; toastOk(`${fl.length > 1 ? fl.length + ' Tally POs' : 'Tally PO'} attached. Now choose PO Raised.`); } forceRender = true; render(); }); },
   porResend:async () => { const ids = Object.keys(F.porSel || {}); if (!ids.length) return; let ok = 0; const bad = [];
     for (const id of ids){ try { await porMail(id, true); ok++; const d = D.por.get(id); if (d) await Store.set('por', id, {...d, mailAt:nowISO(), mailErr:''}); } catch(e){ bad.push((D.por.get(id)?.no || id) + ': ' + e.message); } }
     F.porSel = {}; toast(`${ok} of ${ids.length} PO mail${ids.length > 1 ? 's' : ''} sent.${bad.length ? ' Not sent: ' + bad.join('; ') : ''}`); forceRender = true; render(); },
@@ -8022,36 +8026,45 @@ async function porEditDlg(id){
   draw(); document.body.appendChild(o);
 }
 const PORBUSY = {};
+const PORMULTI = {};
 async function porSetRaised(id, sel){
   const d = D.por.get(id); if (!d || PORBUSY[id]) return; let L = []; try { L = await porFiles(id); } catch(e){}
   const tw = porTwin(d).filter(o => String(o.at || '') < String(d.at || ''));
   if (tw.length){ sel.value = 'Pending'; toast(`${d.no} has the same PO as ${tw.map(o => o.no).join(', ')}. It is a duplicate – it cannot be raised again.${isAdm() ? ' Delete it if it is not needed.' : ' Ask the Admin to delete it.'}`); return; }
-  const tf = L.filter(f => f.name.startsWith('tally_')).sort((a, b) => b.name.localeCompare(a.name))[0];
-  if (!tf){ sel.value = 'Pending'; toast('Attach the Tally PO first (📎 Attach Tally PO), then choose PO Raised.'); return; }
-  let file = F.porTF && F.porTF[id];
-  if (!file){ const q = await Store.sb.storage.from(POR_BK).download('por/' + id + '/' + tf.name); if (q.error){ sel.value = 'Pending'; toast('Could not open the Tally PO: ' + q.error.message); return; } file = new File([q.data], tf.name.replace(/^tally_[0-9a-z]+_/, ''), {type:q.data.type || (/\.pdf$/i.test(tf.name) ? 'application/pdf' : 'image/jpeg')}); }
-  PORBUSY[id] = 1; sel.disabled = true; toast(`${d.no}: reading the Tally PO and saving it…`); forceRender = true; render();
-  const stop = m => { delete PORBUSY[id]; forceRender = true; render(); if (m) toast(m); };
-  let x; try { x = await aiDoc(file, 'po'); } catch(e){ return stop('Could not read the Tally PO: ' + e.message); }
-  const keep = F.po; F.po = null; F.poBadMsg = '';
-  // the same PO already came in from the Tally XML import (Day Book) before the request was marked: link the request to that PO
-  // instead of refusing it (Hari 10-12-2026: POR/027 → PO/1045, POR/028 → PO/1047)
-  const ex = [...D.mat_po.values()].find(o => normName(o.no) === normName(String(x.po_no || '').trim()));
-  if (ex && ex.porId && ex.porId !== id){ F.po = keep; return stop(`${String(x.po_no || '').trim()} is already in the Purchase Order List for ${D.por.get(ex.porId)?.no || 'another PO request'}.`); }
-  let okFill; try { okFill = await poFill(x, () => {}, true, ex ? ex.id : undefined); } catch(e){ F.po = keep; return stop('Could not read the Tally PO: ' + (e.message || e)); }
-  if (okFill === false){ F.po = keep; return stop(`${String(x.po_no || '').trim()} is already in the Purchase Order List.`); }
-  const u = D.users.get(d.by) || ALLU.get(d.by);
-  if (ex){ const items = new Map((ex.lines || []).map(l => [normName(l.name), l.item]));
-    F.po = {...ex, date:F.po.date, supName:F.po.supName || ex.supName, supGst:F.po.supGst || ex.supGst, supAddr:F.po.supAddr || ex.supAddr, other:F.po.other ?? ex.other, otherLabel:F.po.otherLabel ?? ex.otherLabel, aiTotal:F.po.aiTotal,
-      lines:F.po.lines.map(l => ({...l, item:items.get(normName(l.name)) || l.item})), porLink:true}; }
-  F.po.porId = id; if (u){ F.po.exec = u.id; F.po.execName = u.name; const tm = teamOfUser(u); if (tm) F.po.comp = tm; }
-  F.po.lines.forEach(l => { if (l.item === '__new') l.item = ''; });   // no new stock items from here; link them later if needed
-  F.po.bulk = true; let saved = false; try { saved = await ACT.poSave({disabled:false, dataset:{}}); } catch(e){ F.poBadMsg = e.message || String(e); }
-  if (saved === true){ delete PORBUSY[id]; F.po = keep; forceRender = true; render(); return; }
-  // could not be saved as read: open the Purchase Order form with what was read, to fix and Save
-  const why = F.poBadMsg || 'check the details'; delete F.po.bulk; delete PORBUSY[id];
-  ACT.nav({dataset:{k:'po_new'}}); F.poAis = `${d.no}: could not save it as read (${why}). Fix it and press Save: it then goes to the Purchase Order List and the PO Master and is mailed to ${uname(d.by) || 'the executive'}.`;
-  forceRender = true; render(); toast(F.poAis);
+  const base = n => n.replace(/^tally_[0-9a-z]+_/, ''), TF = [...new Map(L.filter(f => f.name.startsWith('tally_')).sort((a, b) => b.name.localeCompare(a.name)).map(f => [base(f.name).toLowerCase(), f])).values()];
+  if (!TF.length){ sel.value = 'Pending'; toast('Attach the Tally PO first (📎 Attach Tally PO), then choose PO Raised.'); return; }
+  const picked = F.porTF && F.porTF[id] ? [].concat(F.porTF[id]) : null;
+  const files = [];
+  for (const tf of TF){ const mine = picked && picked.find(f => f.name.toLowerCase() === base(tf.name).toLowerCase()); if (mine){ files.push(mine); continue; }
+    const q = await Store.sb.storage.from(POR_BK).download('por/' + id + '/' + tf.name); if (q.error){ sel.value = 'Pending'; toast('Could not open the Tally PO: ' + q.error.message); return; }
+    files.push(new File([q.data], base(tf.name), {type:q.data.type || (/\.pdf$/i.test(tf.name) ? 'application/pdf' : 'image/jpeg')})); }
+  PORBUSY[id] = 1; sel.disabled = true; toast(`${d.no}: reading the ${files.length > 1 ? files.length + ' Tally POs' : 'Tally PO'} and saving ${files.length > 1 ? 'them' : 'it'}…`); forceRender = true; render();
+  const stop = m => { delete PORBUSY[id]; delete PORMULTI[id]; forceRender = true; render(); if (m) toast(m); };
+  if (files.length > 1) PORMULTI[id] = 1;
+  for (let i = 0; i < files.length; i++){ const file = files[i], last = i === files.length - 1, tag = files.length > 1 ? ` (${file.name})` : '';
+    let x; try { x = await aiDoc(file, 'po'); } catch(e){ return stop('Could not read the Tally PO' + tag + ': ' + e.message); }
+    const keep = F.po; F.po = null; F.poBadMsg = '';
+    // the same PO already came in from the Tally XML import (Day Book) before the request was marked: link the request to that PO
+    // instead of refusing it (Hari 10-12-2026: POR/027 → PO/1045, POR/028 → PO/1047)
+    const ex = [...D.mat_po.values()].find(o => normName(o.no) === normName(String(x.po_no || '').trim()));
+    if (ex && ex.porId && ex.porId !== id){ F.po = keep; return stop(`${String(x.po_no || '').trim()} is already in the Purchase Order List for ${D.por.get(ex.porId)?.no || 'another PO request'}.`); }
+    if (ex && ex.porId === id && (D.por.get(id)?.poIds || []).includes(ex.id)){ F.po = keep; continue; }   // already saved in an earlier try
+    let okFill; try { okFill = await poFill(x, () => {}, true, ex ? ex.id : undefined); } catch(e){ F.po = keep; return stop('Could not read the Tally PO' + tag + ': ' + (e.message || e)); }
+    if (okFill === false){ F.po = keep; return stop(`${String(x.po_no || '').trim()} is already in the Purchase Order List.`); }
+    const u = D.users.get(d.by) || ALLU.get(d.by);
+    if (ex){ const items = new Map((ex.lines || []).map(l => [normName(l.name), l.item]));
+      F.po = {...ex, date:F.po.date, supName:F.po.supName || ex.supName, supGst:F.po.supGst || ex.supGst, supAddr:F.po.supAddr || ex.supAddr, other:F.po.other ?? ex.other, otherLabel:F.po.otherLabel ?? ex.otherLabel, aiTotal:F.po.aiTotal,
+        lines:F.po.lines.map(l => ({...l, item:items.get(normName(l.name)) || l.item})), porLink:true}; }
+    F.po.porId = id; if (u){ F.po.exec = u.id; F.po.execName = u.name; const tm = teamOfUser(u); if (tm) F.po.comp = tm; }
+    F.po.lines.forEach(l => { if (l.item === '__new') l.item = ''; });   // no new stock items from here; link them later if needed
+    if (last) delete PORMULTI[id];   // the last PO's save sends the one mail (with every Tally PO attached)
+    F.po.bulk = true; let saved = false; try { saved = await ACT.poSave({disabled:false, dataset:{}}); } catch(e){ F.poBadMsg = e.message || String(e); }
+    if (saved === true){ F.po = keep; continue; }
+    // could not be saved as read: open the Purchase Order form with what was read, to fix and Save
+    delete PORMULTI[id]; const why = F.poBadMsg || 'check the details'; delete F.po.bulk; delete PORBUSY[id];
+    ACT.nav({dataset:{k:'po_new'}}); F.poAis = `${d.no}${tag}: could not save it as read (${why}). Fix it and press Save: it then goes to the Purchase Order List and the PO Master and is mailed to ${uname(d.by) || 'the executive'}${files.length > 1 && !last ? '. Then choose PO Raised again for the other Tally PO(s).' : '.'}`;
+    forceRender = true; render(); toast(F.poAis); return; }
+  delete PORBUSY[id]; delete PORMULTI[id]; forceRender = true; render();
 }
 document.addEventListener('change', ev => { const t = ev.target;
   if (t.classList && (t.classList.contains('pdtk') || t.classList.contains('pdtka'))){ const S2 = F.pdSel || (F.pdSel = {}), ks = t.classList.contains('pdtka') ? [...document.querySelectorAll('input.pdtk')].map(x => x.dataset.key) : [t.dataset.key]; ks.forEach(k => { if (t.checked) S2[k] = 1; else delete S2[k]; }); forceRender = true; render(); return; }

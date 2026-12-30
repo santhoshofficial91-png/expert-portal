@@ -110,22 +110,26 @@ Deno.serve(async (req) => {
       // accounts3@ is the sender, so accounts@ takes its place in CC
       const cc = [...new Map([...(m && ok(m.email) ? [String(m.email).trim()] : []), ...MGMT_NO_SH, FROM]
         .filter((x) => x.toLowerCase() !== to.toLowerCase() && x.toLowerCase() !== PO_FROM.toLowerCase()).map((x) => [x.toLowerCase(), x])).values()];
-      const poNo = (po && po.no) || (por && por.poNo) || '', sup = (po && po.supName) || (por && por.supName) || '';
-      const L = ((po && po.lines) || []) as any[];
-      const gross = po ? Math.round((L.reduce((a, l) => a + (+l.value || 0) * (1 + (+l.gst || 0) / 100), 0) + (+po.other || 0)) * 100) / 100 : (+(por && por.value) || 0);
+      // a request raised as several Tally POs (por.poIds, Santhosh 30-12-2026): every PO in one mail
+      const POS: any[] = por && Array.isArray(por.poIds) && por.poIds.length > 1 ? (await Promise.all(por.poIds.map((i: string) => getDoc('mat_po', i)))).filter(Boolean) : (po ? [po] : []);
+      const poNo = POS.length > 1 ? POS.map((x: any) => x.no).join(', ') : ((po && po.no) || (por && por.poNo) || ''), sup = POS.length > 1 ? [...new Set(POS.map((x: any) => x.supName).filter(Boolean))].join(', ') : ((po && po.supName) || (por && por.supName) || '');
+      const L = (POS.length > 1 ? POS.flatMap((x: any) => (x.lines || []).map((l: any) => ({ ...l, _po: x.no }))) : ((po && po.lines) || [])) as any[];
+      const gross = POS.length ? Math.round((L.reduce((a, l) => a + (+l.value || 0) * (1 + (+l.gst || 0) / 100), 0) + POS.reduce((a: number, x: any) => a + (+x.other || 0), 0)) * 100) / 100 : (+(por && por.value) || 0);
       const val = (por && +por.value) || gross;
       const files: any[] = [];
       if (por) {
         const dir = 'por/' + (po?.porId || pb.id), { data: FL } = await admin.storage.from('pr-files').list(dir, { limit: 100 });
-        for (const f of (FL || []).filter((x: any) => /^tally_/.test(x.name)).sort((a: any, b: any) => String(b.name).localeCompare(String(a.name))).slice(0, 1)) {
+        // every Tally PO attached to the request (the newest copy of each file name), not only the first one (Santhosh 30-12-2026)
+        const TF = [...new Map((FL || []).filter((x: any) => /^tally_/.test(x.name)).sort((a: any, b: any) => String(b.name).localeCompare(String(a.name))).map((x: any) => [String(x.name).replace(/^tally_[0-9a-z]+_/, '').toLowerCase(), x])).values()] as any[];
+        for (const f of TF) {
           const { data: blob } = await admin.storage.from('pr-files').download(dir + '/' + f.name);
           if (blob) { const pdfx = /\.pdf$/i.test(f.name); const u8 = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < u8.length; i += 32768) bin += String.fromCharCode(...u8.subarray(i, i + 32768));
-            files.push({ filename: `Purchase Order ${String(poNo || por.no).replace(/[\\/:*?"<>|]+/g, '-')}${pdfx ? '.pdf' : (f.name.match(/\.[a-z0-9]+$/i)?.[0] || '')}`, content: btoa(bin), encoding: 'base64', contentType: blob.type || (pdfx ? 'application/pdf' : 'image/jpeg') }); }
+            files.push({ filename: TF.length > 1 ? String(f.name).replace(/^tally_[0-9a-z]+_/, '') : `Purchase Order ${String(poNo || por.no).replace(/[\\/:*?"<>|]+/g, '-')}${pdfx ? '.pdf' : (f.name.match(/\.[a-z0-9]+$/i)?.[0] || '')}`, content: btoa(bin), encoding: 'base64', contentType: blob.type || (pdfx ? 'application/pdf' : 'image/jpeg') }); }
         }
       }
       const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`, td = 'style="border:1px solid #ccc;padding:4px 6px"';
-      const tbl = L.length ? `<table style="border-collapse:collapse;font-size:12px;margin:0 0 12px"><tr><th ${td}>Sl</th><th ${td}>Product</th><th ${td}>Qty</th><th ${td}>Rate</th><th ${td}>Amount</th><th ${td}>GST %</th></tr>` +
-        L.map((l, i) => `<tr><td ${td}>${i + 1}</td><td ${td}>${E(l.name)}</td><td ${td} align="right">${E(l.qty)} ${E(l.unit || '')}</td><td ${td} align="right">${n2(l.rate)}</td><td ${td} align="right">${n2(l.value)}</td><td ${td} align="right">${E(l.gst || 0)}</td></tr>`).join('') + '</table>' : '';
+      const tbl = L.length ? `<table style="border-collapse:collapse;font-size:12px;margin:0 0 12px"><tr><th ${td}>Sl</th>${POS.length > 1 ? `<th ${td}>PO</th>` : ''}<th ${td}>Product</th><th ${td}>Qty</th><th ${td}>Rate</th><th ${td}>Amount</th><th ${td}>GST %</th></tr>` +
+        L.map((l, i) => `<tr><td ${td}>${i + 1}</td>${POS.length > 1 ? `<td ${td}>${E(l._po)}</td>` : ''}<td ${td}>${E(l.name)}</td><td ${td} align="right">${E(l.qty)} ${E(l.unit || '')}</td><td ${td} align="right">${n2(l.rate)}</td><td ${td} align="right">${n2(l.value)}</td><td ${td} align="right">${E(l.gst || 0)}</td></tr>`).join('') + '</table>' : '';
       const pm = poNo ? (await admin.from('pr_po').select('enq').ilike('po_num', poNo).limit(1).maybeSingle()).data : null;
       const EQ = enqOf([po?.enq, ...L.map((l) => l.enq), pm?.enq], L.map((l) => l.name));
       // a PO request that was mailed (porreq): the PO goes back as a reply-all on that request mail (Santhosh 19-12-2026)
@@ -133,8 +137,8 @@ Deno.serve(async (req) => {
       const subject = rq && rq.subject ? 'Re: ' + rq.subject : `Purchase Order – ${poNo} – ${sup}${val ? ' – ₹' + n2(val) : ''}${por ? ' (' + por.no + ')' : ''} – ${enqTxt(EQ)}`;
       const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p(`Dear ${E(u.name || 'Sir/Madam')},`) +
         p(por ? `Your PO request <b>${E(por.no)}</b> has been raised.` : `Please find the purchase order <b>${E(poNo)}</b> below.`) +
-        p([['ENQ', EQ.join(', ') || 'not given'], ['PO Number', poNo], ['PO Date', po?.date ? po.date.split('-').reverse().join('-') : ''], ['Supplier', sup], ['PO Value (with GST)', val ? '₹' + n2(val) : ''], ['Your remarks', por?.remarks]].filter(([, v]) => v).map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
-        tbl + (files.length ? p('The PO is attached for your reference.') : '') + `<p style="margin:0">Regards,<br>Hariharan<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
+        p([['ENQ', EQ.join(', ') || 'not given'], [POS.length > 1 ? 'PO Numbers' : 'PO Number', poNo], ['PO Date', POS.length > 1 ? '' : po?.date ? po.date.split('-').reverse().join('-') : ''], ['Supplier', sup], ['PO Value (with GST)', val ? '₹' + n2(val) : ''], ['Your remarks', por?.remarks]].filter(([, v]) => v).map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
+        tbl + (files.length ? p(files.length > 1 ? `The ${files.length} POs are attached for your reference.` : 'The PO is attached for your reference.') : '') + `<p style="margin:0">Regards,<br>Hariharan<br>Accounts Department<br>Expert Corporate Solutions</p></div>`;
       const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: PO_FROM, pass: PO_PASS } });
       const cc2 = withMust([to], rq ? [...cc, ...(rq.to || []), ...(rq.cc || [])] : cc, PO_FROM);
       await tr.sendMail({ from: { name: 'Accounts - Expert Corporate Solutions', address: PO_FROM }, to: [to], cc: cc2, subject, html, attachments: files, ...(rq && rq.msgId ? { inReplyTo: rq.msgId, references: [rq.msgId] } : {}) });
