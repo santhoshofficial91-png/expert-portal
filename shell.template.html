@@ -542,7 +542,7 @@ function buildNav(){
   const exv = [get('exp_pend')].filter(Boolean);
   if (exv.length) h += groupHTML('expv', 'Pending Expense Vouchers', sub(exv), anyOn(exv));
   // 5a2 Tally XML Import (19-12-2026): vouchers made from documents, downloaded as Tally XML
-  const txl = [get('tx_vch')].filter(Boolean);
+  const txl = [get('tx_vch'), get('tx_bs')].filter(Boolean);
   if (txl.length) h += groupHTML('txml', 'Tally XML Import', sub(txl), anyOn(txl));
   // 5b Purchase Bills Upload: supplier bills uploaded by staff (instead of WhatsApp) and the ones booked in the books
   const pbl = [get('pb_pend'), get('pb_up'), get('pb_book'), get('cpo_up')].filter(Boolean);

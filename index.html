@@ -296,7 +296,7 @@ const SQX = /[^\p{L}\p{N}]+/gu, sq = v => String(v ?? '').toLowerCase().replace(
 
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261230154631';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261230155118';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -542,7 +542,7 @@ function buildNav(){
   const exv = [get('exp_pend')].filter(Boolean);
   if (exv.length) h += groupHTML('expv', 'Pending Expense Vouchers', sub(exv), anyOn(exv));
   // 5a2 Tally XML Import (19-12-2026): vouchers made from documents, downloaded as Tally XML
-  const txl = [get('tx_vch')].filter(Boolean);
+  const txl = [get('tx_vch'), get('tx_bs')].filter(Boolean);
   if (txl.length) h += groupHTML('txml', 'Tally XML Import', sub(txl), anyOn(txl));
   // 5b Purchase Bills Upload: supplier bills uploaded by staff (instead of WhatsApp) and the ones booked in the books
   const pbl = [get('pb_pend'), get('pb_up'), get('pb_book'), get('cpo_up')].filter(Boolean);
