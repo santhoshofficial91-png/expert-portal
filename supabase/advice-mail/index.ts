@@ -73,7 +73,7 @@ Deno.serve(async (req) => {
     // The message id is kept (advmail porreq_<id>) so the "PO Raised" mail goes back as a reply-all on this same mail.
     if (pb.kind === 'porreq') {
       const por = await getDoc('por', String(pb.id || '')); if (!por) return json({ error: 'PO request not found' }, 404);
-      if (!me || me.active === false || !(por.by === user.id || me.role === 'Admin')) return json({ error: 'Only the person who made the request can send its mail' }, 403);
+      if (!internal && (!me || me.active === false || !(por.by === user.id || me.role === 'Admin'))) return json({ error: 'Only the person who made the request can send its mail' }, 403);
       if (!PASS) return json({ error: 'Mail not set up: ACCOUNTS_APP_PASSWORD missing' }, 400);
       const u = await getDoc('users', por.by), ue = u && ok(u.email) ? String(u.email).trim() : '';
       const mid = por.mgr || u?.managerId || u?.prManagerId, m = mid ? await getDoc('users', mid) : null;
@@ -85,16 +85,22 @@ Deno.serve(async (req) => {
         if (blob) { const u8 = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < u8.length; i += 32768) bin += String.fromCharCode(...u8.subarray(i, i + 32768));
           files.push({ filename: String(f.name).replace(/^int_[a-z0-9]+_/, ''), content: btoa(bin), encoding: 'base64', contentType: blob.type || 'application/pdf' }); }
       }
-      const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`, nm = (u && u.name) || 'Executive';
-      const subject = `PO Request – ${por.no} – ${nm}`;
+      const p = (t: string) => `<p style="margin:0 0 12px">${t}</p>`, cr = por.crm, nm = (u && u.name) || (cr && cr.raised_by) || 'Executive';
+      // a PO request made from a CRM PO (function crm-po, 30-12-2026): no PDF – the CRM PO is written in the mail
+      const td = 'border:1px solid #999;padding:4px 6px', crmHtml = cr ? p(`PO from the CRM: <b>${E(cr.po_number)}</b>${cr.po_date ? ' dated ' + E(String(cr.po_date).split('-').reverse().join('-')) : ''}`) +
+        p([['Supplier', cr.vendor?.name], ['GSTIN', cr.vendor?.gstin], ['Contact', [cr.vendor?.contact, cr.vendor?.phone].filter(Boolean).join(', ')], ['Customer', cr.customer], ['SO No', cr.so], ['ENQ No', cr.enq], ['Expected delivery', cr.expected_delivery ? String(cr.expected_delivery).split('-').reverse().join('-') : ''], ['Payment terms', cr.payment_terms], ['Approved in CRM by', cr.approved_by]].filter(([, v]) => v).map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
+        `<table style="border-collapse:collapse;font-family:Verdana,Arial,sans-serif;font-size:12px;margin:0 0 12px"><tr>${['Product', 'Qty', 'Rate', 'GST %', 'Amount', 'Total'].map((h) => `<th style="${td};background:#eee">${h}</th>`).join('')}</tr>` +
+        (cr.items || []).map((l: any) => `<tr><td style="${td}">${E(l.product)}</td><td style="${td};text-align:right">${E(l.quantity)}</td><td style="${td};text-align:right">${n2(l.rate)}</td><td style="${td};text-align:right">${E(l.gst_percent)}</td><td style="${td};text-align:right">${n2(l.amount)}</td><td style="${td};text-align:right">${n2(l.total)}</td></tr>`).join('') +
+        `<tr><td style="${td}" colspan="5"><b>Grand total</b></td><td style="${td};text-align:right"><b>${n2(cr.grand_total)}</b></td></tr></table>` : '';
+      const subject = `PO Request – ${por.no} – ${nm}${cr ? " – CRM PO " + cr.po_number : ""}`;
       const html = `<div style="font-family:Verdana,Arial,sans-serif;font-size:13px;color:#000">` + p('Dear Accounts Team,') +
-        p('Please raise the Purchase Order in Tally for the attached PO and send it back on this mail.') +
+        p(cr ? 'Please raise the Purchase Order in Tally for the CRM PO below and send it back on this mail.' : 'Please raise the Purchase Order in Tally for the attached PO and send it back on this mail.') + crmHtml +
         p([['Request No', por.no], ['Date', String(por.date || '').split('-').reverse().join('-')], ['Requested by', nm], ['Manager', m?.name], ['Remarks', por.remarks]].filter(([, v]) => v).map(([k, v]) => `${E(k)}: ${E(v)}`).join('<br>')) +
         `<p style="margin:0">Regards,<br>${E(nm)}<br>Expert Corporate Solutions</p></div>`;
       const msgId = `<por-req-${String(por.id).replace(/[^A-Za-z0-9_-]/g, '')}-${Date.now().toString(36)}@expertcorporatesolutions.com>`;
       const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: FROM, pass: PASS } });
       await tr.sendMail({ from: { name: `${nm} via ExpertOne`, address: FROM }, ...(ue ? { replyTo: ue } : {}), to, cc, subject, html, attachments: files, messageId: msgId });
-      await admin.from('docs').upsert({ col: 'advmail', id: 'porreq_' + por.id, data: { id: por.id, at: new Date().toISOString(), by: user.id, to, cc, subject, msgId, files: files.length } });
+      await admin.from('docs').upsert({ col: 'advmail', id: 'porreq_' + por.id, data: { id: por.id, at: new Date().toISOString(), by: internal ? (por.by || 'crm') : user.id, to, cc, subject, msgId, files: files.length } });
       return json({ ok: true, to: to.join(', '), cc });
     }
     if (pb.kind === 'por' || pb.kind === 'po') {

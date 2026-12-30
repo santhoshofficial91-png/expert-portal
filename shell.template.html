@@ -444,6 +444,7 @@ const GICON = {
   eint:'<svg class="gi" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8l1.5 1.5L12 7M8 13l1.5 1.5L12 12M14 8h2M14 13h2M8 18h8"/></svg>',
   other:'<svg class="gi" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/></svg>'
 };
+GICON.crm = GICON.other;   // CRM group (30-12-2026)
 const OUT_BASE = [{k:'dashboard',label:'Dashboard'},{k:'outstanding',label:'Outstanding'},{k:'billing',label:'Billing'},{k:'collection',label:'Collection'},{k:'chat',label:'Chat'},{k:'edits',label:'Edit History'},{k:'activity',label:'Activity log'}];
 const OUT_INV = [{k:'inv_stock',label:'Stock List'},{k:'inv_item',label:'Create Stock Item'},{k:'inv_brand',label:'Brand'},{k:'inv_cat',label:'Category'},{k:'inv_sub',label:'Sub Category'},{k:'inv_unit',label:'Units'},{k:'inv_gst',label:'GST Percentage'},{k:'po_new',label:'Create Purchase Order'},{k:'pi_new',label:'Create Purchase Invoice'},{k:'mat_in_new',label:'Create GRN'},{k:'so_new',label:'Create Sales Order'},{k:'si_new',label:'Create Sales Invoice'},{k:'dc_new',label:'Create Delivery Challan'},{k:'rdc_new',label:'Create Returnable DC'},{k:'rn_new',label:'Create Receipt Note'},{k:'ps_new',label:'Create Physical Stock'},{k:'sj_new',label:'Create Stock Journal'},{k:'cls_stock',label:'Closing Stock Details'},{k:'mat_po',label:'Purchase Order Register'},{k:'mat_pi',label:'Purchase Register'},{k:'mat_in',label:'GRN Register'},{k:'mat_so',label:'Sales Order Register'},{k:'mat_si',label:'Sales Invoice Register'},{k:'mat_dc',label:'Delivery Challan Register'},{k:'mat_rdc',label:'Returnable DC Register'},{k:'mat_rn',label:'Receipt Note Register'},{k:'mat_ps',label:'Physical Stock Register'},{k:'mat_sj',label:'Stock Journal Register'},{k:'smp_pend',label:'Pending Samples'}];
 // menu shown before the Sales module has loaded once (it then sends its exact menu)
@@ -496,7 +497,10 @@ function buildNav(){
   const mis = [get('mis_rep'), get('exp_grp'), get('cls_man')].filter(Boolean);   // Abinaya (GRN) sees Manual Closing Stock only
   if (mis.length) h += groupHTML('mis', 'MIS Dashboard', sub(mis), anyOn(mis));
   // CRM (Prabu's Expert Sales CRM): opens in a new tab, signed in; nothing else in ExpertOne changes (28-12-2026)
-  if (P && P.crm) h += `<button class="gh tl" data-crm="1" title="Opens the Expert Sales CRM in a new tab">${GICON.other}<span>CRM ↗</span></button>`;
+  // 30-12-2026: a CRM group – "Open CRM ↗" and the CRM PO list (vendor POs from the CRM that become PO requests by themselves)
+  { const cpo = get('crm_po'), crmB = P && P.crm ? `<button class="si" data-crm="1" title="Opens the Expert Sales CRM in a new tab">Open CRM ↗</button>` : '';
+    if (cpo) h += groupHTML('crm', 'CRM', crmB + sub([cpo]), on('outstanding', cpo));
+    else if (crmB) h += `<button class="gh tl" data-crm="1" title="Opens the Expert Sales CRM in a new tab">${GICON.other}<span>CRM ↗</span></button>`; }
   // 1b Expert Internal (22-12-2026, right under Dashboard for everyone who has it): copy of expertinternal.in's task list, refreshed every 15 minutes
   if (viewAllowed('ei_tasks') || viewAllowed('ei_sales')) h += groupHTML('eint', 'Expert Internal', (viewAllowed('ei_tasks') ? `<button class="si ${current === 'ei_tasks' ? 'on' : ''}" data-v="ei_tasks">Task List</button>` : '') + (viewAllowed('ei_sales') ? `<button class="si ${current === 'ei_sales' ? 'on' : ''}" data-v="ei_sales">Sales Order</button>` : ''), current === 'ei_tasks' || current === 'ei_sales');
   // 2 Sales: sales order, sales invoice, credit note, delivery challan, returnable DC, pending samples, contacts, customers
