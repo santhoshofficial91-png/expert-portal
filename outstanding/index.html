@@ -6761,7 +6761,12 @@ function bsLed(rmk){
 // the name as it is in Purchase → Supplier List (Branditude) = the Tally ledger name (Santhosh 30-12-2026: Lifelong, Right Unlimited
 // did not import because the PO's spelling was not Tally's). GSTIN / exact name first, then the same name without Pvt / Ltd / branch.
 const bsCore = n => bsK(String(n || '').replace(/\(.*?\)/g, ' ').replace(/\s+-\s+.*$/, ' ').replace(/\b(PVT|PRIVATE|LTD|LIMITED|LLP|CO|COMPANY|INDIA|THE|AND)\b\.?/gi, ' '));
-const bsSupL = () => (SUPL || []).filter(s => s.name && supInCo(s, 'B'));
+let BSSUP = null, BSSUPK = '';
+const bsSupL = () => { const k = (SUPL ? SUPL.length : 0) + '|' + D.ledgers.size; if (BSSUP && BSSUPK === k) return BSSUP;
+  const B = new Map(); [...D.ledgers.values()].forEach(L => { const c = pkc(L.name); if (!B.has(c)) B.set(c, new Set()); B.get(c).add(L.co || 'E'); });
+  BSSUPK = k; return (BSSUP = (SUPL || []).filter(s => { if (!s.name) return false; const c = B.get(pkc(s.name)); return !c || c.has('B'); })); };
+let BSINL = null, BSINLK = null;
+const bsInSet = () => { const L = bsSupL(); if (BSINLK !== L){ BSINLK = L; BSINL = new Set(L.map(s => pkc(s.name))); } return BSINL; };
 function bsSup(name, gst, key){
   const L = bsSupL(); if (!L.length) return '';
   const f = (name || gst) && supFind({supName:name, supGst:gst, co:'B'}); if (f) return f.name;
@@ -6769,7 +6774,7 @@ function bsSup(name, gst, key){
   if (key && key.length >= 5){ const h = L.filter(s => bsK(s.name).startsWith(key) || (bsK(s.name).length >= 6 && key.startsWith(bsK(s.name)))); if (h.length) return h.sort((a, b) => bsK(a.name).length - bsK(b.name).length)[0].name; }
   return '';
 }
-const bsInList = n => bsSupL().some(s => pkc(s.name) === pkc(n));
+const bsInList = n => bsInSet().has(pkc(n));
 function bsFix(x){   // a payment's supplier: the Supplier List name, with a note when it is not there
   if (x.type !== 'Payment') return x;
   const key = bsK(String(x.rmk).split('/').map(v => v.trim()).filter(Boolean).pop());
@@ -6869,11 +6874,14 @@ const bsXml = L => `<ENVELOPE>
 </ENVELOPE>
 `;
 const bsProb = x => !/^\d{4}-\d\d-\d\d$/.test(x.date) ? 'no date' : !(+x.amt > 0) ? 'no amount' : !String(x.party || '').trim() ? 'no ledger' : '';
+function bsFootT(){ const ok = bsW().rows.filter(x => x.on && !bsProb(x)), t = k => ok.filter(x => x.type === k).reduce((a, x) => a + x.amt, 0);
+  return `${ok.length} voucher${ok.length === 1 ? '' : 's'} · Payments ${inr(t('Payment'))} · Receipts ${inr(t('Receipt'))}`; }
+function bsFoot(){ const e = document.getElementById('bsft'); if (e) e.textContent = bsFootT(); const b = document.querySelector('[data-act="bsDl"]'); if (b) b.disabled = !bsW().rows.some(x => x.on && !bsProb(x)); }
 function bsCard(){
   const W = bsW(), R = W.rows, ok = R.filter(x => x.on && !bsProb(x)), led = [...new Set([...D.ledgers.values()].filter(l => (l.co || 'E') === 'B' && l.name).map(l => l.name))].sort(), supl = [...new Set(bsSupL().map(s => s.name))].sort();
   const sumT = t => ok.filter(x => x.type === t).reduce((a, x) => a + x.amt, 0);
   const tbl = R.length ? `<div style="overflow-x:auto;margin-top:10px"><table class="tbl" style="width:100%"><thead><tr><th><input type="checkbox" class="bsall" ${R.every(x => x.on) ? 'checked' : ''} aria-label="Tick all"></th><th>Date</th><th>Voucher</th><th>Transaction remarks (narration)</th><th>${'Dr / Cr ledger'}</th><th>Advance ref</th><th style="text-align:right">Amount</th></tr></thead><tbody>${R.map((x, i) => `<tr${x.on ? '' : ' style="opacity:.55"'}><td><input type="checkbox" class="bson" data-i="${i}" ${x.on ? 'checked' : ''} ${x.dup ? 'disabled' : ''} aria-label="Put in the XML"></td><td style="white-space:nowrap">${fmtD(x.date)}</td><td><span class="pill ${x.type === 'Payment' ? 'bad' : 'good'}">${x.type}</span></td><td class="wrap" style="font-size:12px;max-width:340px">${esc(x.rmk)}${x.re ? '<div style="color:#5b21b6">Re-import</div>' : ''}${x.dup ? `<div style="color:#b42318">${esc(x.dup)}</div>` : ''}${x.warn ? `<div style="color:#b54708">${esc(x.warn)}</div>` : ''}</td><td><span class="mut" style="font-size:11px">${x.type === 'Payment' ? 'Dr' : 'Cr'}</span> <input class="bsi" data-i="${i}" data-k="party" list="${x.type === 'Payment' && supl.length ? 'bssup' : 'bsled'}" value="${esc(x.party || '')}" style="min-width:200px${bsProb(x) === 'no ledger' ? ';border-color:#d97706' : ''}"><div class="mut" style="font-size:11px">${x.type === 'Payment' ? 'Cr' : 'Dr'} ${BSBANK}</div></td><td><input class="bsi" data-i="${i}" data-k="ref" value="${esc(x.ref || '')}" placeholder="${x.type === 'Payment' ? 'On account' : ''}" style="width:130px"></td><td class="num" style="text-align:right;white-space:nowrap">${inr(x.amt)}</td></tr>`).join('')}</tbody></table></div><datalist id="bsled">${led.map(n => `<option value="${esc(n)}">`).join('')}</datalist><datalist id="bssup">${supl.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px"><b>${ok.length} voucher${ok.length === 1 ? '' : 's'} · Payments ${inr(sumT('Payment'))} · Receipts ${inr(sumT('Receipt'))}</b><span class="mut" style="font-size:12px">${esc(W.file)}</span><span style="flex:1"></span><button class="btn" data-act="bsClr">Clear</button><button class="btn pri" data-act="bsDl" ${ok.length ? '' : 'disabled'}>⬇ Download Tally XML</button></div>` : '';
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px"><b id="bsft">${bsFootT()}</b><span class="mut" style="font-size:12px">${esc(W.file)}</span><span style="flex:1"></span><button class="btn" data-act="bsClr">Clear</button><button class="btn pri" data-act="bsDl" ${ok.length ? '' : 'disabled'}>⬇ Download Tally XML</button></div>` : '';
   return `<div class="card" style="padding:14px;margin-bottom:12px">
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h3 style="margin:0 0 2px;font-size:17px">Branditude BCPL BS Import</h3><p class="mut" style="margin:0;font-size:13px">Upload the ICICI Detailed Statement (Excel). Withdrawal = Payment: Dr the supplier with Advance ref = the PO in the remarks, Cr ${BSBANK}. Deposit = Receipt: Dr ${BSBANK}, Cr ${BSSUSP}. The Transaction Remarks go into the narration. Open Branditude in Tally, then Import → Vouchers.</p></div>
     <button class="btn pri" data-act="bsPickF">⬆ Upload bank statement</button></div>${tbl}</div>`;
@@ -6963,8 +6971,8 @@ const TXACT = {
 };
 document.addEventListener('change', ev => { const t = ev.target;
   if (t.id === 'txbsf' && t.files && t.files.length){ const f = t.files[0]; t.value = ''; if (txCan()) bsPick(f); else toast('This login cannot import vouchers.'); return; }
-  if (t.classList && t.classList.contains('bson')){ const x = bsW().rows[+t.dataset.i]; if (x){ x.on = t.checked && !x.dup; forceRender = true; render(); } return; }
-  if (t.classList && t.classList.contains('bsrsel')){ const S2 = F.bsSel || (F.bsSel = new Set()); t.checked ? S2.add(t.dataset.id) : S2.delete(t.dataset.id); forceRender = true; render(); return; }
+  if (t.classList && t.classList.contains('bson')){ const x = bsW().rows[+t.dataset.i]; if (x){ x.on = t.checked && !x.dup; t.checked = x.on; const tr = t.closest('tr'); if (tr) tr.style.opacity = x.on ? '' : '.55'; bsFoot(); } return; }
+  if (t.classList && t.classList.contains('bsrsel')){ const S2 = F.bsSel || (F.bsSel = new Set()); t.checked ? S2.add(t.dataset.id) : S2.delete(t.dataset.id); const b = document.querySelector('[data-act="bsRe"]'); if (b){ b.disabled = !S2.size; b.textContent = `↻ Import ticked again (${S2.size})`; } return; }
   if (t.classList && t.classList.contains('bsgsel')){ const S2 = F.bsSel || (F.bsSel = new Set()); [...D.txlog.values()].filter(x => x.kind === 'bs' && (x.at || '') + '|' + (x.by || '') === t.dataset.k).forEach(x => t.checked ? S2.add(x.id) : S2.delete(x.id)); forceRender = true; render(); return; }
   if (t.classList && t.classList.contains('bsall')){ bsW().rows.forEach(x => { x.on = t.checked && !x.dup; }); forceRender = true; render(); return; }
   if (t.classList && t.classList.contains('bsi')){ const x = bsW().rows[+t.dataset.i]; if (x && t.dataset.k === 'party' && x.type === 'Payment') x.warn = x.party && !bsInList(x.party) && bsSupL().length ? `"${x.party}" is not in the Branditude Supplier List – pick the right name.` : ''; forceRender = true; render(); return; }
