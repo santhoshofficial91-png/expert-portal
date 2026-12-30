@@ -6737,7 +6737,7 @@ function viewTxVch(){
   const ok = W.q.filter(c => c.on && !txProb(c));
   const typeCard = `<div class="card" style="padding:14px;margin-bottom:12px">
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h3 style="margin:0 0 2px;font-size:17px">Payment – Wages</h3><p class="mut" style="margin:0;font-size:13px">Upload HR wages sheets: photos, or a scanned PDF with one sheet per page (each page is read separately). Each sheet becomes one Payment voucher: Dr Wages with the ENQ, amount and remark lines, Cr bank. Tally gives the next Payment number: open the right company in Tally, then Import → Vouchers.</p></div>
-    <label class="btn pri" for="txwf" style="cursor:pointer">⬆ Upload image or PDF</label><input id="txwf" type="file" multiple accept="image/*,application/pdf,.pdf" style="position:absolute;opacity:0;width:1px;height:1px"></div>
+    <button class="btn pri" data-act="txwPick">⬆ Upload image or PDF</button></div>
     <div class="bar sfb" style="margin:10px 0 0">
       <label class="sf"><span>Company</span><select class="wgs" data-k="co">${['B', 'E'].map(k => `<option value="${k}" ${W.co === k ? 'selected' : ''}>${esc(COS[k].name)}</option>`).join('')}</select></label>
       <label class="sf"><span>Voucher date</span><input class="wgs" data-k="date" type="date" value="${esc(W.date)}"></label>
@@ -6775,10 +6775,13 @@ const TXACT = {
     Store.setMany('txlog', list.map(c => ({id:uid('tx'), kind:'wages', co:W.co, date:W.date, emp:c.emp, period:c.period, narr:c.narr, total:txSum(c), n:(c.lines || []).filter(l => +l.amt).length, sig:txSig(c), fh:c.fh || '', file:c.name, at, by})))
       .then(() => { list.forEach(c => { c.force = 0; }); forceRender = true; render(); toast(`${list.length} voucher${list.length === 1 ? '' : 's'} downloaded and noted: they cannot be exported again.`); })
       .catch(e => toast('Downloaded, but not noted (duplicates will not be stopped): ' + (e.message || e))); },
+  txwPick:() => { let i = document.getElementById('txwf');
+    if (!i){ i = document.createElement('input'); i.type = 'file'; i.id = 'txwf'; i.multiple = true; i.accept = 'image/*,application/pdf,.pdf'; i.style.cssText = 'position:fixed;left:-9999px;width:1px;height:1px;opacity:0'; document.body.appendChild(i); }
+    i.value = ''; i.click(); },
   txForce:t => { const c = txW().q[+t.dataset.i]; if (!c || !isAdm()) return; c.force = 1; c.on = true; forceRender = true; render(); },
 };
 document.addEventListener('change', ev => { const t = ev.target;
-  if (t.id === 'txwf' && t.files && t.files.length){ const L = [...t.files]; t.value = ''; if (txCan()) txPick(L); return; }
+  if (t.id === 'txwf' && t.files && t.files.length){ const L = [...t.files]; t.value = ''; if (txCan()) txPick(L); else toast('This login cannot import vouchers.'); return; }
   if (t.classList && t.classList.contains('wgon')){ const c = txW().q[+t.dataset.wq]; if (c){ c.on = t.checked; forceRender = true; render(); } return; }
   if (t.classList && t.classList.contains('wgs')){ const W = txW(), k = t.dataset.k; W[k] = t.value; if (k === 'co'){ W.bank = TXBANK[t.value]; W.wages = TXWAGES[t.value]; } forceRender = true; render(); return; }
 });
