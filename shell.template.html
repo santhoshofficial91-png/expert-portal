@@ -905,7 +905,10 @@ function eiDrawProfile(){
     ${Q.block ? `<div class="note" style="color:#b42318;margin-bottom:8px">${esc(Q.block)}</div>` : ''}
     <button class="btn" id="eiAssign" ${Q.busy || Q.block || !EI.link ? 'disabled' : ''} style="width:100%">${Q.busy ? 'Assigning…' : 'Assign Task'}</button>`;
   // Enquiry Flow on top across the page (Santhosh 31-12-2026: A / B / C side by side), then Task Information and Assign Task
-  pg.innerHTML = head + (G.length ? `<div style="margin-bottom:14px">${card('Enquiry Flow', flow)}</div>` : '') + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;align-items:start">${card('Task Information', info)}${G.length ? '' : card('Task Flow', flow)}${card('Assign Task', form)}</div>`;
+  // several sub-enquiries (A / B / C): the Enquiry Flow goes on top across the page; one enquiry only: the old three-column
+  // layout (Task Information · Task Flow · Assign Task) with that one flow in the middle (Santhosh 31-12-2026)
+  const wide = G.length > 1, oneFlow = G.length === 1 ? G[0].steps.map(stepHTML).join('') : flow;
+  pg.innerHTML = head + (wide ? `<div style="margin-bottom:14px">${card('Enquiry Flow', flow)}</div>` : '') + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;align-items:start">${card('Task Information', info)}${wide ? '' : card('Task Flow', oneFlow)}${card('Assign Task', form)}</div>`;
   $('#eiBack').onclick = eiBackToList;
   pg.querySelectorAll('.eiPr').forEach(t => t.oninput = () => { PR[t.dataset.tk] = t.value; });
   pg.querySelectorAll('.eiPrSend').forEach(bt => bt.onclick = async () => {
