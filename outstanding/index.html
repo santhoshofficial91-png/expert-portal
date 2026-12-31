@@ -3024,11 +3024,16 @@ async function impGo(t){
 }
 // customer -> area (latest invoice in Billing or Outstanding) -> executive of that area -> their manager; a choice saved on the customer wins
 let PT_IX = null;
-let LAREA = null, LAREAK = '';
+let LAREA = null, LAREAK = '', LAREA_MINE = null, LAREA_ASK = false;
 function ledAreaOf(n){
-  const k = D.ledgers.size + '|' + DV; if (!LAREA || LAREAK !== k){ const A = new Map(gmAreas().map(a => [a.toLowerCase(), a])), m = new Map();
+  const k = D.ledgers.size + '|' + DV; if (!LAREA || LAREAK !== k + '|' + (LAREA_MINE ? LAREA_MINE.length : 0)){ const A = new Map(gmAreas().map(a => [a.toLowerCase(), a])), m = new Map();
     D.ledgers.forEach(L => { const g = L.group && A.get(String(L.group).toLowerCase()); if ((L.co || 'E') === 'E' && L.kind !== 'sup' && g) m.set(normName(L.name), g); });
-    LAREA = m; LAREAK = k; }
+    // executives / managers cannot read the ledgers: their own customers' Tally "Under" comes from led_area_mine()
+    // (only ledgers under their own areas; Santhosh 31-12-2026 – SK did not see SO/847 Tekiknow, Under = Irungattukottai)
+    if (!D.ledgers.size && LAREA_MINE) LAREA_MINE.forEach(x => { const g = x.grp && A.get(String(x.grp).toLowerCase()); if (g) m.set(normName(x.name), g); });
+    if (!D.ledgers.size && !LAREA_MINE && !LAREA_ASK && S.me){ LAREA_ASK = true;
+      Store.sb.rpc('led_area_mine').then(({data, error}) => { if (error || !Array.isArray(data)) return; LAREA_MINE = data; LAREA = null; PT_IX = null; forceRender = true; render(); }, () => {}); }
+    LAREA = m; LAREAK = k + '|' + (LAREA_MINE ? LAREA_MINE.length : 0); }
   return LAREA.get(n) || '';
 }
 function partyTeam(party){
