@@ -3024,6 +3024,13 @@ async function impGo(t){
 }
 // customer -> area (latest invoice in Billing or Outstanding) -> executive of that area -> their manager; a choice saved on the customer wins
 let PT_IX = null;
+let LAREA = null, LAREAK = '';
+function ledAreaOf(n){
+  const k = D.ledgers.size + '|' + DV; if (!LAREA || LAREAK !== k){ const A = new Map(gmAreas().map(a => [a.toLowerCase(), a])), m = new Map();
+    D.ledgers.forEach(L => { const g = L.group && A.get(String(L.group).toLowerCase()); if ((L.co || 'E') === 'E' && L.kind !== 'sup' && g) m.set(normName(L.name), g); });
+    LAREA = m; LAREAK = k; }
+  return LAREA.get(n) || '';
+}
 function partyTeam(party){
   const n = normName(party); if (!n) return {};
   const c = D.cust_addr.get(mapKey(party)) || {};
@@ -3031,8 +3038,9 @@ function partyTeam(party){
   // every customer (the Customer List search took about 5 seconds per letter, Santhosh 04-12-2026)
   const ptv = DV + '|' + D.billing.size + '|' + D.entries.size; if (!PT_IX || PT_IX.v !== ptv){ const m = new Map(); [...D.billing.values(), ...D.entries.values()].forEach(x => { if (!x.sub) return; const k = normName(x.party), o = m.get(k); if (!o || String(x.date || '') > String(o.date || '')) m.set(k, x); }); PT_IX = {v:ptv, m}; }
   const e = PT_IX.m.get(n);
-  // an area set on the customer (Customer List → Edit) wins over the area of the latest billing / outstanding row (Santhosh, 05-12-2026)
-  const area = c.area || (e ? e.sub : ''), aex = c.area ? (execs().find(x => (x.subs || []).includes(area))?.id || '') : e ? (e.assignedTo || execs().find(x => (x.subs || []).includes(area))?.id || '') : '';
+  // Tally's "Under" of the Expert customer ledger, when it is an area (City 1, OMR, Sriperumbudur…), comes first (Santhosh 31-12-2026);
+  // then an area set on the customer (Customer List → Edit), then the latest billing / outstanding row (Santhosh, 05-12-2026)
+  const tg = ledAreaOf(n), area = tg || c.area || (e ? e.sub : ''), aex = (tg || c.area) ? (execs().find(x => (x.subs || []).includes(area))?.id || '') : e ? (e.assignedTo || execs().find(x => (x.subs || []).includes(area))?.id || '') : '';
   const ex = c.exec || aex, u = D.users.get(ex);
   // label: a name that is not an app user (e.g. "Google" for online sales, "Others" for cash sales), shown where no executive is set
   return {area, exec:ex || '', mgr:c.mgr || (u && u.managerId) || '', label:c.execLabel || '', plabel:c.pexLabel || '', auto:!!c.costAsSale};
@@ -4501,7 +4509,7 @@ function tallyLedgers(text){
     const parent = one(l, 'PARENT');
     out.push({name, group:parent, kind:kindOf(parent), gstin:/^\d{2}[A-Z0-9]{13}$/.test(g) ? g : '', pan:one(l, 'INCOMETAXNUMBER').toUpperCase(),
       addr1:adr[0] || '', addr2:adr[1] || '', addr3:adr.slice(2).join(', '), state:one(mail || l, 'STATE', 'LEDSTATENAME', 'STATENAME'), pincode:one(mail || l, 'PINCODE'),
-      email:one(l, 'EMAIL'), mobile:one(l, 'LEDGERMOBILE', 'LEDGERPHONE'), opening:r2(amt(one(l, 'OPENINGBALANCE'))),
+      email:one(l, 'EMAIL'), mobile:one(l, 'LEDGERMOBILE', 'LEDGERPHONE'), opening:r2(amt(one(l, 'OPENINGBALANCE'))), hasOp:!!kids(l, 'OPENINGBALANCE')[0],
       // opening bills (bill-wise details on 1-Apr), Dr +, for the Outstanding of the ledger
       opBills:kids(l, 'BILLALLOCATIONS.LIST').map(b => ({ref:one(b, 'NAME'), date:ymdT(one(b, 'BILLDATE')), amt:r2(amt(one(b, 'OPENINGBALANCE', 'AMOUNT'))), days:parseInt(one(b, 'BILLCREDITPERIOD')) || 0})).filter(b => b.ref && b.amt)});
   });
@@ -4531,6 +4539,10 @@ async function ledXmlFile(t){
   const now = new Date().toISOString(), docs = R.list.map(x => { let id = ledId(co, x.name);
     if (seenId.has(id)){ if (seenId.get(id) === x.name) return null; let k = 2; while (seenId.has(id + '_' + k) && seenId.get(id + '_' + k) !== x.name) k++; if (seenId.get(id + '_' + k) === x.name) return null; id = id + '_' + k; }
     seenId.set(id, x.name); const old = D.ledgers.get(id) || {};
+    // a ledger Tally sends on save comes without its groups: "Sriperumbudur" is under Sundry Debtors only through the saved tree
+    // (Tnsc bank came in as "others", 31-12-2026). Opening only when the file has it.
+    if (x.kind === 'oth'){ const k2 = ledKindByTree(co, x.group); x.kind = k2 || (old.kind && old.kind !== 'oth' && old.group === x.group ? old.kind : 'oth'); }
+    if (!x.hasOp){ delete x.opening; delete x.opBills; } delete x.hasOp;
     // an opening set from Tally's 31-March Trial Balance / Bills (openSrc) stays: the ledger master's opening is as of the books' start
     const keep = old.openSrc ? {opening:old.opening, opBills:old.opBills || [], openDate:old.openDate || FY_START} : {openDate:FY_START};
     return {...old, ...x, id, co, ...keep, by:me()?.id || '', at:now}; }).filter(Boolean);
@@ -4649,6 +4661,11 @@ const EMI_GROUPS = ['Unsecured Loans'];   // loan ledgers whose payments are the
 // opens on the current month (Santhosh 24-12-2026); the ledger opened from here gets the same dates
 const egM0 = () => TODAY.slice(0, 7) + '-01', egM1 = () => monLast(TODAY.slice(0, 7));
 const lgKey = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+function ledKindByTree(co, group){
+  const map = (D.meta.get('ledgroups_' + co) || {}).map || {}, low = {}; Object.keys(map).forEach(k => { low[k.toLowerCase()] = map[k]; });
+  for (let i = 0, x = group; i < 15 && x; i++){ if (/^sundry\s*creditors/i.test(x)) return 'sup'; if (/^sundry\s*debtors/i.test(x)) return 'cust'; x = low[String(x).toLowerCase()]; }
+  return '';
+}
 async function ledGroupsSave(co, groups){
   const id = 'ledgroups_' + co, old = (D.meta.get(id) || {}).map || {}, map = {...old};
   groups.forEach(g => { map[g.name] = g.parent || ''; });
