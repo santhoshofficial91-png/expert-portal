@@ -857,7 +857,7 @@ function eiDrawProfile(){
   }
   const card = (t, b) => `<div style="border:1px solid #e4e7ec;border-radius:12px;padding:14px;background:#fff;min-width:0"><h3 style="margin:0 0 10px;font-size:16px">${t}</h3>${b}</div>`;
   const info = d.info.map(x => `<div style="display:grid;grid-template-columns:42% 58%;gap:8px;padding:6px 0;border-bottom:1px solid #f2f4f7"><div class="sub" style="margin:0">${esc(x.k)}</div><div style="font-weight:600;overflow-wrap:anywhere">${x.k === 'Enquiry Type' && x.v ? `<span style="background:#d92d20;color:#fff;border-radius:6px;padding:2px 6px;font-size:12px">${esc(x.v)}</span>` : esc(x.v || '—')}</div></div>`).join('');
-  const flow = d.flow.length ? d.flow.map(f => `<div style="border-left:3px solid ${f.open ? '#12b76a' : '#d0d5dd'};padding:0 0 12px 12px;margin-left:4px">
+  const flow0 = d.flow.length ? d.flow.map(f => `<div style="border-left:3px solid ${f.open ? '#12b76a' : '#d0d5dd'};padding:0 0 12px 12px;margin-left:4px">
       <div style="display:flex;justify-content:space-between;gap:8px;background:#475467;color:#fff;border-radius:6px;padding:6px 10px;font-size:13px"><span>${esc(f.when)}</span><b>${esc(f.status)}</b></div>
       <div style="padding:6px 2px 0;font-size:13.5px;line-height:1.5">
         <div style="display:flex;justify-content:space-between"><b>${esc(f.sub || '')}</b>${f.open ? '<span style="color:#12b76a" title="Open">● open</span>' : ''}</div>
@@ -867,18 +867,24 @@ function eiDrawProfile(){
         ${(f.prompts || []).map(p => `<div><span class="sub" style="margin:0">Prompt – ${esc(p.by)}:</span> ${esc(p.text)}</div>`).join('')}
       </div></div>`).join('') : '<div class="sub">No flow yet.</div>';
   const inp = 'width:100%;padding:8px 10px;border:1px solid #d0d5dd;border-radius:8px;font:inherit;box-sizing:border-box';
-  // Enquiry Flow prompts (Santhosh 31-12-2026): every prompt on the enquiry, and a box to send one (Admin, Sub Admin, Manager);
-  // it goes to Expert Internal from the user's own account, so the person holding the task sees it there
-  const E = d.enq, allP = E ? E.steps.flatMap(st => st.prompts.map(x => ({...x, step: st}))) : [];
-  const pList = allP.length ? allP.map(x => `<div style="border-bottom:1px solid #f2f4f7;padding:6px 0"><div style="display:flex;justify-content:space-between;gap:8px;font-size:12.5px"><b>${esc(x.by)}</b><span class="sub" style="margin:0">${esc(x.at)}</span></div>
-      <div style="font-size:13.5px;overflow-wrap:anywhere">${esc(x.text)}</div><div class="sub" style="margin:0;font-size:11.5px">On: ${esc(x.step.status)}${x.step.sub ? ' – ' + esc(x.step.sub) : ''} · ${esc(x.step.to)}</div></div>`).join('') : '<div class="sub">No prompts yet.</div>';
-  const openSt = E && E.steps.find(st => st.tk);
-  const pBox = !d.canPrompt ? '' : !E || !E.tk_id ? '<div class="sub" style="margin-top:8px">The enquiry has no open step, so a prompt cannot be added.</div>' : `
-    <div class="sub" style="margin:10px 0 4px">Prompt to <b>${esc(openSt ? openSt.to : '')}</b>${openSt && openSt.status ? ` (${esc(openSt.status)}${openSt.sub ? ' – ' + esc(openSt.sub) : ''})` : ''}</div>
-    <div style="display:flex;gap:8px;align-items:flex-end"><textarea id="eiPr" rows="2" maxlength="2000" placeholder="Type a prompt…" style="${inp};margin:0">${esc(Q.prompt || '')}</textarea>
-    <button class="btn" id="eiPrSend" ${Q.pBusy || !EI.link ? 'disabled' : ''} title="Send prompt">${Q.pBusy ? '…' : '➤'}</button></div>
-    ${EI.link ? '' : '<div class="sub" style="margin:4px 0 0;font-size:12px">Link your Expert Internal account first (Task List → Link my Expert Internal account).</div>'}`;
-  const pCard = (d.canPrompt || allP.length) ? card('Prompt', pList + pBox) : '';
+  // Enquiry Flow with prompts (Santhosh 31-12-2026): the steps as Expert Internal's Enquiry Flow shows them (newest first), each
+  // step's prompts under it, and a small Prompt box right under the step the task is with now (Admin, Sub Admin, Manager only).
+  // The prompt goes to Expert Internal from the user's own account, so the person holding the task sees it there.
+  const E = d.enq;
+  const pRows = st => st.prompts.map(x => `<div style="border-top:1px solid #f2f4f7;padding:4px 0 2px;margin-top:4px"><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><b>${esc(x.by)}</b><span class="sub" style="margin:0;font-size:11.5px">${esc(x.at)}</span></div><div style="font-size:13px;overflow-wrap:anywhere;color:#475467">${esc(x.text)}</div></div>`).join('');
+  const pBox = st => !d.canPrompt || !st.tk ? '' : `<div style="margin-top:6px"><div class="sub" style="margin:0 0 3px;font-size:12px">Prompt:</div>
+      <div style="display:flex;gap:6px;align-items:center"><textarea id="eiPr" rows="1" maxlength="2000" placeholder="Type a prompt…" style="flex:1;min-width:0;padding:6px 8px;border:1px solid #d0d5dd;border-radius:8px;font:inherit;font-size:13px;resize:vertical;min-height:34px;box-sizing:border-box">${esc(Q.prompt || '')}</textarea>
+      <button class="btn sm" id="eiPrSend" ${Q.pBusy || !EI.link ? 'disabled' : ''} title="Send prompt" style="padding:6px 10px;min-width:38px">${Q.pBusy ? '…' : '➤'}</button></div>
+      ${EI.link ? '' : '<div class="sub" style="margin:3px 0 0;font-size:11.5px">Link your Expert Internal account first (Task List → Link my Expert Internal account).</div>'}</div>`;
+  const flow = E && E.steps.length ? E.steps.map(st => `<div style="border-left:3px solid ${st.tk ? '#12b76a' : '#d0d5dd'};padding:0 0 12px 12px;margin-left:4px">
+      <div style="display:flex;justify-content:space-between;gap:8px;background:#475467;color:#fff;border-radius:6px;padding:6px 10px;font-size:13px"><span>${esc(st.when)}</span><b>${esc(st.status)}</b></div>
+      <div style="padding:6px 2px 0;font-size:13.5px;line-height:1.5">
+        <div style="display:flex;justify-content:space-between"><b>${esc(st.sub || '')}</b>${st.tk ? '<span style="color:#12b76a" title="Task is here now">● now</span>' : ''}</div>
+        <div>${esc(st.to)}${st.dept ? ` – <span class="sub" style="margin:0">${esc(st.dept)}</span>` : ''}</div>
+        ${st.by ? `<div><span class="sub" style="margin:0">Created by:</span> ${esc(st.by)}</div>` : ''}
+        ${st.remark ? `<div><span class="sub" style="margin:0">Remark:</span> ${esc(st.remark)}</div>` : ''}
+        ${pBox(st)}${pRows(st)}
+      </div></div>`).join('') : flow0;
   const form = !d.canAssign ? '<div class="sub">This task can no longer be assigned (it is closed in Expert Internal).</div>' : `
     <label class="sub" style="margin:0">Category *</label><select id="eiCat" style="${inp};margin:4px 0 10px"><option value="">Select Category</option>${d.cats.map(c => `<option ${Q.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
     <label class="sub" style="margin:0">SubCategory *</label><select id="eiSub" style="${inp};margin:4px 0 10px" ${Q.cat ? '' : 'disabled'}><option value="">${Q.cat && !Q.subs.length ? 'Loading…' : 'Select SubCategory'}</option>${Q.subs.map(c => `<option ${Q.sub === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
@@ -889,7 +895,7 @@ function eiDrawProfile(){
     <div class="sub" style="margin:0 0 10px;font-size:12px">${EI.link ? `Goes to Expert Internal from your account <b>${esc(EI.link.ei_name || EI.link.ei_code)}</b>.` : 'Link your Expert Internal account first (Task List → Link my Expert Internal account).'}</div>
     ${Q.block ? `<div class="note" style="color:#b42318;margin-bottom:8px">${esc(Q.block)}</div>` : ''}
     <button class="btn" id="eiAssign" ${Q.busy || Q.block || !EI.link ? 'disabled' : ''} style="width:100%">${Q.busy ? 'Assigning…' : 'Assign Task'}</button>`;
-  pg.innerHTML = head + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;align-items:start">${card('Task Information', info)}<div style="display:grid;gap:14px;min-width:0">${card('Task Flow', flow)}${pCard}</div>${card('Assign Task', form)}</div>`;
+  pg.innerHTML = head + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;align-items:start">${card('Task Information', info)}${card(E && E.steps.length ? 'Enquiry Flow' : 'Task Flow', flow)}${card('Assign Task', form)}</div>`;
   $('#eiBack').onclick = eiBackToList;
   if ($('#eiPr')){ $('#eiPr').oninput = ev => { Q.prompt = ev.target.value; };
     $('#eiPrSend').onclick = async () => {
