@@ -296,7 +296,7 @@ const SQX = /[^\p{L}\p{N}]+/gu, sq = v => String(v ?? '').toLowerCase().replace(
 
 const SB_URL = 'https://ogvltuavclcgbxlyxkhs.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ndmx0dWF2Y2xjZ2J4bHl4a2hzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MjY4MDAsImV4cCI6MjExMDMwMjgwMH0.M8toXkbQui8TjCacIobkiyew9O-6IrqgZTTzIkQV8Sg';
-const BUILD = '20261231053045';   // set by build.sh; makes browsers fetch fresh module pages after each update
+const BUILD = '20261231071319';   // set by build.sh; makes browsers fetch fresh module pages after each update
 const MODULES = {
   out: {key:'outstanding', title:'Customer Outstanding', path:'outstanding/'},
   pay: {key:'payments', title:'Payment Request', path:'payments/'}
@@ -867,6 +867,18 @@ function eiDrawProfile(){
         ${(f.prompts || []).map(p => `<div><span class="sub" style="margin:0">Prompt – ${esc(p.by)}:</span> ${esc(p.text)}</div>`).join('')}
       </div></div>`).join('') : '<div class="sub">No flow yet.</div>';
   const inp = 'width:100%;padding:8px 10px;border:1px solid #d0d5dd;border-radius:8px;font:inherit;box-sizing:border-box';
+  // Enquiry Flow prompts (Santhosh 31-12-2026): every prompt on the enquiry, and a box to send one (Admin, Sub Admin, Manager);
+  // it goes to Expert Internal from the user's own account, so the person holding the task sees it there
+  const E = d.enq, allP = E ? E.steps.flatMap(st => st.prompts.map(x => ({...x, step: st}))) : [];
+  const pList = allP.length ? allP.map(x => `<div style="border-bottom:1px solid #f2f4f7;padding:6px 0"><div style="display:flex;justify-content:space-between;gap:8px;font-size:12.5px"><b>${esc(x.by)}</b><span class="sub" style="margin:0">${esc(x.at)}</span></div>
+      <div style="font-size:13.5px;overflow-wrap:anywhere">${esc(x.text)}</div><div class="sub" style="margin:0;font-size:11.5px">On: ${esc(x.step.status)}${x.step.sub ? ' – ' + esc(x.step.sub) : ''} · ${esc(x.step.to)}</div></div>`).join('') : '<div class="sub">No prompts yet.</div>';
+  const openSt = E && E.steps.find(st => st.tk);
+  const pBox = !d.canPrompt ? '' : !E || !E.tk_id ? '<div class="sub" style="margin-top:8px">The enquiry has no open step, so a prompt cannot be added.</div>' : `
+    <div class="sub" style="margin:10px 0 4px">Prompt to <b>${esc(openSt ? openSt.to : '')}</b>${openSt && openSt.status ? ` (${esc(openSt.status)}${openSt.sub ? ' – ' + esc(openSt.sub) : ''})` : ''}</div>
+    <div style="display:flex;gap:8px;align-items:flex-end"><textarea id="eiPr" rows="2" maxlength="2000" placeholder="Type a prompt…" style="${inp};margin:0">${esc(Q.prompt || '')}</textarea>
+    <button class="btn" id="eiPrSend" ${Q.pBusy || !EI.link ? 'disabled' : ''} title="Send prompt">${Q.pBusy ? '…' : '➤'}</button></div>
+    ${EI.link ? '' : '<div class="sub" style="margin:4px 0 0;font-size:12px">Link your Expert Internal account first (Task List → Link my Expert Internal account).</div>'}`;
+  const pCard = (d.canPrompt || allP.length) ? card('Prompt', pList + pBox) : '';
   const form = !d.canAssign ? '<div class="sub">This task can no longer be assigned (it is closed in Expert Internal).</div>' : `
     <label class="sub" style="margin:0">Category *</label><select id="eiCat" style="${inp};margin:4px 0 10px"><option value="">Select Category</option>${d.cats.map(c => `<option ${Q.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
     <label class="sub" style="margin:0">SubCategory *</label><select id="eiSub" style="${inp};margin:4px 0 10px" ${Q.cat ? '' : 'disabled'}><option value="">${Q.cat && !Q.subs.length ? 'Loading…' : 'Select SubCategory'}</option>${Q.subs.map(c => `<option ${Q.sub === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
@@ -877,8 +889,16 @@ function eiDrawProfile(){
     <div class="sub" style="margin:0 0 10px;font-size:12px">${EI.link ? `Goes to Expert Internal from your account <b>${esc(EI.link.ei_name || EI.link.ei_code)}</b>.` : 'Link your Expert Internal account first (Task List → Link my Expert Internal account).'}</div>
     ${Q.block ? `<div class="note" style="color:#b42318;margin-bottom:8px">${esc(Q.block)}</div>` : ''}
     <button class="btn" id="eiAssign" ${Q.busy || Q.block || !EI.link ? 'disabled' : ''} style="width:100%">${Q.busy ? 'Assigning…' : 'Assign Task'}</button>`;
-  pg.innerHTML = head + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;align-items:start">${card('Task Information', info)}${card('Task Flow', flow)}${card('Assign Task', form)}</div>`;
+  pg.innerHTML = head + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;align-items:start">${card('Task Information', info)}<div style="display:grid;gap:14px;min-width:0">${card('Task Flow', flow)}${pCard}</div>${card('Assign Task', form)}</div>`;
   $('#eiBack').onclick = eiBackToList;
+  if ($('#eiPr')){ $('#eiPr').oninput = ev => { Q.prompt = ev.target.value; };
+    $('#eiPrSend').onclick = async () => {
+      const text = String(Q.prompt || '').trim(); if (!text){ toast('Type the prompt.'); return; }
+      Q.pBusy = true; eiDrawProfile();
+      try { const j = await eiCall({prompt: {task_id: Q.id, text}}); if (j.enq) d.enq = j.enq; Q.prompt = ''; toast('Prompt sent to Expert Internal.'); }
+      catch(e){ toast('Prompt not sent: ' + (e.message || e)); }
+      Q.pBusy = false; if (EI.prof === Q) eiDrawProfile();
+    }; }
   if (!d.canAssign) return;
   const keep = () => { Q.remark = $('#eiRem').value; };
   $('#eiRem').oninput = keep;

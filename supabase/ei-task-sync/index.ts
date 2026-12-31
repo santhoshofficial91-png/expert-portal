@@ -132,6 +132,27 @@ function parseProfile(html: string) {
     cats: opts('task_cat').map((o) => o.t), people: opts('assign'),
   };
 }
+// Enquiry Flow of enquiry_profile.php (Santhosh 31-12-2026): each step with its prompts, and the task id of the open step's
+// Prompt box (form → ./submit.php: tk_id, enq_id, prompt_enq, prompt_insert). Only the open (newest) step has the box.
+function parseEnqFlow(html: string) {
+  const a = html.indexOf('id="flow"'), b = html.indexOf('id="quotsales"');
+  const reg = html.slice(a < 0 ? 0 : a, b < 0 ? html.length : b);
+  const steps = reg.split(/<div class="datetimests/i).slice(1).map((c) => {
+    const sp = [...c.matchAll(/<span class="title">([\s\S]*?)<\/span>\s*<span class="subtitle">([\s\S]*?)<\/span>/gi)].map((m) => [clean(m[1]).replace(/[:\-]\s*$/, '').trim(), clean(m[2])]);
+    const g = (k: string) => (sp.find((x) => x[0].toLowerCase() === k) || [])[1] || '';
+    const who = sp.find((x) => !/^(created by|remark|prompt)$/i.test(x[0]));
+    const prompts = c.split(/<div class="promptshow/i).slice(1).map((q) => {
+      const t = [...q.matchAll(/<h6 class="title[^"]*">([\s\S]*?)<\/h6>/gi)].map((m) => clean(m[1]));
+      return { by: t[0] || '', at: t[1] || '', text: clean(pick(/<h6 class="subtitle[^"]*">([\s\S]*?)<\/h6>/i, q)) };
+    }).filter((x) => x.text);
+    return {
+      when: clean(pick(/<div class="date">([\s\S]*?)<\/div>/i, c)), status: clean(pick(/<div class="sts">([\s\S]*?)<\/div>/i, c)),
+      sub: clean(pick(/<h6 class="title mt-2[^"]*">([\s\S]*?)<\/h6>/i, c)), to: who ? who[0] : '', dept: who ? who[1] : '',
+      by: g('created by'), remark: g('remark'), prompts, tk: pick(/name="tk_id"[^>]*value="(\d+)"/i, c),
+    };
+  });
+  return { steps, tk_id: pick(/name="tk_id"[^>]*value="(\d+)"/i, reg), enq_id: pick(/name="enq_id"[^>]*value="(\d+)"/i, reg) };
+}
 async function eiGet(jar: Map<string, string>, path: string) {
   const r = await fetch(BASE + path, { headers: { 'User-Agent': UA, 'Cookie': cookieHeader(jar) }, redirect: 'manual' });
   const html = await r.text();
@@ -144,7 +165,7 @@ async function eiAjax(jar: Map<string, string>, data: Record<string, string>) {
 }
 
 // ---------- auth of the caller ----------
-async function caller(req: Request): Promise<{ ok: boolean; uid?: string; name?: string; all?: boolean; names?: string[] }> {
+async function caller(req: Request): Promise<{ ok: boolean; uid?: string; name?: string; all?: boolean; names?: string[]; role?: string }> {
   const ck = req.headers.get('x-cron-key');
   if (ck) { const { data } = await admin.from('app_secrets').select('v').eq('k', 'mail_cron').maybeSingle(); return { ok: !!data?.v && data.v === ck }; }
   const auth = req.headers.get('authorization') || '';
@@ -158,7 +179,7 @@ async function caller(req: Request): Promise<{ ok: boolean; uid?: string; name?:
   const names = (tm || []).map((x: any) => String(x.ei_name).toLowerCase());
   // Admin, or '*' in ei_team (Bala, Sam) = all tasks; a Sub Admin role alone gives nothing (22-12-2026)
   const all = role === 'Admin' || names.includes('*');
-  return { ok: all || names.length > 0, all, names, uid: user.user.id, name: String((me as any)?.data?.name || '') };
+  return { ok: all || names.length > 0, all, names, uid: user.user.id, name: String((me as any)?.data?.name || ''), role: String(role || '') };
 }
 
 Deno.serve(async (req) => {
@@ -196,20 +217,52 @@ Deno.serve(async (req) => {
   }
   // ---------- task profile actions (Admin / Sub Admin from the app; not the cron) ----------
   const tid = (v: unknown) => { const n = parseInt(String(v), 10); if (!(n > 0)) throw new Error('bad task'); return n; };
-  if (reqBody && (reqBody.profile || reqBody.subcats || reqBody.enqCheck || reqBody.assign)) {
+  if (reqBody && (reqBody.profile || reqBody.subcats || reqBody.enqCheck || reqBody.assign || reqBody.prompt)) {
     if (!who.uid) return json({ error: 'Not allowed' }, 403);
-    // a manager opens / assigns only tasks of their own team
-    const tk = reqBody.profile || (reqBody.assign && reqBody.assign.task_id);
+    // a manager opens / assigns / prompts only tasks of their own team: the task is with one of them, or one of them created
+    // the enquiry (Santhosh 31-12-2026: Ragul's enquiry now with Malar Rohini – Divakar can still open it and prompt)
+    const tk = reqBody.profile || (reqBody.assign && reqBody.assign.task_id) || (reqBody.prompt && reqBody.prompt.task_id);
     if (tk && !who.all) {
-      const { data: row } = await admin.from('ei_tasks').select('task_for').eq('task_id', parseInt(String(tk), 10)).maybeSingle();
-      if (!row || !(who.names || []).includes(String((row as any).task_for || '').toLowerCase())) return json({ ok: false, error: 'This task is not in your team.' }, 200);
+      const { data: row } = await admin.from('ei_tasks').select('task_for,created_by').eq('task_id', parseInt(String(tk), 10)).maybeSingle();
+      const N = who.names || [], r0 = (row || {}) as any;
+      if (!row || !(N.includes(String(r0.task_for || '').toLowerCase()) || N.includes(String(r0.created_by || '').toLowerCase()))) return json({ ok: false, error: 'This task is not in your team.' }, 200);
     }
     try {
       const jar = await signIn();
       if (reqBody.profile) {
         const id = tid(reqBody.profile), p = parseProfile(await eiGet(jar, 'task_profile.php?task_id=' + id));
         if (!p.info.length) throw new Error('Expert Internal sign-in failed, or the task page has changed.');
-        return json({ ok: true, task_id: id, ...p });
+        let enq: unknown = null;
+        if (p.enq_id) { try { enq = parseEnqFlow(await eiGet(jar, 'enquiry_profile.php?enq_id=' + encodeURIComponent(p.enq_id))); } catch (_) { enq = null; } }
+        // the Prompt box: Admin, Sub Admin and Manager only (Santhosh 31-12-2026)
+        const canPrompt = /^(Admin|Sub Admin|Manager)$/.test(who.role || '');
+        return json({ ok: true, task_id: id, ...p, enq, canPrompt });
+      }
+      // ---------- Prompt on the enquiry (Santhosh 31-12-2026) ----------
+      // sent from the user's OWN Expert Internal account, exactly as the paper-plane button of enquiry_profile.php sends it
+      if (reqBody.prompt) {
+        if (!/^(Admin|Sub Admin|Manager)$/.test(who.role || '')) throw new Error('Only Managers, Sub Admins and the Admin can send a prompt.');
+        const id = tid(reqBody.prompt.task_id), text = String(reqBody.prompt.text || '').trim();
+        if (!text) throw new Error('Type the prompt.'); if (text.length > 2000) throw new Error('Prompt is too long (2000 characters at most).');
+        const p = parseProfile(await eiGet(jar, 'task_profile.php?task_id=' + id));
+        if (!p.enq_id) throw new Error('This task is closed in Expert Internal, so no prompt can be added from here.');
+        const { data: lk } = await admin.rpc('ei_link_pwd', { p_user: who.uid });
+        const L = Array.isArray(lk) ? lk[0] : lk;
+        if (!L || !L.pwd) throw new Error('Link your Expert Internal account first (Task List → Link my Expert Internal account).');
+        const mine = await eiWhoAmI(L.ei_code, L.pwd);
+        if (!mine) throw new Error('Your Expert Internal password has changed. Link your account again (Task List → Expert Internal account).');
+        const path = 'enquiry_profile.php?enq_id=' + encodeURIComponent(p.enq_id);
+        const f0 = parseEnqFlow(await eiGet(mine.jar, path));
+        if (!f0.tk_id) throw new Error('Expert Internal does not show the Prompt box to your account for this enquiry.');
+        const before = f0.steps.reduce((n, s) => n + s.prompts.length, 0);
+        const r = await fetch(BASE + 'submit.php', { method: 'POST', redirect: 'manual', body: new URLSearchParams({ tk_id: f0.tk_id, enq_id: f0.enq_id || p.enq_id, prompt_enq: text, prompt_insert: '' }),
+          headers: { 'User-Agent': UA, 'Cookie': cookieHeader(mine.jar), 'Content-Type': 'application/x-www-form-urlencoded', 'Origin': BASE.slice(0, -1), 'Referer': BASE + path } });
+        await r.arrayBuffer();
+        const f1 = parseEnqFlow(await eiGet(mine.jar, path));
+        const done = f1.steps.reduce((n, s) => n + s.prompts.length, 0) > before;
+        await log(done, { msg: (done ? 'Prompt sent' : 'Prompt not confirmed') + ` on task ${id} (enquiry ${p.enq_id}) by ${who.name || who.uid} as ${mine.name || L.ei_code}` + (done ? '' : ` – HTTP ${r.status}`) });
+        if (!done) throw new Error('Expert Internal did not confirm the prompt (HTTP ' + r.status + '). Check the enquiry in Expert Internal before trying again.');
+        return json({ ok: true, enq: f1 });
       }
       if (reqBody.subcats) {
         const html = await eiAjax(jar, { sub_cat: String(reqBody.subcats) });
