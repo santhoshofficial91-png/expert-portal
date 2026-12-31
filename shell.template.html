@@ -893,7 +893,14 @@ function eiDrawProfile(){
       ${g.no ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px"><span style="background:#475467;color:#fff;border-radius:6px;padding:2px 8px;font-size:12.5px;font-weight:600">Enq No: ${esc(g.no)}</span>${isMine(g) ? '<span style="color:#12b76a;font-size:12px;font-weight:600">This task</span>' : ''}</div>
       <div style="font-size:12.5px;line-height:1.5;margin-bottom:8px;overflow-wrap:anywhere"><b>Budget:</b> ${esc(g.budget || '-')} &nbsp; <b>Qty:</b> ${esc(g.qty || '-')}<br><b>Product:</b> ${esc(g.product || '-')}${g.remarks ? `<br><b>Remarks:</b> ${esc(g.remarks)}` : ''}</div>` : ''}
       ${g.steps.map(stepHTML).join('') || '<div class="sub">No steps.</div>'}</div>`;
-  const flow = G.length ? `<style>@media (max-width:700px){.eiMine{order:-1}}</style><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:10px;align-items:start">${G.map(grpHTML).join('')}</div>` : flow0;
+  // up to 3 sub-enquiries fill the width; 4 or more (D, E, F …) stay side by side in one row that scrolls sideways, like
+  // Expert Internal's carousel (Santhosh 31-12-2026). On a phone they stack, this task's one first.
+  const flow = G.length ? `<style>.eiGrp{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:10px;align-items:start}
+      .eiGrp.many{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:300px;overflow-x:auto;padding-bottom:8px;scroll-snap-type:x proximity}
+      .eiGrp.many>div{scroll-snap-align:start}
+      @media (max-width:700px){.eiMine{order:-1}.eiGrp.many{grid-auto-flow:row;grid-template-columns:1fr;grid-auto-columns:auto;overflow:visible}}</style>
+      ${G.length > 3 ? `<div class="sub" style="margin:0 0 6px;font-size:12px">${G.length} enquiries – scroll sideways to see all →</div>` : ''}
+      <div class="eiGrp ${G.length > 3 ? 'many' : ''}" id="eiGrp">${G.map(grpHTML).join('')}</div>` : flow0;
   const form = !d.canAssign ? '<div class="sub">This task can no longer be assigned (it is closed in Expert Internal).</div>' : `
     <label class="sub" style="margin:0">Category *</label><select id="eiCat" style="${inp};margin:4px 0 10px"><option value="">Select Category</option>${d.cats.map(c => `<option ${Q.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
     <label class="sub" style="margin:0">SubCategory *</label><select id="eiSub" style="${inp};margin:4px 0 10px" ${Q.cat ? '' : 'disabled'}><option value="">${Q.cat && !Q.subs.length ? 'Loading…' : 'Select SubCategory'}</option>${Q.subs.map(c => `<option ${Q.sub === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
@@ -910,6 +917,7 @@ function eiDrawProfile(){
   const wide = G.length > 1, oneFlow = G.length === 1 ? G[0].steps.map(stepHTML).join('') : flow;
   pg.innerHTML = head + (wide ? `<div style="margin-bottom:14px">${card('Enquiry Flow', flow)}</div>` : '') + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;align-items:start">${card('Task Information', info)}${wide ? '' : card('Task Flow', oneFlow)}${card('Assign Task', form)}</div>`;
   $('#eiBack').onclick = eiBackToList;
+  { const gr = $('#eiGrp'), mine = gr && gr.querySelector('.eiMine'); if (gr && mine && gr.classList.contains('many') && !Q.scrolled){ Q.scrolled = true; gr.scrollLeft = Math.max(0, mine.offsetLeft - gr.offsetLeft - 10); } }
   pg.querySelectorAll('.eiPr').forEach(t => t.oninput = () => { PR[t.dataset.tk] = t.value; });
   pg.querySelectorAll('.eiPrSend').forEach(bt => bt.onclick = async () => {
     const tk = bt.dataset.tk, text = String(PR[tk] || '').trim(); if (!text){ toast('Type the prompt.'); return; }
