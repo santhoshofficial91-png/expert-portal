@@ -132,12 +132,11 @@ function parseProfile(html: string) {
     cats: opts('task_cat').map((o) => o.t), people: opts('assign'),
   };
 }
-// Enquiry Flow of enquiry_profile.php (Santhosh 31-12-2026): each step with its prompts, and the task id of the open step's
+// Enquiry Flow of enquiry_profile.php (Santhosh 31-12-2026): one column per sub-enquiry (8878-A, -B, -C …) with its Budget,
+// Quantity, Product, Remarks and steps; each step with its prompts, and the task id of the column's open step that has the
 // Prompt box (form → ./submit.php: tk_id, enq_id, prompt_enq, prompt_insert). Only the open (newest) step has the box.
-function parseEnqFlow(html: string) {
-  const a = html.indexOf('id="flow"'), b = html.indexOf('id="quotsales"');
-  const reg = html.slice(a < 0 ? 0 : a, b < 0 ? html.length : b);
-  const steps = reg.split(/<div class="datetimests/i).slice(1).map((c) => {
+function parseSteps(c0: string) {
+  return c0.split(/<div class="datetimests/i).slice(1).map((c) => {
     const sp = [...c.matchAll(/<span class="title">([\s\S]*?)<\/span>\s*<span class="subtitle">([\s\S]*?)<\/span>/gi)].map((m) => [clean(m[1]).replace(/[:\-]\s*$/, '').trim(), clean(m[2])]);
     const g = (k: string) => (sp.find((x) => x[0].toLowerCase() === k) || [])[1] || '';
     const who = sp.find((x) => !/^(created by|remark|prompt)$/i.test(x[0]));
@@ -151,7 +150,21 @@ function parseEnqFlow(html: string) {
       by: g('created by'), remark: g('remark'), prompts, tk: pick(/name="tk_id"[^>]*value="(\d+)"/i, c),
     };
   });
-  return { steps, tk_id: pick(/name="tk_id"[^>]*value="(\d+)"/i, reg), enq_id: pick(/name="enq_id"[^>]*value="(\d+)"/i, reg) };
+}
+function parseEnqFlow(html: string) {
+  const a = html.indexOf('id="flow"'), b = html.indexOf('id="quotsales"');
+  const reg = html.slice(a < 0 ? 0 : a, b < 0 ? html.length : b);
+  const cols = reg.split(/<div class="timelinecard\s/i).slice(1);
+  const groups = (cols.length ? cols : [reg]).map((c) => {
+    const hd = [...c.matchAll(/<span class="title fw-semibold">([\s\S]*?)<\/span>\s*<span class="subtitle">([\s\S]*?)<\/span>/gi)].map((m) => [clean(m[1]).replace(/:\s*$/, '').toLowerCase(), clean(m[2])]);
+    const h = (k: string) => (hd.find((x) => x[0] === k) || [])[1] || '';
+    const steps = parseSteps(c);
+    return { no: clean(pick(/Enq No:\s*([^<]*)</i, c)), budget: h('budget'), qty: h('quantity'), product: h('product'), remarks: h('remarks'),
+      steps, tk_id: (steps.find((x) => x.tk) || { tk: '' }).tk };
+  });
+  const steps = groups.flatMap((g) => g.steps);
+  return { groups, steps, tk_id: (steps.find((x) => x.tk) || { tk: '' }).tk, enq_id: pick(/name="enq_id"[^>]*value="(\d+)"/i, reg),
+    tks: steps.map((x) => x.tk).filter(Boolean) };
 }
 async function eiGet(jar: Map<string, string>, path: string) {
   const r = await fetch(BASE + path, { headers: { 'User-Agent': UA, 'Cookie': cookieHeader(jar) }, redirect: 'manual' });
@@ -253,9 +266,11 @@ Deno.serve(async (req) => {
         if (!mine) throw new Error('Your Expert Internal password has changed. Link your account again (Task List → Expert Internal account).');
         const path = 'enquiry_profile.php?enq_id=' + encodeURIComponent(p.enq_id);
         const f0 = parseEnqFlow(await eiGet(mine.jar, path));
-        if (!f0.tk_id) throw new Error('Expert Internal does not show the Prompt box to your account for this enquiry.');
+        // the column chosen in the app (8878-A / -B / -C): its open step's Prompt box; else this task's own box, else the first
+        const want = String(reqBody.prompt.tk || ''), tk = f0.tks.includes(want) ? want : f0.tks.includes(String(id)) ? String(id) : (want ? '' : f0.tk_id);
+        if (!tk) throw new Error('Expert Internal does not show the Prompt box to your account for this enquiry.');
         const before = f0.steps.reduce((n, s) => n + s.prompts.length, 0);
-        const r = await fetch(BASE + 'submit.php', { method: 'POST', redirect: 'manual', body: new URLSearchParams({ tk_id: f0.tk_id, enq_id: f0.enq_id || p.enq_id, prompt_enq: text, prompt_insert: '' }),
+        const r = await fetch(BASE + 'submit.php', { method: 'POST', redirect: 'manual', body: new URLSearchParams({ tk_id: tk, enq_id: f0.enq_id || p.enq_id, prompt_enq: text, prompt_insert: '' }),
           headers: { 'User-Agent': UA, 'Cookie': cookieHeader(mine.jar), 'Content-Type': 'application/x-www-form-urlencoded', 'Origin': BASE.slice(0, -1), 'Referer': BASE + path } });
         await r.arrayBuffer();
         const f1 = parseEnqFlow(await eiGet(mine.jar, path));

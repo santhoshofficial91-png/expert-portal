@@ -872,11 +872,12 @@ function eiDrawProfile(){
   // The prompt goes to Expert Internal from the user's own account, so the person holding the task sees it there.
   const E = d.enq;
   const pRows = st => st.prompts.map(x => `<div style="border-top:1px solid #f2f4f7;padding:4px 0 2px;margin-top:4px"><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><b>${esc(x.by)}</b><span class="sub" style="margin:0;font-size:11.5px">${esc(x.at)}</span></div><div style="font-size:13px;overflow-wrap:anywhere;color:#475467">${esc(x.text)}</div></div>`).join('');
+  const PR = Q.pr || (Q.pr = {});
   const pBox = st => !d.canPrompt || !st.tk ? '' : `<div style="margin-top:6px"><div class="sub" style="margin:0 0 3px;font-size:12px">Prompt:</div>
-      <div style="display:flex;gap:6px;align-items:center"><textarea id="eiPr" rows="1" maxlength="2000" placeholder="Type a prompt…" style="flex:1;min-width:0;padding:6px 8px;border:1px solid #d0d5dd;border-radius:8px;font:inherit;font-size:13px;resize:vertical;min-height:34px;box-sizing:border-box">${esc(Q.prompt || '')}</textarea>
-      <button class="btn sm" id="eiPrSend" ${Q.pBusy || !EI.link ? 'disabled' : ''} title="Send prompt" style="padding:6px 10px;min-width:38px">${Q.pBusy ? '…' : '➤'}</button></div>
+      <div style="display:flex;gap:6px;align-items:center"><textarea class="eiPr" data-tk="${esc(st.tk)}" rows="1" maxlength="2000" placeholder="Type a prompt…" style="flex:1;min-width:0;padding:6px 8px;border:1px solid #d0d5dd;border-radius:8px;font:inherit;font-size:13px;resize:vertical;min-height:34px;box-sizing:border-box">${esc(PR[st.tk] || '')}</textarea>
+      <button class="btn sm eiPrSend" data-tk="${esc(st.tk)}" ${Q.pBusy || !EI.link ? 'disabled' : ''} title="Send prompt" style="padding:6px 10px;min-width:38px">${Q.pBusy === st.tk ? '…' : '➤'}</button></div>
       ${EI.link ? '' : '<div class="sub" style="margin:3px 0 0;font-size:11.5px">Link your Expert Internal account first (Task List → Link my Expert Internal account).</div>'}</div>`;
-  const flow = E && E.steps.length ? E.steps.map(st => `<div style="border-left:3px solid ${st.tk ? '#12b76a' : '#d0d5dd'};padding:0 0 12px 12px;margin-left:4px">
+  const stepHTML = st => `<div style="border-left:3px solid ${st.tk ? '#12b76a' : '#d0d5dd'};padding:0 0 12px 12px;margin-left:4px">
       <div style="display:flex;justify-content:space-between;gap:8px;background:#475467;color:#fff;border-radius:6px;padding:6px 10px;font-size:13px"><span>${esc(st.when)}</span><b>${esc(st.status)}</b></div>
       <div style="padding:6px 2px 0;font-size:13.5px;line-height:1.5">
         <div style="display:flex;justify-content:space-between"><b>${esc(st.sub || '')}</b>${st.tk ? '<span style="color:#12b76a" title="Task is here now">● now</span>' : ''}</div>
@@ -884,7 +885,15 @@ function eiDrawProfile(){
         ${st.by ? `<div><span class="sub" style="margin:0">Created by:</span> ${esc(st.by)}</div>` : ''}
         ${st.remark ? `<div><span class="sub" style="margin:0">Remark:</span> ${esc(st.remark)}</div>` : ''}
         ${pBox(st)}${pRows(st)}
-      </div></div>`).join('') : flow0;
+      </div></div>`;
+  // one column per sub-enquiry (8878-A, -B, -C), side by side like Expert Internal; on a phone they stack
+  const G = E && E.groups && E.groups.length ? E.groups : (E && E.steps.length ? [{no: '', steps: E.steps}] : []);
+  const isMine = g => g.steps.some(st => String(st.tk) === String(Q.id)) || (!!g.no && g.no === row.enq_no);
+  const grpHTML = g => `<div class="${isMine(g) ? 'eiMine' : ''}" style="border:1px solid ${isMine(g) ? '#12b76a' : '#e4e7ec'};border-radius:10px;padding:10px;min-width:0;background:#fff">
+      ${g.no ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px"><span style="background:#475467;color:#fff;border-radius:6px;padding:2px 8px;font-size:12.5px;font-weight:600">Enq No: ${esc(g.no)}</span>${isMine(g) ? '<span style="color:#12b76a;font-size:12px;font-weight:600">This task</span>' : ''}</div>
+      <div style="font-size:12.5px;line-height:1.5;margin-bottom:8px;overflow-wrap:anywhere"><b>Budget:</b> ${esc(g.budget || '-')} &nbsp; <b>Qty:</b> ${esc(g.qty || '-')}<br><b>Product:</b> ${esc(g.product || '-')}${g.remarks ? `<br><b>Remarks:</b> ${esc(g.remarks)}` : ''}</div>` : ''}
+      ${g.steps.map(stepHTML).join('') || '<div class="sub">No steps.</div>'}</div>`;
+  const flow = G.length ? `<style>@media (max-width:700px){.eiMine{order:-1}}</style><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:10px;align-items:start">${G.map(grpHTML).join('')}</div>` : flow0;
   const form = !d.canAssign ? '<div class="sub">This task can no longer be assigned (it is closed in Expert Internal).</div>' : `
     <label class="sub" style="margin:0">Category *</label><select id="eiCat" style="${inp};margin:4px 0 10px"><option value="">Select Category</option>${d.cats.map(c => `<option ${Q.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
     <label class="sub" style="margin:0">SubCategory *</label><select id="eiSub" style="${inp};margin:4px 0 10px" ${Q.cat ? '' : 'disabled'}><option value="">${Q.cat && !Q.subs.length ? 'Loading…' : 'Select SubCategory'}</option>${Q.subs.map(c => `<option ${Q.sub === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
@@ -895,16 +904,17 @@ function eiDrawProfile(){
     <div class="sub" style="margin:0 0 10px;font-size:12px">${EI.link ? `Goes to Expert Internal from your account <b>${esc(EI.link.ei_name || EI.link.ei_code)}</b>.` : 'Link your Expert Internal account first (Task List → Link my Expert Internal account).'}</div>
     ${Q.block ? `<div class="note" style="color:#b42318;margin-bottom:8px">${esc(Q.block)}</div>` : ''}
     <button class="btn" id="eiAssign" ${Q.busy || Q.block || !EI.link ? 'disabled' : ''} style="width:100%">${Q.busy ? 'Assigning…' : 'Assign Task'}</button>`;
-  pg.innerHTML = head + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;align-items:start">${card('Task Information', info)}${card(E && E.steps.length ? 'Enquiry Flow' : 'Task Flow', flow)}${card('Assign Task', form)}</div>`;
+  // Enquiry Flow on top across the page (Santhosh 31-12-2026: A / B / C side by side), then Task Information and Assign Task
+  pg.innerHTML = head + (G.length ? `<div style="margin-bottom:14px">${card('Enquiry Flow', flow)}</div>` : '') + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;align-items:start">${card('Task Information', info)}${G.length ? '' : card('Task Flow', flow)}${card('Assign Task', form)}</div>`;
   $('#eiBack').onclick = eiBackToList;
-  if ($('#eiPr')){ $('#eiPr').oninput = ev => { Q.prompt = ev.target.value; };
-    $('#eiPrSend').onclick = async () => {
-      const text = String(Q.prompt || '').trim(); if (!text){ toast('Type the prompt.'); return; }
-      Q.pBusy = true; eiDrawProfile();
-      try { const j = await eiCall({prompt: {task_id: Q.id, text}}); if (j.enq) d.enq = j.enq; Q.prompt = ''; toast('Prompt sent to Expert Internal.'); }
-      catch(e){ toast('Prompt not sent: ' + (e.message || e)); }
-      Q.pBusy = false; if (EI.prof === Q) eiDrawProfile();
-    }; }
+  pg.querySelectorAll('.eiPr').forEach(t => t.oninput = () => { PR[t.dataset.tk] = t.value; });
+  pg.querySelectorAll('.eiPrSend').forEach(bt => bt.onclick = async () => {
+    const tk = bt.dataset.tk, text = String(PR[tk] || '').trim(); if (!text){ toast('Type the prompt.'); return; }
+    Q.pBusy = tk; eiDrawProfile();
+    try { const j = await eiCall({prompt: {task_id: Q.id, tk, text}}); if (j.enq) d.enq = j.enq; PR[tk] = ''; toast('Prompt sent to Expert Internal.'); }
+    catch(e){ toast('Prompt not sent: ' + (e.message || e)); }
+    Q.pBusy = false; if (EI.prof === Q) eiDrawProfile();
+  });
   if (!d.canAssign) return;
   const keep = () => { Q.remark = $('#eiRem').value; };
   $('#eiRem').oninput = keep;
