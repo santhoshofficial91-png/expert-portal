@@ -4343,7 +4343,9 @@ const rcShortTxt = e => { const o = e.rcptShort; return o.of ? `Receipt ${o.nos.
 function rcAreaSel(x, cur){
   if (!(isAdm() || soMgr())) return '';
   const party = acParty(x), L = party && ledOf(x.co, party); if (!party || (L && L.kind && L.kind !== 'cust')) return '';
-  if (!L && !D.cust_addr.get(mapKey(party)) && !cur) return '';
+  // a ledger not yet in ExpertOne (new in Tally, e.g. "Tnsc bank" 30-12-2026): bill-wise on the receipt = a customer, so the area can be set
+  const billWise = (x.lines || []).some(l => !l.bank && normName(l.ledger) === normName(party) && (l.bills || []).length);
+  if (!L && !D.cust_addr.get(mapKey(party)) && !cur && !billWise) return '';
   const opts = gmAreas(); if (cur && !opts.includes(cur)) opts.unshift(cur);
   return `<span data-act="gmStop"><select class="gmsel" data-k="ar" data-p="${esc(party)}" aria-label="Area of ${esc(party)}" style="max-width:150px;font-size:12.5px;padding:3px 4px${cur ? '' : ';border-color:#d97706;background:#fff7ed'}"><option value="">${cur ? '' : '— Select —'}</option>${opts.map(a => `<option ${a === cur ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></span>`;
 }
